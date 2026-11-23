@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Little Farm sprout">
+  <rect width="64" height="64" rx="14" fill="#16241a"/>
+  <circle cx="32" cy="14" r="4" fill="#e8d9a0"/>
+  <path d="M32 50 V32" stroke="#7fd08a" stroke-width="4" stroke-linecap="round"/>
+  <path d="M32 34 C32 24 24 19 15 21 C17 30 24 34 32 34 Z" fill="#5cbf6e"/>
+  <path d="M32 30 C32 20 40 15 49 17 C47 26 40 30 32 30 Z" fill="#8fe0a0"/>
+  <path d="M20 50 h24 l-3 6 H23 Z" fill="#8a6a45"/>
+</svg>
