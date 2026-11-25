@@ -53,6 +53,41 @@ from .caretaker import CaretakerTaskStepper
 
 ENVIRONMENT = "little_farm"
 
+#: Core-local goal verbs (like ``say``): they never touch the bridge. The
+#: generic vessel beat machinery injects ``vessel_<world>_set_goal`` /
+#: ``update_goal`` / ``goals`` for every world; without a handler the model's
+#: goal authoring is rejected as ``unsupported_action`` every beat, the
+#: snapshot never shows a current goal, and the will beat re-fires its
+#: "you have no goal" correction forever. Goal state is session-scoped
+#: in-memory state (the farm has no native goal concept to persist to).
+GOAL_VERBS = frozenset({"set_goal", "goals", "update_goal"})
+
+#: Alias keys a weaker model emits for the goal free-text; ``description`` is
+#: canonical. Mirrors minecraft's goal contract so the beat payloads persist.
+_GOAL_DESCRIPTION_KEYS = (
+    "description",
+    "goal",
+    "goal_text",
+    "objective",
+    "description_text",
+    "text",
+)
+_GOAL_MAX_CHARS = 500
+_GOAL_RECENT_MAX = 5
+
+#: Human-readable targets for the beat's affordance list, keyed by advertised
+#: verb. Only verbs ``get_world_actions()`` currently serves appear.
+_AFFORDANCE_TARGETS = {
+    "status": "the farm status snapshot",
+    "observe_region": "crop region listing (read-only)",
+    "list_catalog": "the seed/economy catalog (read-only)",
+    "inspect_target": "one entity or plot cell (read-only)",
+    "buy_seed": "seeds from the in-game shop",
+    "plant": "a seed into an empty plot cell",
+    "harvest": "a mature crop",
+    "sell": "harvested produce to the market",
+}
+
 #: Core verbs this world really carries out.  ``observe`` is mapped onto the
 #: frozen ``observe_region`` verb.  Every other core verb (say/move/look/use/
 #: attack/follow/respawn/combine) has no Little Farm consumer yet and is
@@ -186,6 +221,9 @@ def _normalize_verb(action: str) -> Optional[str]:
         return "say"
     if action == "observe":
         return "observe_region"
+    if action in GOAL_VERBS:
+        # Core-local goal verbs never reach the bridge.
+        return action
     if action == "status" or action in WORLD_ACTION_VERBS:
         return action
     return None
@@ -421,6 +459,9 @@ class LittleFarmConnector(VesselConnectorBase):
         self._speech_recent: Dict[str, float] = {}
         self._karada_transport = None
         self._karada_last_error: Optional[str] = None
+        # Session-scoped self-authored goal (core-local verbs, never bridged).
+        self._goal_active: Optional[Dict[str, Any]] = None
+        self._goal_recent: List[Dict[str, Any]] = []
 
     # ------------------------------------------------------------------
     # Connection state
@@ -592,6 +633,80 @@ class LittleFarmConnector(VesselConnectorBase):
             actions[verb] = dict(schema)
         return actions
 
+    @staticmethod
+    def _goal_description(payload: Dict[str, Any]) -> str:
+        """Free-text goal from the canonical key or a known alias key."""
+        if not isinstance(payload, dict):
+            return ""
+        for key in _GOAL_DESCRIPTION_KEYS:
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                text = value.strip()
+                return text[:_GOAL_MAX_CHARS]
+        return ""
+
+    def _act_goal(
+        self,
+        action: str,
+        payload: Dict[str, Any],
+    ) -> VesselActionResult:
+        """Session-scoped goal verbs: set_goal / update_goal / goals.
+
+        Purely local bookkeeping so the generic vessel beat sees a persistent
+        ``current_goal`` in the world snapshot instead of re-firing its
+        "you have no goal" correction every beat. Nothing here is sent to the
+        game; the farm's own work still runs through the advertised verbs and
+        the caretaker policy.
+        """
+        if action == "goals":
+            return VesselActionResult(
+                ok=True,
+                detail="listed goals",
+                data={
+                    "current_goal": self._goal_active,
+                    "recent_goals": list(self._goal_recent),
+                },
+            )
+
+        if action == "update_goal":
+            if not isinstance(self._goal_active, dict):
+                return VesselActionResult(ok=False, detail="no_active_goal")
+            note = payload.get("note") if isinstance(payload.get("note"), str) else ""
+            status = payload.get("status") if isinstance(payload.get("status"), str) else None
+            if status in ("completed", "dropped", "abandoned"):
+                if status != "dropped":
+                    self._goal_active["status"] = "completed"
+                self._goal_recent.insert(0, dict(self._goal_active))
+                del self._goal_recent[_GOAL_RECENT_MAX:]
+                self._goal_active = None
+                return VesselActionResult(ok=True, detail="goal closed")
+            if isinstance(note, str) and note.strip():
+                self._goal_active["note"] = note.strip()[:1000]
+            if payload.get("advance") is True:
+                self._goal_active["advance"] = True
+            return VesselActionResult(ok=True, detail="goal updated")
+
+        # set_goal — free-text objective, aliases honoured so a mis-keyed
+        # payload still persists instead of silently no-op'ing.
+        description = self._goal_description(payload)
+        if not description:
+            return VesselActionResult(
+                ok=False, detail="set_goal requires a free-text description"
+            )
+        rationale = payload.get("rationale") if isinstance(payload.get("rationale"), str) else ""
+        goal = {
+            "description": description,
+            "note": rationale.strip()[:1000],
+            "game": ENVIRONMENT,
+        }
+        if isinstance(self._goal_active, dict):
+            self._goal_recent.insert(0, dict(self._goal_active))
+            del self._goal_recent[_GOAL_RECENT_MAX:]
+        self._goal_active = goal
+        return VesselActionResult(
+            ok=True, detail="goal set", data={"current_goal": goal}
+        )
+
     async def act(
         self,
         action: str,
@@ -606,6 +721,8 @@ class LittleFarmConnector(VesselConnectorBase):
             return VesselActionResult(ok=False, detail="not_connected")
         args = dict(payload) if isinstance(payload, dict) else {}
 
+        if verb in GOAL_VERBS:
+            return self._act_goal(action, args)
         if verb == "say":
             spoken = await self.emit_speech(args.get("text"))
             if spoken:
@@ -734,6 +851,17 @@ class LittleFarmConnector(VesselConnectorBase):
                 "data": {},
             }
 
+    def _goal_extra(self) -> Dict[str, Any]:
+        """Beat-visible goal fields for the world snapshot."""
+        extra: Dict[str, Any] = {}
+        active = getattr(self, "_goal_active", None)
+        if isinstance(active, dict) and active.get("description"):
+            extra["current_goal"] = active
+        recent = getattr(self, "_goal_recent", None)
+        if isinstance(recent, list) and recent:
+            extra["recent_goals"] = list(recent)
+        return extra
+
     async def get_world_state(self) -> Optional[WorldState]:
         """Map a real ``status`` snapshot onto a :class:`WorldState`.
 
@@ -757,6 +885,13 @@ class LittleFarmConnector(VesselConnectorBase):
             environment=ENVIRONMENT,
             possible_actions=self.possible_actions(),
         )
+        state.extra.update(self._goal_extra())
+        affordances = [
+            {"verb": verb, "target": _AFFORDANCE_TARGETS.get(verb, verb)}
+            for verb in self.get_world_actions()
+        ]
+        if affordances:
+            state.extra["affordances"] = affordances
         if result.get("status") == "committed" and result.get("ok") is True:
             state.extra = {"snapshot": data}
             state.flags = {
