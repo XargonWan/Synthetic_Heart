@@ -88,6 +88,35 @@ _AFFORDANCE_TARGETS = {
     "sell": "harvested produce to the market",
 }
 
+#: Concrete per-verb usage lines for the action beat's verb menu. Only verbs
+#: ``get_world_actions()`` currently serves are rendered (capability- and
+#: mode-gated), so the model only ever sees doable actions.
+_ACTION_HINTS = {
+    "status": "`{p}status` to refresh this farm snapshot",
+    "observe_region": (
+        "`{p}observe_region` to list what is planted and growing around you "
+        "(read-only)"
+    ),
+    "list_catalog": (
+        "`{p}list_catalog` to read the authoritative seed/economy catalog with "
+        "prices (read-only)"
+    ),
+    "inspect_target": (
+        "`{p}inspect_target` to inspect one entity or plot cell closely "
+        "(read-only)"
+    ),
+    "buy_seed": (
+        "`{p}buy_seed` to buy seeds (crop_id + count) from the in-game shop — "
+        "the price is charged in-game and is never an argument you pass"
+    ),
+    "plant": "`{p}plant` to plant a seed into an empty plot cell",
+    "harvest": "`{p}harvest` to harvest a mature crop",
+    "sell": (
+        "`{p}sell` to sell harvested produce (item_id + count) — the price is "
+        "game-authoritative"
+    ),
+}
+
 #: Core verbs this world really carries out.  ``observe`` is mapped onto the
 #: frozen ``observe_region`` verb.  Every other core verb (say/move/look/use/
 #: attack/follow/respawn/combine) has no Little Farm consumer yet and is
@@ -851,6 +880,70 @@ class LittleFarmConnector(VesselConnectorBase):
                 "data": {},
             }
 
+    @staticmethod
+    def _farm_lines(data: Dict[str, Any], caretaker_md: Any) -> List[str]:
+        """Render the status snapshot as beat snapshot lines (farm vocabulary).
+
+        Replaces the generic Minecraft body lines (health/position/blocks):
+        the farm has coins, an inventory, a day clock and plot counts instead.
+        """
+        res = data.get("resources") if isinstance(data.get("resources"), dict) else {}
+        clock = data.get("clock") if isinstance(data.get("clock"), dict) else {}
+        counts = data.get("counts") if isinstance(data.get("counts"), dict) else {}
+        inventory = res.get("inventory") if isinstance(res.get("inventory"), dict) else {}
+        items = [
+            f"{key} x{int(value)}"
+            for key, value in sorted(inventory.items())
+            if isinstance(value, (int, float)) and int(value) > 0
+        ]
+        seconds = clock.get("seconds_into_day")
+        try:
+            total = int(float(seconds))
+            hhmm = f"{total // 3600:02d}:{(total % 3600) // 60:02d}"
+        except (TypeError, ValueError):
+            hhmm = "?"
+        paused = " (paused)" if bool(clock.get("paused")) else ""
+        lines = [
+            f"- Farm mode: {data.get('mode') or '?'} — the game is "
+            f"{'ready' if bool(data.get('ready')) else 'NOT ready'}",
+            f"- Coins: {res.get('coins', '?')} · Mana: {res.get('mana', '?')} "
+            f"(earned {res.get('mana_earned', '?')})",
+            f"- Inventory: {', '.join(items) if items else 'empty'}",
+            f"- Farm: {counts.get('plants', 0)} planted crops, "
+            f"{counts.get('grid_crops', 0)} grid crops, {counts.get('objects', 0)} "
+            f"objects, {counts.get('animals', 0)} animals",
+            f"- Clock: day {clock.get('day', '?')}, {hhmm}{paused}",
+        ]
+        if isinstance(caretaker_md, dict):
+            state_txt = "armed" if bool(caretaker_md.get("armed")) else "idle"
+            lines.append(f"- Caretaker policy: {state_txt}")
+        pending = data.get("pending_mutations")
+        try:
+            if int(pending) > 0:
+                lines.append(f"- Pending game mutations: {int(pending)}")
+        except (TypeError, ValueError):
+            pass
+        return lines
+
+    def _action_hint_lines(self) -> List[str]:
+        """Beat verb-menu lines for the verbs this connector currently serves."""
+        prefix = f"vessel_{ENVIRONMENT}_"
+        hints: List[str] = []
+        for verb in self.get_world_actions():
+            sentence = _ACTION_HINTS.get(verb)
+            if sentence:
+                hints.append(f"- {sentence.format(p=prefix)}")
+        mutation_served = any(
+            verb in MUTATION_VERBS for verb in self.get_world_actions()
+        )
+        if not mutation_served:
+            hints.append(
+                "- The farm is in Observe mode: only read verbs are served "
+                "right now; a human switches the mode in the game's bridge "
+                "panel, and mutations stay refused until then."
+            )
+        return hints
+
     def _goal_extra(self) -> Dict[str, Any]:
         """Beat-visible goal fields for the world snapshot."""
         extra: Dict[str, Any] = {}
@@ -892,6 +985,21 @@ class LittleFarmConnector(VesselConnectorBase):
         ]
         if affordances:
             state.extra["affordances"] = affordances
+        # Farm-shaped beat rendering: the generic vessel beat template is
+        # Minecraft-shaped (health/position/blocks); these keys switch the
+        # snapshot and the action-beat verb menu to the farm's vocabulary.
+        committed = (
+            result.get("status") == "committed" and result.get("ok") is True
+        )
+        caretaker_md = state.extra.get("caretaker")
+        if committed:
+            state.extra["world_lines"] = self._farm_lines(data, caretaker_md)
+        else:
+            state.extra["world_lines"] = [
+                f"- Farm bridge: not ready right now "
+                f"({result.get('detail') or 'unavailable'})",
+            ]
+        state.extra["action_hints"] = self._action_hint_lines()
         if result.get("status") == "committed" and result.get("ok") is True:
             state.extra = {"snapshot": data}
             state.flags = {

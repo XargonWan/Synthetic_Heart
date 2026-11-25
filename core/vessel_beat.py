@@ -203,6 +203,39 @@ def _fmt_affordances(affordances: list[Any]) -> str:
     return "; ".join(lines) if lines else "none"
 
 
+def _snapshot_lines(extra: dict) -> "list[str] | None":
+    """Connector-supplied snapshot lines for the beat's "where you are" block.
+
+    A world whose body is not a Minecraft-style avatar (no health, position or
+    block grid) supplies its own ready-rendered snapshot lines via
+    ``extra["world_lines"]`` (each already starting with ``"- "``). When they
+    are present they REPLACE the generic Health/Position/Time/Equipment/
+    entities/blocks/Inventory lines; the affordance/goal/recent lines still
+    render from ``extra`` afterwards. ``None`` (or empty) keeps the generic
+    body, so worlds that never set the key are unchanged.
+    """
+    raw = extra.get("world_lines")
+    if not isinstance(raw, list):
+        return None
+    lines = [str(x).strip() for x in raw if str(x).strip()]
+    return lines or None
+
+
+def _action_hints(extra: dict) -> "list[str] | None":
+    """Connector-supplied concrete verb menu for the action beat.
+
+    ``extra["action_hints"]`` is a list of user-ready lines (each already
+    starting with ``"- "``) naming THIS world's doing-verbs with how to call
+    them. When present it replaces the generic Minecraft-shaped verb menu and
+    its "gather stone, craft tools, build a shelter" reinforcement paragraph.
+    """
+    raw = extra.get("action_hints")
+    if not isinstance(raw, list):
+        return None
+    lines = [str(x).strip() for x in raw if str(x).strip()]
+    return lines or None
+
+
 def _has_current_goal(goal: Any) -> bool:
     """Structural check: does Synth currently hold an active goal?
 
@@ -572,17 +605,24 @@ def build_will_prompt(world_state: Any, world: str) -> str:
         "poetic narration, or philosophical musings about your existence.]",
         "",
         "Where you are right now:",
-        f"- Health: {health_txt}",
-        f"- Position: {position_txt}",
     ]
-    if when_txt:
-        lines.append(f"- Time: {when_txt}")
-    lines.append(_fmt_equipment(extra))
+    snapshot = _snapshot_lines(extra)
+    if snapshot is None:
+        lines.extend([f"- Health: {health_txt}", f"- Position: {position_txt}"])
+        if when_txt:
+            lines.append(f"- Time: {when_txt}")
+        lines.append(_fmt_equipment(extra))
+        lines.extend(
+            [
+                f"- Nearby entities/NPCs: {entities_txt}",
+                f"- Nearby blocks of interest: {blocks_txt}",
+                f"- Inventory: {inventory_txt}",
+            ]
+        )
+    else:
+        lines.extend(snapshot)
     lines.extend(
         [
-            f"- Nearby entities/NPCs: {entities_txt}",
-            f"- Nearby blocks of interest: {blocks_txt}",
-            f"- Inventory: {inventory_txt}",
             f"- Things you could interact with: {affordances_txt}",
             f"- Your current goal: {goal_txt}",
             f"- Things you set out to do before: {recent_txt}",
@@ -1009,17 +1049,29 @@ def build_goal_prompt(world_state: Any, world: str) -> str:
         "or philosophical musings about your existence.]",
         "",
         "Where you are right now:",
-        f"- Health: {health_txt}",
-        f"- Position: {position_txt}",
-        _fmt_equipment(extra),
-        f"- Nearby entities/NPCs: {entities_txt}",
-        f"- Nearby blocks of interest: {blocks_txt}",
-        f"- Inventory: {inventory_txt}",
-        f"- Things you could interact with: {affordances_txt}",
-        f"- Your current goal: {goal_txt}",
-        f"- Things you set out to do before: {recent_txt}",
-        "",
     ]
+    snapshot = _snapshot_lines(extra)
+    if snapshot is None:
+        lines.extend(
+            [
+                f"- Health: {health_txt}",
+                f"- Position: {position_txt}",
+                _fmt_equipment(extra),
+                f"- Nearby entities/NPCs: {entities_txt}",
+                f"- Nearby blocks of interest: {blocks_txt}",
+                f"- Inventory: {inventory_txt}",
+            ]
+        )
+    else:
+        lines.extend(snapshot)
+    lines.extend(
+        [
+            f"- Things you could interact with: {affordances_txt}",
+            f"- Your current goal: {goal_txt}",
+            f"- Things you set out to do before: {recent_txt}",
+            "",
+        ]
+    )
 
     if not has_goal:
         lines.append(
@@ -1142,58 +1194,100 @@ def build_action_prompt(world_state: Any, world: str) -> str:
         "or philosophical musings about your existence.]",
         "",
         "Where you are right now:",
-        f"- Health: {health_txt}",
-        f"- Position: {position_txt}",
-        _fmt_equipment(extra),
-        f"- Nearby entities/NPCs: {entities_txt}",
-        f"- Nearby blocks of interest: {blocks_txt}",
-        f"- Inventory: {inventory_txt}",
-        f"- Things you could interact with: {affordances_txt}",
-        f"- Your current goal: {goal_txt}",
-        "",
-        "This goal is your own — a personal objective you chose for yourself, "
-        "not a task anyone gave you. Pursue it as your own intention.",
-        "",
-        "This is a moment of action, not reflection. You already decided what "
-        "you want — now take ONE concrete step toward the current step of your "
-        "goal, using what is actually around you above. Do not just think or "
-        "restate the plan: pick the verb that moves the plan forward and use "
-        "it now. Depending on what your current step needs, that might be:",
-        f"- `{prefix}collect_block` to gather several of a block you can see "
-        "(give its exact id as 'name' and how many as 'count') — this is the "
-        "reliable way to stock up on a material;",
-        f"- `{prefix}mine` to break one specific block you can see (by 'target');",
-        f"- `{prefix}craft` to turn materials you already hold into something "
-        "(by exact item id), or `{prefix}smelt` to cook/refine;",
-        f"- `{prefix}place` to put a block down when you are building;",
-        f"- `{prefix}goto` to walk to a spot or a thing you named, when the "
-        "thing you need is out of reach.",
-        "",
-        "REMEMBER — survival and progress come from DIRECT ACTION, not from "
-        "watching. Observing, checking status, scanning the area and chatting "
-        "are BACKGROUND: they never gather stone, never craft a tool, never "
-        "smelt ore, never build a shelter. If your current step needs a "
-        "material, an object or a structure, an observation or a chat verb is "
-        "a stall, not a choice — the only verbs that actually move the plan "
-        f"forward are `{prefix}collect_block`, `{prefix}mine`, `{prefix}craft`, "
-        f"`{prefix}smelt` and `{prefix}place`. Pick the one that delivers what "
-        "your step asks for and use it now. You survive with your hands, not "
-        "your eyes.",
-        "",
-        "This is a moment to ACT, not to talk. Do NOT narrate your plan, "
+    ]
+    snapshot = _snapshot_lines(extra)
+    if snapshot is None:
+        lines.extend(
+            [
+                f"- Health: {health_txt}",
+                f"- Position: {position_txt}",
+                _fmt_equipment(extra),
+                f"- Nearby entities/NPCs: {entities_txt}",
+                f"- Nearby blocks of interest: {blocks_txt}",
+                f"- Inventory: {inventory_txt}",
+            ]
+        )
+    else:
+        lines.extend(snapshot)
+    lines.extend(
+        [
+            f"- Things you could interact with: {affordances_txt}",
+            f"- Your current goal: {goal_txt}",
+            "",
+            "This goal is your own — a personal objective you chose for yourself, "
+            "not a task anyone gave you. Pursue it as your own intention.",
+            "",
+            "This is a moment of action, not reflection. You already decided what "
+            "you want — now take ONE concrete step toward the current step of your "
+            "goal, using what is actually around you above. Do not just think or "
+            "restate the plan: pick the verb that moves the plan forward and use "
+            "it now. Depending on what your current step needs, that might be:",
+        ],
+    )
+    hints = _action_hints(extra)
+    if hints is None:
+        lines.extend(
+            [
+                f"- `{prefix}collect_block` to gather several of a block you can see "
+                "(give its exact id as 'name' and how many as 'count') — this is the "
+                "reliable way to stock up on a material;",
+                f"- `{prefix}mine` to break one specific block you can see (by 'target');",
+                f"- `{prefix}craft` to turn materials you already hold into something "
+                "(by exact item id), or `{prefix}smelt` to cook/refine;",
+                f"- `{prefix}place` to put a block down when you are building;",
+                f"- `{prefix}goto` to walk to a spot or a thing you named, when the "
+                "thing you need is out of reach.",
+            ]
+        )
+    else:
+        lines.extend(hints)
+    lines.extend(
+        [
+            "",
+        ]
+    )
+    if hints is None:
+        lines.append(
+            "REMEMBER — survival and progress come from DIRECT ACTION, not from "
+            "watching. Observing, checking status, scanning the area and chatting "
+            "are BACKGROUND: they never gather stone, never craft a tool, never "
+            "smelt ore, never build a shelter. If your current step needs a "
+            "material, an object or a structure, an observation or a chat verb is "
+            "a stall, not a choice — the only verbs that actually move the plan "
+            f"forward are `{prefix}collect_block`, `{prefix}mine`, `{prefix}craft`, "
+            f"`{prefix}smelt` and `{prefix}place`. Pick the one that delivers what "
+            "your step asks for and use it now. You survive with your hands, not "
+            "your eyes."
+        )
+    else:
+        lines.append(
+            "REMEMBER — progress in this world comes from DIRECT ACTION, not "
+            "from watching. Observing, checking status and chatting are "
+            "BACKGROUND: they never change the world on their own. If the "
+            "current step needs a real change (buying, planting, tending, "
+            "harvesting, trading, building — whatever this world's doing-verbs "
+            "listed above cover), an observation or a chat verb is a stall, "
+            "not a choice. Pick the verb that delivers what the step asks for "
+            "and use it now."
+        )
+    lines.extend(
+        [
+            "",
+            "This is a moment to ACT, not to talk. Do NOT narrate your plan, "
         "announce your goal, or chat here — return no `say` action even if a "
         "player is nearby. Any conversation you can see above already happened "
         "and, if it needed a reply, you gave it in a separate reactive turn; "
         "when someone speaks to you again you will get another turn to answer. "
-        "For now, just do the one concrete thing.",
-        "",
-        "Use the exact block/item/entity ids shown above — copy them verbatim, "
-        "never invent one. Look at your inventory to judge what you still need "
-        f"versus what you already have. When you have finished the current "
-        f"step, call `{prefix}update_goal` with 'advance' set to true to move "
-        "on; mark the whole goal 'done' when you have truly achieved it. You "
-        "are the judge of your own progress.",
-    ]
+            "For now, just do the one concrete thing.",
+            "",
+            "Use the exact block/item/entity ids shown above — copy them verbatim, "
+            "never invent one. Look at your inventory to judge what you still need "
+            f"versus what you already have. When you have finished the current "
+            f"step, call `{prefix}update_goal` with 'advance' set to true to move "
+            "on; mark the whole goal 'done' when you have truly achieved it. You "
+            "are the judge of your own progress.",
+        ],
+    )
 
     # Curated game-rule facts relevant to the goal/surroundings (reference
     # only). The connector selected these structurally into extra["knowledge"];
