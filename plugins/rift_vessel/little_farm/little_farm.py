@@ -61,6 +61,30 @@ class LittleFarmVesselPlugin(PluginBase):
         self.lifecycle = LittleFarmLifecycle.instance()
         self.last_error: str | None = None
         self.status = "disabled"
+        # Register every setting eagerly so the WebUI card shows the full
+        # config surface immediately. The config API registers a definition on
+        # first get_value; without this only the enabled switch (read during
+        # start) existed and the token/port fields stayed invisible until the
+        # listener first started - which it refuses to do unconfigured.
+        import plugins.rift_vessel.little_farm.lifecycle as _lifecycle
+
+        for getter in (
+            _lifecycle.bridge_enabled,
+            _lifecycle.bridge_host,
+            _lifecycle.bridge_port,
+            _lifecycle.bridge_token,
+            _lifecycle.principal_id,
+            _lifecycle.world_id,
+            _lifecycle.connect_timeout,
+            _lifecycle.command_timeout,
+        ):
+            try:
+                getter()
+            except Exception as exc:  # pragma: no cover - defensive
+                log_warning(
+                    "[little_farm_vessel] setting registration failed for %s: %s"
+                    % (getattr(getter, "__name__", "?"), exc)
+                )
 
     # ------------------------------------------------------------------
     # Plugin contract
