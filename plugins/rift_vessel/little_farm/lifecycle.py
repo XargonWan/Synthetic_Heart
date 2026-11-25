@@ -25,7 +25,7 @@ from core.logging_utils import log_info, log_warning
 
 from .listener import LittleFarmListener
 
-CONFIG_COMPONENT = "little_farm"
+CONFIG_COMPONENT = "little_farm_vessel"
 CONFIG_GROUP = "vessels"
 
 TOKEN_KEY = "LITTLE_FARM_BRIDGE_TOKEN"
