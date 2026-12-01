@@ -12,7 +12,9 @@ only that: a few things the model may *do*. This is their API.
     the Core's safety policy applies (``security_level``, ``external_effects``).
 
 ``action.execute`` (Core to extension)
-    called when the model uses one of the actions: ``{"name", "payload"}``; the extension answers
+    called when the model uses one of the actions: ``{"name", "payload", "turn"}`` (``turn`` is
+    ``{"beat": bool, "beat_type": str}``, from the turn's routing metadata: whether the synth is on
+    one of its own beats, so an action that changes the world can refuse); the extension answers
     ``{"status", "message", "files"}``. The call has a time limit. ``files`` (at most 4, each
     ``{"path", "filename", "mime_type"}``, paths inside the extension's own data directory, such as
     a picture it made) are copied by the Core into its own media tree, checked like any inbound
@@ -26,7 +28,8 @@ only that: a few things the model may *do*. This is their API.
     each up to 4,000 characters. The list replaces the previous one; an empty ``blocks`` removes
     them all. ``when`` says on which turns it rides: every turn (default), only the ones a person
     starts (``chat``) or only the ones the synth starts itself (``beat``); the Core decides from
-    the turn's routing metadata, never from its text. ``supersedes`` names a built-in provider
+    the turn's routing metadata, never from its text; ``beat_types`` (a list) narrows a ``beat``
+    block to those kinds of beat. ``supersedes`` names a built-in provider
     whose own text for the same thing is dropped while this block is present. The Core keeps the
     latest and renders it under ``[Heading]``; the extension pushes when its data changes, so a
     prompt never waits for it.
@@ -178,14 +181,24 @@ class Block:
     text: str
     when: str = "always"
     supersedes: str | None = None
+    beat_types: tuple[str, ...] = ()
+
+
+def beat_info(message: Any, context_memory: Any) -> tuple[bool, str]:
+    """``(is_beat, beat_type)``: whether the turn is one the synth started itself (a GRILLO
+    beat), from the routing markers the chain puts on it, never from the message text."""
+    is_beat, beat_type = False, ""
+    if isinstance(context_memory, Mapping):
+        is_beat = bool(context_memory.get("grillo_beat"))
+        beat_type = str(context_memory.get("beat_type") or "")
+    if not is_beat:
+        is_beat = bool(getattr(message, "grillo_beat", False))
+        beat_type = beat_type or str(getattr(message, "beat_type", "") or "")
+    return is_beat, beat_type
 
 
 def is_beat_turn(message: Any, context_memory: Any) -> bool:
-    """Whether the turn is one the synth started itself (a GRILLO beat), from the routing
-    markers the chain puts on it: never from the message text."""
-    if isinstance(context_memory, Mapping) and context_memory.get("grillo_beat"):
-        return True
-    return bool(getattr(message, "grillo_beat", False))
+    return beat_info(message, context_memory)[0]
 
 
 def clean_blocks(raw: Mapping[str, Any]) -> dict[str, Block]:
@@ -216,7 +229,18 @@ def clean_blocks(raw: Mapping[str, Any]) -> dict[str, Block]:
                 ErrorCode.INVALID_PARAMS,
                 f"{name}: supersedes is one of {context_blocks.SUPERSEDABLE}",
             )
-        blocks[name] = Block(heading, text[:MAX_BLOCK_TEXT], when, supersedes)
+        types = block.get("beat_types") or []
+        if (
+            not isinstance(types, list)
+            or len(types) > 20
+            or not all(isinstance(t, str) and 0 < len(t) <= 60 for t in types)
+        ):
+            raise RpcError(
+                ErrorCode.INVALID_PARAMS, f"{name}: beat_types is a short list of text"
+            )
+        blocks[name] = Block(
+            heading, text[:MAX_BLOCK_TEXT], when, supersedes, tuple(types)
+        )
     return blocks
 
 
@@ -281,11 +305,13 @@ class RemoteActionPlugin:
     async def get_static_injection(
         self, message: Any = None, context_memory: Any = None
     ) -> dict[str, str]:
-        beat = is_beat_turn(message, context_memory)
+        beat, beat_type = beat_info(message, context_memory)
         return {
             self.block_key(name): block.text
             for name, block in self.blocks.items()
-            if block.text and block.when in ("always", "beat" if beat else "chat")
+            if block.text
+            and block.when in ("always", "beat" if beat else "chat")
+            and (not beat or not block.beat_types or beat_type in block.beat_types)
         }
 
     def get_prompt_instructions(self, action_name: str) -> dict[str, Any]:
@@ -336,12 +362,15 @@ class RemoteActionPlugin:
         if name not in self.specs:
             return {"status": "failed", "message": f"Unknown action {name}"}
         payload = action.get("payload")
+        beat, beat_type = beat_info(original_message, context)
+        turn = {"beat": beat, "beat_type": beat_type[:60]}
         try:
             result = await self._session.call(
                 "action.execute",
                 {
                     "name": name,
                     "payload": dict(payload) if isinstance(payload, Mapping) else {},
+                    "turn": turn,
                 },
                 timeout=EXECUTE_TIMEOUT,
             )

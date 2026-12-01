@@ -310,7 +310,7 @@ capability it announces in ``interfaces.register(capabilities=[...])``):
        fields. The Core registers a plugin that stands for the extension (the actions reach the
        prompt, the payload is validated against the fields, the safety policy applies) and calls
        ``action.execute`` ``{name, payload}`` on it (``ctx.actions.on_execute``), which answers
-       ``{status, message, files}`` within 60 s. ``files`` (at most 4 ``{path, filename, mime_type}``
+       ``{status, message, files}`` within 60 s (``turn`` is ``{beat, beat_type}``: whether the synth is on its own beat, so an action that changes the world can refuse). ``files`` (at most 4 ``{path, filename, mime_type}``
        inside the extension's own data directory, a picture it made) are copied by the Core into its media tree under the
        inbound checks, and the answer the model reads carries the Core's paths to attach with ``send_message``. Providing again replaces the list; the plugin goes away
        with the extension. ``actions.inject`` (``ctx.actions.inject``) puts blocks of text in **every**
@@ -318,7 +318,7 @@ capability it announces in ``interfaces.register(capabilities=[...])``):
        previous list (``{}`` removes them). The Core keeps the latest and draws it under ``[heading]``
        (``core/context_blocks.py``, read by ``core.prompt_engine``), so a prompt never waits for the
        extension; push when the data changes. An extension may inject without providing actions. A block may say ``when``
-       (``always``, ``chat`` for turns a person starts, ``beat`` for the ones the synth starts: decided from the
+       (``always``, ``chat`` for turns a person starts, ``beat`` for the ones the synth starts, narrowed by ``beat_types``: decided from the
        turn's routing markers) and ``supersedes`` (``weather`` or ``location``: the built-in provider's text is dropped while
        the block is there).
    * - ``time.house_zone`` capability

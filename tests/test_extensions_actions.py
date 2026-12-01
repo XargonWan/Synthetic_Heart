@@ -226,7 +226,14 @@ async def test_execute_asks_the_extension_and_returns_its_answer() -> None:
     )
     assert result == {"status": "success", "message": "Sunny"}
     assert session.calls == [
-        ("action.execute", {"name": "get_forecast", "payload": {"city": "Rome"}})
+        (
+            "action.execute",
+            {
+                "name": "get_forecast",
+                "payload": {"city": "Rome"},
+                "turn": {"beat": False, "beat_type": ""},
+            },
+        )
     ]
 
 
@@ -531,3 +538,46 @@ async def test_at_most_four_files_are_taken_and_none_without_a_media_bridge() ->
         {"type": "get_forecast", "payload": {"city": "x"}}
     )
     assert out["status"] == "failed" and "files" not in out
+
+
+@pytest.mark.asyncio
+async def test_the_extension_is_told_when_the_synth_is_on_its_own_beat() -> None:
+    session = FakeSession({"status": "success"})
+    p = plugin(session)
+    await p.execute_action(
+        {"type": "get_forecast", "payload": {"city": "x"}},
+        context={"grillo_beat": True, "beat_type": "morning"},
+    )
+    await p.execute_action(
+        {"type": "get_forecast", "payload": {"city": "x"}},
+        original_message=SimpleNamespace(grillo_beat=True, beat_type="dream"),
+    )
+    assert session.calls[0][1]["turn"] == {"beat": True, "beat_type": "morning"}
+    assert session.calls[1][1]["turn"] == {"beat": True, "beat_type": "dream"}
+
+
+@pytest.mark.asyncio
+async def test_a_beat_block_can_be_narrowed_to_some_kinds_of_beat(
+    env: tuple[Env, FakeHost],
+) -> None:
+    e, host = env
+    client = await connect(e, CAP_ACTIONS)
+    await client.call(
+        "actions.inject",
+        blocks={
+            "house": {
+                "heading": "Home",
+                "text": "lights on",
+                "when": "beat",
+                "beat_types": ["morning"],
+            }
+        },
+    )
+    plugin_ = host.plugins["dev_weather"]
+    assert await plugin_.get_static_injection(
+        None, {"grillo_beat": True, "beat_type": "morning"}
+    )
+    assert not await plugin_.get_static_injection(
+        None, {"grillo_beat": True, "beat_type": "dream"}
+    )
+    assert not await plugin_.get_static_injection(None, {})  # a chat turn

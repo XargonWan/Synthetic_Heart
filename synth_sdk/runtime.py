@@ -511,18 +511,23 @@ class Actions(_Namespace):
     def on_execute(
         self,
         handler: Callable[
-            [str, dict[str, Any]], Awaitable[dict[str, Any]] | dict[str, Any]
+            [str, dict[str, Any], dict[str, Any]],
+            Awaitable[dict[str, Any]] | dict[str, Any],
         ],
     ) -> None:
-        """``handler(name, payload)`` answers a use of one of your actions with
+        """``handler(name, payload, turn)`` answers a use of one of your actions with
         ``{"status": "success" | "failed" | ..., "message": text}`` (text the model reads). Add
         ``"files": [{"path", "filename", "mime_type"}]`` (at most 4, inside your own data directory,
         such as a picture you made) and the Core copies them into its media tree and gives the model
-        its own paths to attach to a message; your copies are removed."""
+        its own paths to attach to a message; your copies are removed. ``turn`` is ``{"beat":
+        bool, "beat_type": str}``: whether the synth is on one of its own beats (an action that
+        changes the world may refuse then)."""
 
         async def adapter(params: dict[str, Any]) -> dict[str, Any]:
             result: Any = handler(
-                str(params.get("name", "")), dict(params.get("payload") or {})
+                str(params.get("name", "")),
+                dict(params.get("payload") or {}),
+                dict(params.get("turn") or {}),
             )
             if asyncio.iscoroutine(result):
                 result = await result
