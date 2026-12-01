@@ -100,6 +100,7 @@ Contents
    repository_implementation
    remaining_work
    legacy_engines_audit
+   extraction_needs
    manual_checklist
    open_questions
    testing_strategy
