@@ -121,6 +121,28 @@ def read_archive_manifest(path: Path, *, require_stored: bool = True) -> Manifes
     return parse_manifest_text(text, source=f"{source}!{MANIFEST_FILENAME}")
 
 
+#: What the libraries an extension carries are called: they are resolved when the package is built
+#: (``uv pip install``), so they move with the world even when nothing the author wrote did.
+LIBS_DIR = "lib"
+
+
+def archive_source_sha256(path: Path) -> str:
+    """A hash of **what the author wrote**: every file of the package except the libraries
+    (``lib/``), by name and content, independent of the order, the timestamps and the
+    compression. Two builds of one source give the same value even when a library they bundle
+    resolved to another release in between, which the hash of the whole file does not: so
+    "this version changed" is told by this, never by the archive's own SHA-256."""
+    digest = hashlib.sha256()
+    with zipfile.ZipFile(path) as bundle:
+        for name in sorted(bundle.namelist()):
+            if name.endswith("/") or name.split("/", 1)[0] == LIBS_DIR:
+                continue
+            digest.update(name.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(hashlib.sha256(bundle.read(name)).digest())
+    return digest.hexdigest()
+
+
 def archive_sha256(path: Path) -> str:
     """Return the SHA-256 of the archive file: its identity in a repository index."""
     digest = hashlib.sha256()

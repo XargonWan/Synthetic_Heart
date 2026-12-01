@@ -21,10 +21,15 @@ from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
-from core.extensions.archive import archive_sha256, read_archive_manifest
+from core.extensions.archive import (
+    archive_sha256,
+    archive_source_sha256,
+    read_archive_manifest,
+)
 from core.extensions.manifest import MANIFEST_FILENAME, Manifest, load_manifest
 from core.extensions.repo.index import (
     INDEX_NAME,
+    MAX_INDEX_RELEASES,
     MAX_SCREENSHOT_BYTES,
     MAX_SCREENSHOTS,
     SCREENSHOT_SUFFIXES,
@@ -103,6 +108,11 @@ def pack_extension(
 ) -> tuple[Path, Manifest]:
     """Pack ``source`` into ``repo_dir/packages/<publisher>/<name>-<version>.synthx``."""
     manifest = load_manifest(source / MANIFEST_FILENAME)
+    if not manifest.changelog:
+        raise PackError(
+            f"{source / MANIFEST_FILENAME} has no [[changelog]]: the version of an extension is "
+            "its newest changelog entry, so one is needed to build a package"
+        )
     with tempfile.TemporaryDirectory(prefix="synth-pack-") as scratch:
         tree = Path(scratch) / "tree"
         listed = packignore(source)
@@ -239,6 +249,11 @@ def build_index(
                 "description": manifest.description,
                 "experimental": manifest.experimental,
                 "default_install": manifest.id in default_install,
+                "source_sha256": archive_source_sha256(archive),
+                "changelog": [
+                    {"version": e.version, "date": e.date, "notes": list(e.notes)}
+                    for e in manifest.changelog[:MAX_INDEX_RELEASES]
+                ],
                 **(
                     {"url": url_base + archive.name}
                     if url_base and url_above and archive.stat().st_size > url_above

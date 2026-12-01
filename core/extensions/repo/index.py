@@ -27,7 +27,7 @@ from typing import Any
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
-from core.extensions.manifest import EXTENSION_ID_RE
+from core.extensions.manifest import EXTENSION_ID_RE, ChangelogEntry
 
 INDEX_NAME = "synth-repo.json"
 SIGNATURE_NAME = "synth-repo.json.sig"
@@ -54,6 +54,8 @@ class IndexError_(ValueError):  # noqa: N818 - named to avoid shadowing the buil
 #: files of the repository next to the package, and the signed index names each one's SHA-256.
 MAX_SCREENSHOTS = 8
 MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024
+#: How many releases of an extension the index carries (its manifest holds all of them).
+MAX_INDEX_RELEASES = 10
 SCREENSHOT_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 
 
@@ -89,6 +91,11 @@ class PackageEntry:
     #: The pictures the catalog shows, in file-name order (the ``screenshots/`` folder of the
     #: extension).
     screenshots: tuple[Screenshot, ...] = ()
+    #: A hash of what the author wrote (the package without ``lib/``): how a repository tells
+    #: that a version changed (``archive_source_sha256``). Empty in an index built before it.
+    source_sha256: str = ""
+    #: The newest releases of the extension, from its manifest's ``[[changelog]]`` (newest first).
+    changelog: tuple[ChangelogEntry, ...] = ()
     #: Where to download the package when it is not kept in the repository itself (a
     #: package too big for a Git host, hosted as a release asset). ``https`` only; the
     #: SHA-256 and size above still decide whether the file is the right one.
@@ -183,6 +190,36 @@ def _entry(raw: Any, position: int) -> PackageEntry:
     ):
         problems.append(f"{where}.authors must be a list of names")
         raw_authors = []
+    source_sha = raw.get("source_sha256", "")
+    if source_sha != "" and not (
+        isinstance(source_sha, str) and _SHA256.match(source_sha)
+    ):
+        problems.append(f"{where}.source_sha256 must be 64 lowercase hex digits")
+        source_sha = ""
+    releases: list[ChangelogEntry] = []
+    raw_releases = raw.get("changelog", [])
+    if not isinstance(raw_releases, list) or len(raw_releases) > MAX_INDEX_RELEASES:
+        problems.append(
+            f"{where}.changelog must be a list of at most {MAX_INDEX_RELEASES}"
+        )
+        raw_releases = []
+    for n, item in enumerate(raw_releases):
+        notes = item.get("notes") if isinstance(item, dict) else None
+        if not (
+            isinstance(item, dict)
+            and isinstance(item.get("version"), str)
+            and isinstance(item.get("date"), str)
+            and isinstance(notes, list)
+            and len(notes) <= 30
+            and all(isinstance(t, str) for t in notes)
+        ):
+            problems.append(f"{where}.changelog[{n}] is not a release")
+            continue
+        releases.append(
+            ChangelogEntry(
+                item["version"][:40], item["date"][:10], tuple(t[:400] for t in notes)
+            )
+        )
     kind = raw.get("kind", "")
     if kind not in ("", "plugin", "skins"):
         problems.append(f"{where}.kind must be 'plugin' or 'skins'")
@@ -239,6 +276,8 @@ def _entry(raw: Any, position: int) -> PackageEntry:
         default_install=bool(raw.get("default_install", False)),
         capabilities=tuple(caps),
         authors=tuple(a[:80] for a in raw_authors[:8]),
+        source_sha256=source_sha,
+        changelog=tuple(releases),
         screenshots=tuple(shots),
         kind="skins" if kind == "skins" else "",
         url=url,

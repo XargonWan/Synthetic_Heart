@@ -53,9 +53,13 @@ def make_source(
 [extension]
 id = "{ext_id}"
 name = "{name.title()}"
-version = "{version}"
 description = "test"
 experimental = {str(experimental).lower()}
+
+[[changelog]]
+version = "{version}"
+date = "2026-01-01"
+notes = ["test build"]
 
 [compat]
 core_api = "{core_api}"

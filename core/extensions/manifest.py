@@ -63,8 +63,24 @@ _TOP_LEVEL_KEYS = frozenset(
         "permissions",
         "python",
         "config",
+        "changelog",
     }
 )
+
+#: A changelog holds at most this many entries, each at most this many notes of this length.
+MAX_CHANGELOG_ENTRIES = 100
+MAX_CHANGELOG_NOTES = 30
+MAX_NOTE_LENGTH = 400
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+@dataclass(frozen=True)
+class ChangelogEntry:
+    """One release of the extension, as in a Flatpak manifest's list of releases."""
+
+    version: str
+    date: str
+    notes: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -350,6 +366,10 @@ class Manifest:
     permissions: Permissions = field(default_factory=Permissions)
     python_requirements: tuple[str, ...] = ()
     config: tuple[ConfigField, ...] = ()
+    #: The releases, newest first. The **version of the extension is the first entry**: it is not
+    #: written anywhere else (an old manifest with ``[extension] version`` and no changelog
+    #: still loads, so what is installed keeps working; the packer refuses to build one).
+    changelog: tuple[ChangelogEntry, ...] = ()
 
     @property
     def author(self) -> str:
@@ -509,7 +529,9 @@ def _parse_extension(data: Mapping[str, Any], c: _Collector) -> dict[str, Any]:
             "extension.id",
             f"must look like 'publisher/name' (lowercase letters, digits, '_' or '-'), got {ext_id!r}",
         )
-    version = c.string(table, "version", "extension", required=True)
+    # The version is the newest [[changelog]] entry; ``[extension] version`` is only read from a
+    # manifest that has no changelog (a package built before the changelog existed).
+    version = c.string(table, "version", "extension")
     if version and not _valid_version(version):
         c.add("extension.version", f"is not a valid version: {version!r}")
     return {
@@ -521,6 +543,75 @@ def _parse_extension(data: Mapping[str, Any], c: _Collector) -> dict[str, Any]:
         "license": c.string(table, "license", "extension"),
         "experimental": c.boolean(table, "experimental", "extension"),
     }
+
+
+def _parse_changelog(
+    data: Mapping[str, Any], c: _Collector
+) -> tuple[ChangelogEntry, ...]:
+    """``[[changelog]]``: ``version``, ``date`` (``YYYY-MM-DD``) and ``notes`` (a list of text),
+    newest first, versions strictly decreasing."""
+    raw = data.get("changelog")
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not raw:
+        c.add("changelog", "must be a list of [[changelog]] tables")
+        return ()
+    if len(raw) > MAX_CHANGELOG_ENTRIES:
+        c.add("changelog", f"has more than {MAX_CHANGELOG_ENTRIES} entries")
+        return ()
+    entries: list[ChangelogEntry] = []
+    for index, item in enumerate(raw):
+        path = f"changelog[{index}]"
+        table = c.table(item, path)
+        if table is None:
+            continue
+        c.unknown_keys(table, frozenset({"version", "date", "notes"}), path)
+        version = c.string(table, "version", path, required=True)
+        if version and not _valid_version(version):
+            c.add(f"{path}.version", f"is not a valid version: {version!r}")
+        date = c.string(table, "date", path, required=True)
+        if date:
+            if not _DATE_RE.match(date):
+                c.add(f"{path}.date", f"must be YYYY-MM-DD, got {date!r}")
+            else:
+                try:
+                    from datetime import date as _date
+
+                    _date.fromisoformat(date)
+                except ValueError:
+                    c.add(f"{path}.date", f"is not a date: {date!r}")
+        notes = table.get("notes")
+        if (
+            not isinstance(notes, list)
+            or not notes
+            or len(notes) > MAX_CHANGELOG_NOTES
+            or not all(isinstance(n, str) and n.strip() for n in notes)
+        ):
+            c.add(
+                f"{path}.notes",
+                f"must be a list of 1 to {MAX_CHANGELOG_NOTES} non-empty strings",
+            )
+            notes = []
+        elif any(len(n) > MAX_NOTE_LENGTH for n in notes):
+            c.add(
+                f"{path}.notes", f"a note is longer than {MAX_NOTE_LENGTH} characters"
+            )
+        entries.append(
+            ChangelogEntry(version or "", date or "", tuple(str(n) for n in notes))
+        )
+    # newest first: every version is lower than the one before it
+    for newer, older in zip(entries, entries[1:]):
+        if (
+            _valid_version(newer.version)
+            and _valid_version(older.version)
+            and not Version(newer.version) > Version(older.version)
+        ):
+            c.add(
+                "changelog",
+                f"is not newest first: {older.version} comes after {newer.version}",
+            )
+            break
+    return tuple(entries)
 
 
 def _parse_authors(table: Mapping[str, Any], c: _Collector) -> tuple[str, ...]:
@@ -1137,13 +1228,28 @@ def parse_manifest(data: Mapping[str, Any], *, source: str = "<manifest>") -> Ma
     permissions = _parse_permissions(data, c)
     python_requirements = _parse_python(data, c)
     config = _parse_config(data, c)
+    changelog = _parse_changelog(data, c)
+
+    version = str(ext.get("version", ""))
+    if changelog:
+        if version:
+            c.add(
+                "extension.version",
+                "is not written there: the version is the newest [[changelog]] entry",
+            )
+        version = changelog[0].version
+    elif not version and "extension" in data:
+        c.add(
+            "changelog",
+            "is required: the version of the extension is its newest [[changelog]] entry",
+        )
 
     if c.errors:
         raise ManifestError(source, c.errors)
     return Manifest(
         id=ext["id"],
         name=ext["name"],
-        version=ext["version"],
+        version=version,
         description=ext["description"],
         authors=ext["authors"],
         license=ext["license"],
@@ -1155,6 +1261,7 @@ def parse_manifest(data: Mapping[str, Any], *, source: str = "<manifest>") -> Ma
         permissions=permissions,
         python_requirements=python_requirements,
         config=config,
+        changelog=changelog,
     )
 
 

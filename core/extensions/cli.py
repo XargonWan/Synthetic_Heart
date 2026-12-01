@@ -168,6 +168,17 @@ def build_parser() -> argparse.ArgumentParser:
     release.add_argument("--sign", type=Path, help="private key file")
     release.add_argument("--default-install", nargs="*", default=[])
     release.add_argument("--no-libs", action="store_true", help="do not build lib/")
+    check = sub.add_parser(
+        "check-release",
+        help="fail when a built release changes a version that is live, or lacks a changelog",
+    )
+    check.add_argument("dist", type=Path, help="the directory `release` wrote")
+    check.add_argument(
+        "--against",
+        default="",
+        help="the live catalog: a file or an https:// URL of its synth-repo.json "
+        "(none, or no such catalog yet: nothing to compare)",
+    )
     keygen = sub.add_parser("keygen", help="make a publisher key pair")
     keygen.add_argument("path", type=Path, help="where to write the private key")
     return parser
@@ -281,6 +292,23 @@ def run(argv: Sequence[str], out: Out = print) -> int:
                 out(f"{asset.name}  {asset.stat().st_size} bytes")
             out(
                 f"{len(assets)} asset(s) in {args.out}{'' if key else ' (catalog NOT signed)'}"
+            )
+            return 0
+        if args.command == "check-release":
+            from core.extensions.repo import versioning
+
+            live = versioning.load_live(args.against) if args.against else None
+            findings = versioning.check_release(versioning.built_index(args.dist), live)
+            if findings:
+                out(versioning.report(findings))
+            if any(f.error for f in findings):
+                out(
+                    "a version changed without being bumped (or has no changelog): not released"
+                )
+                return 1
+            out(
+                "versions ok"
+                + ("" if live is not None else " (nothing live to compare with)")
             )
             return 0
         if args.command == "index":

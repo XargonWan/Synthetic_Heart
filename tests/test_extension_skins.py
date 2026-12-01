@@ -21,9 +21,13 @@ SKIN_TOML = """
 [extension]
 id = "{ext_id}"
 name = "{title}"
-version = "{version}"
 description = "A skin."
 author = "Someone"
+
+[[changelog]]
+version = "{version}"
+date = "2026-01-01"
+notes = ["a skin"]
 
 [compat]
 core_api = ">=0.1,<1"
