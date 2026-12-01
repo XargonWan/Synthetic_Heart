@@ -99,6 +99,7 @@ Contents
    telegram_extension
    repository_implementation
    remaining_work
+   legacy_engines_audit
    manual_checklist
    open_questions
    testing_strategy

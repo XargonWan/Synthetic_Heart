@@ -1,3 +1,17 @@
+### feat(webui): Update all in the Catalog, interface icons, a Dashboard that follows what is installed, and the small fixes of the list
+
+**Catalog.** The top right of Catalog (Plugins and Skins) says how many of the listed extensions have an update ("3 updates available"), then **Update all** in the highlight colour (`pill-accent`), then Refresh. Update all there updates only what that list shows (`POST /api/extensions/store/update-all` takes `ids`). Every install, update or removal done in the Catalog now also refreshes the update marks of the Installed tab and its bar (they kept showing an update for an extension that had just been updated, as with OpenAI API).
+
+**Skin pictures.** A skin whose preview is bigger than the 2 MB catalog limit was published **without** its picture, silently: the release script ran the packer without Pillow, which shrinks it. The script now has `--with pillow`, and the packer warns on stderr when a skin's preview cannot be published. An uninstalled skin is shown with its picture again from the repository (tested).
+
+**Icons.** An interface an extension provides (Telegram, Matrix, Discord, ...) is listed with the `icon.svg` of its package, through the Store's icon route, instead of the SyntH logo. **Mate Engine Integration** declares the category *Interfaces*. Stage's settings drawer no longer has the *Open classic WebUI* button.
+
+**Dashboard (`official/synth_dashboard` 0.2.0).** It is no longer a fixed page of knobs. It shows a card per installed extension (state, what it provides, the statistics it publishes with `ctx.stats`) and the Core's own statistics, and the cards follow the installation. It reads the Core only through two new read-only gateway methods, `extensions.list` (capability `extensions.list`) and `stats.snapshot` (capability `stats.read`; SDK `ctx.extensions.all()` and `ctx.stats.snapshot()`), and the page asks only its own route (`./api/overview`), never the Core's HTTP API. The knobs for every setting are gone: settings are edited in the WebUI's Settings tab.
+
+**Not verified here.** Not looked at in a browser. The Dashboard needs the plugins repository rebuilt and the new capabilities granted to it (Plugins > Store).
+
+**Location.** `core/extensions/{overview,runtime,webui_store,repo/pack}.py`, `synth_sdk/runtime.py`, `core/webui.py`, `res/synth_webui/js/extension_store.js`, `frontend/src/components/settings/SettingsDrawer.vue`, `plugins/mate_engine/mate_engine.py`, plugins repository `extensions/synth_dashboard/`, `scripts/build_release.sh`.
+
 ### fix(webui): the Installed plugin list is the same grid as the Catalog, no longer resizable by hand
 
 The list of Plugins > Installed was a draggable split that remembered its width in the browser and could start very small. It is now the Catalog's layout: a list of 220 to 340 px and the details taking the rest, no divider, no frame around the details. The width the old splitter had saved (`synth.plugins.leftPaneWidth`) is forgotten the first time the tab opens. The page scrolls as a whole, like the Catalog; on a narrow screen it is still the list first, the details once a plugin is opened.

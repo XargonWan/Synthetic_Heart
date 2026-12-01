@@ -215,8 +215,23 @@ Extensions that were Core code
 #. **Radio host** against a real AzuraCast station with a model and a voice engine: it
    speaks between tracks, the Radio window in Activity shows the last remarks with replay,
    the radio status reaches the prompt when you ask about the radio, ``ffmpeg`` is present.
-#. **Dashboard** window in the More menu (settings as knobs, toggles and readouts, it edits
-   settings as you).
+#. **Dashboard** window in the More menu: a card per installed extension (running first, off
+   ones dimmed) with the statistics it publishes, and a "SyntH" card with the Core's own.
+   Install or remove an extension and its card appears or goes within 10 seconds; the period
+   (today, 3 days, 7 days) changes the numbers. Grant it ``extensions.list``,
+   ``stats.read`` and ``web.routes`` after updating it (Plugins > Store), otherwise it is empty
+   or says it could not read the overview. It no longer edits settings (Settings tab does).
+#. **Catalog**: with several updates available the top right says "N updates available" and
+   shows **Update all** in the highlight colour next to Refresh; pressing it updates only that
+   list (plugins in Plugins, skins in Skins). After updating **OpenAI API** (or any
+   extension) from the Catalog, Installed no longer shows its update arrow.
+#. **Interface icons**: Telegram, Matrix, Discord, Fluxer and the others are listed in Plugins >
+   Installed with the icon of their package, not the SyntH logo. **Mate Engine Integration**
+   is under *Interfaces*. Stage's settings drawer has no "Open classic WebUI" button
+   (rebuild the Stage release for it).
+#. **Skin pictures after the release is rebuilt** (push the Core, then run the plugins
+   repository's *publish* workflow): both Riko and Miku have their picture in the Catalog,
+   also after uninstalling them. The build log must not say "WARNING: the preview ...".
 #. **Synth Stage** loads from its extension at ``/stage/``, with avatar, chat and voice.
 #. **Harmony** and **Fish Audio** endpoints: add one from the wizard, list models and
    voices, add a Fish voice by its URL, synthesise a sentence, check the Vox and Auris

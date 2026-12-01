@@ -62,8 +62,10 @@ needs first. Status as of 2026-11-28.
    * - ``engines/external_engines/*``
      - Anthropic, Gemini, OpenAI-style, OpenRouter and xAI engines overlap the endpoint
        presets and are used by Discord.
-     - Decide per engine whether the endpoint preset fully replaces it; retire after
-       Discord has moved.
+     - Audited on 2026-12-01 (:doc:`legacy_engines_audit`): Discord has moved. Every
+       provider has a preset; two features are missing from the adapters (Gemini search
+       grounding, OpenRouter per-model routes), and a key and name migration to endpoints is
+       needed before anything is deleted.
    * - OpenAI, Gemini, Anthropic, ``custom`` protocols
      - Deliberately kept in the Core: the prompt and tool renderers and the cortex bridge
        are built around them.
