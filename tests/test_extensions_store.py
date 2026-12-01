@@ -499,6 +499,70 @@ class TestUpdates:
         assert store["inst"].updates() == []
 
     @pytest.mark.asyncio
+    async def test_update_all_can_be_limited_to_what_a_list_shows(
+        self, store: dict[str, Any]
+    ) -> None:
+        self._two(store)
+        reply = await post(store, "update-all", {"ids": ["dev/one"]})
+        assert reply["updated"] == 1 and [r["id"] for r in reply["results"]] == [
+            "dev/one"
+        ]
+        assert [u[0] for u in store["inst"].updates()] == ["dev/lib"]
+
+    def test_the_catalog_says_how_many_updates_and_offers_update_all(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        script = (root / "res/synth_webui/js/extension_store.js").read_text(
+            encoding="utf-8"
+        )
+        bar = script[
+            script.index("function refreshBar") : script.index(
+                "async function renderCatalog"
+            )
+        ]
+        # count and button come before the Refresh button, in the highlight colour
+        assert (
+            bar.index("updates available")
+            < bar.index("pill pill-accent")
+            < bar.index("parts.push(button)")
+        )
+        assert "'/update-all', { ids }" in script
+        # whatever is done in the catalog, the Installed tab's marks follow
+        done = script[script.index("toast('Done')") :]
+        assert done.index("loadUpdates(false)") < done.index("render(root)")
+
+    @pytest.mark.asyncio
+    async def test_an_update_asks_for_the_capabilities_it_added(
+        self, store: dict[str, Any]
+    ) -> None:
+        # The Dashboard got a route in an update and answered 404 until it was granted.
+        await post(store, "install", {"id": "dev/one", "grant": True})
+        store["repo"].add("dev/one", "1.1.0", caps=("log", "storage", "web.routes"))
+        store["repo"].publish()
+        reply = await post(store, "update", {"id": "dev/one"})
+        assert reply["ok"] and reply["requested"] == ["web.routes"]
+        assert reply["granted"] == []
+        assert "web.routes" not in store["inst"].grants.granted("dev/one")
+
+    @pytest.mark.asyncio
+    async def test_an_update_that_adds_nothing_asks_for_nothing(
+        self, store: dict[str, Any]
+    ) -> None:
+        await post(store, "install", {"id": "dev/one", "grant": True})
+        store["repo"].add("dev/one", "1.1.0")
+        store["repo"].publish()
+        reply = await post(store, "update", {"id": "dev/one"})
+        assert reply["ok"] and reply["requested"] == []
+
+    def test_the_page_asks_before_it_leaves_an_update_ungranted(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        script = (root / "res/synth_webui/js/extension_store.js").read_text(
+            encoding="utf-8"
+        )
+        assert (
+            script.count("askGrants(") >= 4
+        )  # definition, one update, both update-alls
+
+    @pytest.mark.asyncio
     async def test_one_that_fails_does_not_stop_the_others(
         self, store: dict[str, Any], monkeypatch: pytest.MonkeyPatch
     ) -> None:

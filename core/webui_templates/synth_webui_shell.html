@@ -857,6 +857,14 @@
             cursor: pointer;
             font-size: 0.9rem;
         }
+        /* A button in the highlight colour (Update all). */
+        .pill.pill-accent {
+            background: var(--accent);
+            border-color: var(--accent);
+            color: #fff;
+            font-weight: 600;
+        }
+        .pill.pill-accent:disabled { opacity: 0.6; cursor: wait; }
         .btn-ghost {
             background: transparent;
             border: 1px solid var(--border);

@@ -90,6 +90,28 @@
         }
     }
 
+    // An update can declare capabilities the old version did not (a route, a window): nothing
+    // of that works until they are granted, so the person is asked, as at install.
+    async function askGrants(id, requested, name) {
+        if (!requested || !requested.length) return;
+        const yes = await ask({
+            title: 'New permissions',
+            message: (name || id) + ' now asks for:',
+            details: requested,
+            question: 'Grant these capabilities now?',
+            confirmLabel: 'Grant',
+            cancelLabel: 'Not now',
+        });
+        if (yes) {
+            try {
+                await call('/grant', { id, capabilities: requested });
+                toast('Granted to ' + (name || id));
+            } catch (e) {
+                toast('Grant: ' + e.message, true);
+            }
+        }
+    }
+
     async function act(path, body, root, confirmText, progressHost) {
         const tracked = progressHost && (path === '/install' || path === '/update') && body && body.id;
         const run = (b) => (tracked ? withProgress(progressHost, body.id, () => call(path, b)) : call(path, b));
@@ -120,6 +142,8 @@
             }
             toast('Done');
             readAgain = true;
+            // The Installed tab's update marks and the bar follow what was just done.
+            await loadUpdates(false);
             // The Skins page lists what is installed too: it redraws itself.
             document.dispatchEvent(new CustomEvent('synth-extensions-changed'));
         } catch (e) {
@@ -406,8 +430,29 @@
         (data.problems || []).forEach((p) => root.appendChild(el('div', { className: 'component-error', textContent: p })));
     }
 
-    // The Refresh button of Catalog and Repositories: asks the repositories again.
-    function refreshBar() {
+    // "Update all" of one list (the plugins, or the skins): the same call as the Installed tab's
+    // bar, limited to what that list shows.
+    async function updateAll(ids, button) {
+        button.disabled = true;
+        try {
+            const result = await call('/update-all', { ids });
+            const failed = (result.results || []).filter((r) => !r.ok);
+            if (result.updated) toast('Updated ' + result.updated + (result.updated === 1 ? ' extension' : ' extensions'));
+            failed.forEach((r) => toast(r.id + ': ' + (r.error || 'failed'), true));
+            if (!result.updated && !failed.length) toast(result.error || 'Nothing to update', !!result.error);
+            for (const r of (result.results || [])) if (r.ok) await askGrants(r.id, r.requested);
+        } catch (e) {
+            toast('Update all: ' + e.message, true);
+        }
+        document.dispatchEvent(new CustomEvent('synth-extensions-changed'));
+        await loadUpdates(false);
+        reloadComponents();
+    }
+
+    // The top right of Catalog and Repositories: how many of the listed extensions have a newer
+    // version, "Update all" in the highlight colour, and the Refresh button. ``updatable`` is
+    // what the list shows with an update (empty on Repositories, which lists no extension).
+    function refreshBar(updatable) {
         const button = el('button', {
             type: 'button', className: 'filter-refresh-btn', title: 'Refresh: read the repositories again',
             textContent: '🔄',
@@ -419,7 +464,20 @@
             start(true);
             await loadUpdates(true);
         });
-        return el('div', { style: 'display:flex;justify-content:flex-end;margin-bottom:8px' }, [button]);
+        const parts = [];
+        const count = (updatable || []).length;
+        if (count) {
+            parts.push(el('span', {
+                className: 'plugins-update-count catalog-update-count',
+                textContent: count + (count === 1 ? ' update available' : ' updates available'),
+            }));
+            parts.push(el('button', {
+                type: 'button', className: 'pill pill-accent catalog-update-all', textContent: 'Update all',
+                onclick: (ev) => updateAll(updatable.map((x) => x.id), ev.currentTarget),
+            }));
+        }
+        parts.push(button);
+        return el('div', { className: 'catalog-bar', style: 'display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-bottom:8px' }, parts);
     }
 
     async function renderCatalog(root, scope) {
@@ -430,9 +488,9 @@
             return;
         }
         root.textContent = '';
-        root.appendChild(refreshBar());
-        problems(data, root);
         const offered = data.extensions.filter((x) => (x.kind === 'skins') === (scope === 'skins'));
+        root.appendChild(refreshBar(offered.filter((x) => x.update)));
+        problems(data, root);
         if (!offered.length) {
             root.appendChild(el('div', { className: 'meta', textContent: data.repositories.length
                 ? 'Nothing is offered by your repositories.'
@@ -486,7 +544,7 @@
             textContent: count + (count === 1 ? ' updatable plugin' : ' updatable plugins'),
         }));
         bar.appendChild(el('button', {
-            type: 'button', className: 'pill', textContent: 'Update all',
+            type: 'button', className: 'pill pill-accent', textContent: 'Update all',
             onclick: async (ev) => {
                 const button = ev.currentTarget;
                 button.disabled = true;
@@ -496,6 +554,7 @@
                     if (result.updated) toast('Updated ' + result.updated + (result.updated === 1 ? ' plugin' : ' plugins'));
                     failed.forEach((r) => toast(r.id + ': ' + (r.error || 'failed'), true));
                     if (!result.updated && !failed.length) toast(result.error || 'Nothing to update', !!result.error);
+                    for (const r of (result.results || [])) if (r.ok) await askGrants(r.id, r.requested);
                 } catch (e) {
                     toast('Update all: ' + e.message, true);
                 }
@@ -532,7 +591,7 @@
             node.disabled = true;
             try {
                 const result = await call('/update', { id: extensionId });
-                if (result.ok) toast('Updated ' + extensionId);
+                if (result.ok) { toast('Updated ' + extensionId); await askGrants(extensionId, result.requested); }
                 else toast(result.error || 'Update failed', true);
             } catch (e) {
                 toast('Update: ' + e.message, true);

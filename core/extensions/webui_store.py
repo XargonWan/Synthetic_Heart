@@ -71,6 +71,16 @@ def build_router(
             return {}
         return body if isinstance(body, dict) else {}
 
+    def _ungranted(ext_id: str) -> list[str]:
+        """The capabilities ``ext_id`` declares that have not been granted."""
+        try:
+            given = installer.grants.granted(ext_id)
+            return [
+                c for c in installer.requested_capabilities(ext_id) if c not in given
+            ]
+        except Exception:  # noqa: BLE001 - no manifest to read: nothing to ask
+            return []
+
     async def reload(ext_id: str, *, gone: bool = False) -> str:
         live = runtime()
         if live is None:
@@ -165,7 +175,14 @@ def build_router(
             result = installer.update(
                 ext_id, allow_untrusted=body.get("confirm_untrusted") is True
             )
-            return {"installed": result.installed, "warnings": result.warnings}
+            return {
+                "installed": result.installed,
+                "warnings": result.warnings,
+                # What the new version declares and nobody granted yet: a window or a route
+                # it did not have before answers 404 until the person grants it.
+                "requested": _ungranted(ext_id),
+                "granted": [],
+            }
 
         reply = await act(request, work)
         if isinstance(reply, dict) and reply.get("ok") and reply.get("installed"):
@@ -240,19 +257,29 @@ def build_router(
 
     @router.post(f"{ROUTE}/update-all")
     async def update_all(request: Request) -> Any:
-        """Update every extension that has a newer version. One that fails (or comes from a
+        """Update every extension that has a newer version (or only the listed ``ids``). One that fails (or comes from a
         repository that needs a confirmation) does not stop the others."""
         if not webui_auth.request_authorized(request):
             return denied()
+        # ``ids`` limits it to what a list shows (the Skins catalog updates skins only).
+        wanted = (await body_of(request)).get("ids")
+        only = (
+            {i for i in wanted if isinstance(i, str)}
+            if isinstance(wanted, list)
+            else None
+        )
 
         def work() -> list[dict[str, Any]]:
             results: list[dict[str, Any]] = []
             for ext_id, have, new in installer.updates():
+                if only is not None and ext_id not in only:
+                    continue
                 try:
                     done = installer.update(ext_id)
                     results.append(
                         {
                             "id": ext_id,
+                            "requested": _ungranted(ext_id),
                             "ok": True,
                             "from": have,
                             "to": new,
