@@ -355,8 +355,12 @@ class TestTransports:
     def test_what_kind_of_location_was_typed(self) -> None:
         assert guess_kind("/home/x/repo") == "local" and guess_kind("./repo") == "local"
         assert guess_kind("https://example.org/r") == "http"
-        assert guess_kind("https://github.com/x/y.git") == "git"
-        assert guess_kind("git@github.com:x/y.git") == "git"
+        # a GitHub repository means its releases (the catalog is a release asset) ...
+        assert guess_kind("https://github.com/x/y.git") == "github"
+        assert guess_kind("git@github.com:x/y.git") == "github"
+        # ... any other Git host is read as a Git repository
+        assert guess_kind("https://gitlab.com/x/y.git") == "git"
+        assert guess_kind("git@gitlab.com:x/y.git") == "git"
 
 
 # -------------------------------------------------------------- the store

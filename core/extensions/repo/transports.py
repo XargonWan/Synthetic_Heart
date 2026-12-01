@@ -391,7 +391,9 @@ class GithubReleaseTransport:
         if "HTTP 404" in text:
             return TransportError(
                 f"nothing is published yet: the release {self.tag!r} of {self.repo} has "
-                "no catalog (the publishing pipeline has not run for it; HTTP 404)"
+                "no catalog (HTTP 404). Either the publishing pipeline has not run for it, or "
+                "the repository publishes under another release tag: a develop build is "
+                "'latest-develop' (the Release tag field of the form, --tag on the command line)"
                 + (
                     ""
                     if self._token
@@ -496,10 +498,27 @@ class GitTransport:
         self._local.fetch(relpath, dest, limit)
 
 
+_GITHUB_URL = re.compile(
+    r"^(?:github:|https?://(?:www\.)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
+    r"([A-Za-z0-9_.-]{1,100})/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?/?$",
+    re.IGNORECASE,
+)
+
+
+def github_shorthand(location: str) -> str | None:
+    """``github:owner/name`` for any way of writing a GitHub repository (the address of its page,
+    its clone URL, ``github:owner/name``), or ``None`` for something that is not one."""
+    found = _GITHUB_URL.match(location.strip())
+    return f"github:{found.group(1)}/{found.group(2)}" if found else None
+
+
 def guess_kind(location: str) -> str:
     """``local``, ``http``, ``git`` or ``github`` for what the operator typed
     (``github:owner/name`` names a repository served as release assets)."""
-    if location.startswith("github:"):
+    if github_shorthand(location):
+        # A catalog is published as the assets of a release, not committed to the repository, so
+        # the address of a GitHub repository means its releases. (``--kind git`` still reads one
+        # committed to the repository.)
         return "github"
     if location.startswith(("https://", "http://")):
         return "git" if location.rstrip("/").endswith(".git") else "http"

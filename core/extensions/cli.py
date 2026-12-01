@@ -32,7 +32,7 @@ from core.extensions.repo.pack import (
     build_release,
     pack_extension,
 )
-from core.extensions.repo.transports import guess_kind
+from core.extensions.repo.transports import github_shorthand, guess_kind
 
 Out = Callable[[str], None]
 
@@ -81,8 +81,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add.add_argument(
         "--branch",
+        "--tag",
         default="",
-        help="a Git branch, or the release tag of a github repository",
+        help="the release tag of a github repository (latest, or latest-develop for a develop build), or a Git branch",
     )
     add.add_argument("--token", default="")
     rsub.add_parser("list", help="list repositories")
@@ -175,6 +176,8 @@ def _split(spec: str) -> tuple[str, str | None]:
 def _run_repo(args: argparse.Namespace, inst: Installer, out: Out) -> int:
     if args.repo_command == "add":
         kind = args.kind or guess_kind(args.location)
+        if kind == "github":
+            args.location = github_shorthand(args.location) or args.location
         location = (
             args.location
             if kind != "local"

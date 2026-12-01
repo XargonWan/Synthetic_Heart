@@ -159,8 +159,20 @@
     function repoForm(root) {
         const field = (placeholder, width) => el('input', { type: 'text', placeholder, style: 'width:' + width });
         const name = field('official', '9em');
-        const location = field('folder, https:// URL or Git URL', '24em');
-        const branch = field('branch (Git only)', '9em');
+        const location = field('folder, https:// URL, Git URL or github:owner/name', '24em');
+        // A GitHub repository serves its catalog from a release, so what is typed here is the
+        // release tag (``latest``, or ``latest-develop`` for a develop build); for a Git
+        // repository it is a branch. The label says which, as soon as the address does.
+        const branch = field('release tag, e.g. latest-develop', '12em');
+        const branchLabel = el('span', { textContent: 'Release tag or branch' });
+        const kindOf = () => {
+            const where = location.value.trim();
+            const github = where.startsWith('github:') || /^(https?:\/\/(www\.)?github\.com\/|git@github\.com:)/.test(where);
+            const git = !github && (where.endsWith('.git') || where.startsWith('ssh://') || where.startsWith('git@'));
+            branchLabel.textContent = github ? 'Release tag' : git ? 'Branch' : 'Release tag or branch';
+            branch.placeholder = github ? 'latest, or latest-develop' : git ? 'main' : 'release tag (GitHub) or branch (Git)';
+        };
+        location.addEventListener('input', kindOf);
         const key = field('base64, empty: unsigned', '24em');
         const trusted = el('input', { type: 'checkbox' });
         const add = el('button', {
@@ -173,7 +185,8 @@
         return el('div', { style: 'margin-top:14px' }, [
             el('h3', { textContent: 'Add a repository' }),
             el('div', { style: 'display:flex;flex-wrap:wrap;align-items:flex-end' }, [
-                labelled('Name', name), labelled('Location', location), labelled('Branch', branch),
+                labelled('Name', name), labelled('Location', location),
+                el('label', { style: 'display:flex;flex-direction:column;gap:2px;margin:0 10px 8px 0;font-size:0.85rem' }, [branchLabel, branch]),
                 labelled('Publisher public key', key),
                 labelled('Trusted', trusted), add,
             ]),

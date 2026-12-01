@@ -248,6 +248,11 @@ Extensions that were Core code
    id ``scarlet-raine/...`` (settings, data and permissions kept), updated from that repository.
    Remove the repository and restart: it does not come back. The official repository must
    stop offering the Stage and the Dashboard only **after** this works (push it second).
+#. **Adding a repository from the WebUI**: Plugins > Repositories, address
+   ``https://github.com/XargonWan/synthetic-heart-raine-plugins`` (or ``github:XargonWan/...``), tag
+   ``latest-develop``: the label of the field says *Release tag*, the repository is added and listed as
+   ``github:...@latest-develop``, and its extensions appear in the Catalog. With an empty tag and no
+   ``latest`` release the error says which tag it looked for and where to change it.
 #. **Skin pictures after the release is rebuilt** (push the Core, then run the plugins
    repository's *publish* workflow): both Riko and Miku have their picture in the Catalog,
    also after uninstalling them. The build log must not say "WARNING: the preview ...".

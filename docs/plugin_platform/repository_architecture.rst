@@ -97,7 +97,15 @@ the 162 MB user-account Telegram package needs nothing special.
 SyntH adds the repository by itself the first time the extension runtime starts
 (``official``: trusted, signed, key pinned in ``core/extensions/repo/config.py``); removing it
 afterwards sticks. A default it flags (``default_install``) is installed granted, like those of
-the baked-in repository. Only this repository has defaults: see *Default installs* below. The publisher key is ``~/.config/synth/publisher.key`` and never goes
+the baked-in repository. Only this repository has defaults: see *Default installs* below.
+
+**Adding a GitHub repository.** A catalog is published as the assets of a *release*, not committed
+to the repository, so the address of a GitHub repository (``github:owner/name``, the address of its
+page or its clone URL, with or without ``.git``) means its **releases**: it is stored as
+``github:owner/name`` and what is typed in the *branch* field is its **release tag** (``latest`` by
+default; a develop build is ``latest-develop``). The form says *Release tag* as soon as the address is
+GitHub's (and *Branch* for another Git address), and the command line takes ``--tag`` (or
+``--branch``). ``--kind git`` still reads a catalog committed to the repository. The publisher key is ``~/.config/synth/publisher.key`` and never goes
 in a repository; in CI it is the secret ``SYNTH_PUBLISHER_KEY``.
 
 **The pipeline** (``.github/workflows/publish.yml`` in that repository) runs on a push to
