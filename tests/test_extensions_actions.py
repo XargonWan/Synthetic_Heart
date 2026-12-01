@@ -581,3 +581,44 @@ async def test_a_beat_block_can_be_narrowed_to_some_kinds_of_beat(
         None, {"grillo_beat": True, "beat_type": "dream"}
     )
     assert not await plugin_.get_static_injection(None, {})  # a chat turn
+
+
+@pytest.mark.asyncio
+async def test_data_is_passed_to_the_model_and_a_huge_one_is_not() -> None:
+    session = FakeSession(
+        {"status": "ok", "message": "m", "data": {"count": 3, "when": object.__name__}}
+    )
+    out = await plugin(session).execute_action(
+        {"type": "get_forecast", "payload": {"city": "x"}}
+    )
+    assert out["data"] == {"count": 3, "when": "object"}
+    huge = FakeSession({"status": "ok", "data": {"blob": "x" * 30000}})
+    out = await plugin(huge).execute_action(
+        {"type": "get_forecast", "payload": {"city": "x"}}
+    )
+    assert "data" not in out and out["status"] == "ok"
+
+
+def test_loose_field_types_and_the_repeatable_flag() -> None:
+    specs = clean_specs(
+        {
+            "poll": {
+                "repeatable": True,
+                "fields": {
+                    "data": {"type": "object", "optional": True},
+                    "any": {"type": "any", "optional": True},
+                    "list": {"type": "array", "optional": True},
+                },
+            },
+            "once": {},
+        },
+        ("poll", "once"),
+    )
+    p = RemoteActionPlugin(FakeSession(), specs, "P")  # type: ignore[arg-type]
+    actions = p.get_supported_actions()
+    assert actions["poll"]["repeatable"] is True and "repeatable" not in actions["once"]
+    assert p.validate_payload("poll", {"data": {"a": 1}, "any": 5, "list": [1]}) == []
+    assert p.validate_payload("poll", {"data": "x", "list": 3}) == [
+        "payload.data must be a object",
+        "payload.list must be a array",
+    ]

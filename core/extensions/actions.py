@@ -15,7 +15,8 @@ only that: a few things the model may *do*. This is their API.
     called when the model uses one of the actions: ``{"name", "payload", "turn"}`` (``turn`` is
     ``{"beat": bool, "beat_type": str}``, from the turn's routing metadata: whether the synth is on
     one of its own beats, so an action that changes the world can refuse); the extension answers
-    ``{"status", "message", "files"}``. The call has a time limit. ``files`` (at most 4, each
+    ``{"status", "message", "data", "files"}``. ``data`` (an object, JSON, at most 20,000 bytes) is
+    handed to the model as it is, next to ``message``. The call has a time limit. ``files`` (at most 4, each
     ``{"path", "filename", "mime_type"}``, paths inside the extension's own data directory, such as
     a picture it made) are copied by the Core into its own media tree, checked like any inbound
     attachment, and the answer the model reads carries the Core's paths, which it can attach to a
@@ -44,11 +45,16 @@ Spec of one action::
                          "example": "Rome"}},
      "notes": ["Only when the person asks."],
      "security_level": "low" | "medium" | "high",        # default "medium"
-     "external_effects": ["network"]}                    # optional
+     "external_effects": ["network"],                    # optional
+     "repeatable": true}                                 # a poll the agent may call again
+
+A field's ``type`` is ``string``, ``integer``, ``number``, ``boolean``, ``object``, ``array`` or
+``any``.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -78,7 +84,16 @@ WHEN = ("always", "chat", "beat")
 MAX_TEXT = 400
 EXECUTE_TIMEOUT = 60.0
 LEVELS = ("low", "medium", "high")
-FIELD_TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool}
+FIELD_TYPES: dict[str, Any] = {
+    "string": str,
+    "integer": int,
+    "number": (int, float),
+    "boolean": bool,
+    "object": dict,
+    "array": list,
+    "any": object,
+}
+MAX_DATA_BYTES = 20_000
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,59}$")
 
@@ -166,6 +181,7 @@ def clean_specs(
                 ErrorCode.INVALID_PARAMS, f"{name}: external_effects is a list of text"
             )
         specs[name] = {
+            "repeatable": bool(spec.get("repeatable")),
             "description": _text(spec.get("description", ""), f"{name}.description"),
             "fields": fields,
             "notes": [_text(n, f"{name}.notes") for n in notes_in],
@@ -290,6 +306,7 @@ class RemoteActionPlugin:
                 ],
                 "security_level": spec["security_level"],
                 "external_effects": list(spec["external_effects"]),
+                **({"repeatable": True} if spec.get("repeatable") else {}),
             }
             for name, spec in self.specs.items()
         }
@@ -343,8 +360,10 @@ class RemoteActionPlugin:
                     problems.append(f"payload.{name} is required")
                 continue
             kind = FIELD_TYPES[field["type"]]
+            if field["type"] == "any":
+                continue
             if not isinstance(value, kind) or (
-                field["type"] != "boolean" and isinstance(value, bool)
+                field["type"] not in ("boolean",) and isinstance(value, bool)
             ):
                 problems.append(f"payload.{name} must be a {field['type']}")
         return problems
@@ -382,6 +401,14 @@ class RemoteActionPlugin:
             "status": str(result.get("status", "failed"))[:20],
             "message": str(result.get("message", ""))[:2000],
         }
+        data = result.get("data")
+        if isinstance(data, Mapping):
+            try:
+                text = json.dumps(data, default=str)
+            except (TypeError, ValueError):
+                text = ""
+            if text and len(text) <= MAX_DATA_BYTES:
+                answer["data"] = json.loads(text)
         files = await self._import_files(result.get("files"))
         if files:
             answer["files"] = files

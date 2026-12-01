@@ -310,7 +310,7 @@ capability it announces in ``interfaces.register(capabilities=[...])``):
        fields. The Core registers a plugin that stands for the extension (the actions reach the
        prompt, the payload is validated against the fields, the safety policy applies) and calls
        ``action.execute`` ``{name, payload}`` on it (``ctx.actions.on_execute``), which answers
-       ``{status, message, files}`` within 60 s (``turn`` is ``{beat, beat_type}``: whether the synth is on its own beat, so an action that changes the world can refuse). ``files`` (at most 4 ``{path, filename, mime_type}``
+       ``{status, message, data, files}`` within 60 s (``data``: an object of at most 20,000 bytes the model reads as it is; a field ``type`` may also be ``object``, ``array`` or ``any``, and an action ``repeatable`` for polls) (``turn`` is ``{beat, beat_type}``: whether the synth is on its own beat, so an action that changes the world can refuse). ``files`` (at most 4 ``{path, filename, mime_type}``
        inside the extension's own data directory, a picture it made) are copied by the Core into its media tree under the
        inbound checks, and the answer the model reads carries the Core's paths to attach with ``send_message``. Providing again replaces the list; the plugin goes away
        with the extension. ``actions.inject`` (``ctx.actions.inject``) puts blocks of text in **every**
