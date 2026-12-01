@@ -115,6 +115,23 @@ class Stats(_Namespace):
     def gauge(self, name: str, value: float) -> None:
         self._ctx.fire("stats.gauge", {"name": name, "value": value})
 
+    async def snapshot(self, prefix: str = "", days: int = 1) -> dict[str, Any]:
+        """Read statistics (capability ``stats.read``): ``{"today", "days", "counters",
+        "timings", "gauges"}``, only the series that start with ``prefix``, counters
+        summed over ``days`` days. Your own series are ``ext.<your id with "." for "/">.``
+        followed by the name you recorded."""
+        return dict(await self._ctx.call("stats.snapshot", prefix=prefix, days=days))
+
+
+class Extensions(_Namespace):
+    """The other extensions, as facts (capability ``extensions.list``). Read-only."""
+
+    async def all(self) -> list[dict[str, Any]]:
+        """Every extension: ``{id, name, version, description, kind, enabled, running,
+        provides, stats_prefix}``. ``stats_prefix`` is where its statistics are, for
+        :meth:`Stats.snapshot`."""
+        return list((await self._ctx.call("extensions.list"))["extensions"])
+
 
 class Events(_Namespace):
     """Publish and subscribe to topics."""
@@ -720,7 +737,9 @@ class Live(_Namespace):
             await self._engine.open(session)
         except Exception as exc:  # noqa: BLE001 - the Core falls back to the classic call
             self._sessions.pop(session.session_id, None)
-            raise RpcError(ErrorCode.SERVER_ERROR, str(exc)[:200] or "could not open") from exc
+            raise RpcError(
+                ErrorCode.SERVER_ERROR, str(exc)[:200] or "could not open"
+            ) from exc
         return {"ok": True}
 
     async def _audio(self, params: dict[str, Any]) -> Any:
@@ -736,7 +755,9 @@ class Live(_Namespace):
         session_id = str(params.get("session_id", ""))
         if session_id in self._sessions:
             await self._engine.text(
-                session_id, str(params.get("text", "")), str(params.get("kind", "context"))
+                session_id,
+                str(params.get("text", "")),
+                str(params.get("kind", "context")),
             )
         return {}
 
@@ -1304,6 +1325,7 @@ class Context:
         self.config = Config(self)
         self.storage = Storage(self)
         self.stats = Stats(self)
+        self.extensions = Extensions(self)
         self.events = Events(self)
         self.interfaces = Interfaces(self)
         self.panels = Panels(self)

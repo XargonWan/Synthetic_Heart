@@ -302,6 +302,18 @@ capability it announces in ``interfaces.register(capabilities=[...])``):
        synth's name, the union of what its engines provide (booleans only), and whether
        the Core runs in a container (so a server can pick a bind address). SDK:
        ``await ctx.core.get()``. Read-only.
+   * - ``extensions.list`` capability
+     - ``extensions.list`` answers ``{"extensions": [{id, name, version, description, kind,
+       enabled, running, provides, stats_prefix}]}`` for every extension the runtime knows.
+       ``provides`` is a flat list (``interface:<id>``, ``engine:<kind>``, ``web``, ...) and
+       ``stats_prefix`` is where that extension's statistics are recorded. SDK:
+       ``await ctx.extensions.all()``. Read-only; it is what a dashboard draws its cards from.
+   * - ``stats.read`` capability
+     - ``stats.snapshot(prefix="", days=1)`` answers ``{"today", "days", "counters",
+       "timings", "gauges"}``: the series that start with ``prefix`` (all of them when empty),
+       counters summed over ``days`` (1 to 14). SDK: ``await ctx.stats.snapshot(prefix, days)``.
+       Read-only. An extension's own series are the ``ext.<its id, "/" as ".">.`` prefix
+       followed by the name it recorded with ``stats.incr`` and the like.
    * - ``interfaces.seen``
      - Whether a message from a sender at a time is already in the history, to catch up
        after downtime without handling the same message twice.

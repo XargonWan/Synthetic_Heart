@@ -18,15 +18,20 @@ Directory layout under the runtime root (``<data root>/extensions``)::
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from core.extensions.skins import default_skins_dir
 from core.extensions.api import register_core_api
 from core.extensions.avatar import AvatarLoader, register_avatar_api
 from core.extensions.endpoints import EndpointPort, register_endpoint_api
 from core.extensions.info import InfoLoader, register_info_api
+from core.extensions.overview import (
+    SnapshotLoader,
+    register_overview_api,
+)
 from core.extensions.protocols import ProtocolHost, attach_protocols
 from core.extensions.recon import ReconHost, attach_recon
 from core.extensions.turns import TurnPort, register_turn_api
@@ -49,6 +54,7 @@ from core.extensions.media import (
     OutboundResolver,
 )
 from core.extensions.manager import ExtensionManager
+from core.extensions.manifest import Manifest
 from core.extensions.ports import ApiPorts
 from core.extensions.sandbox import RuntimeLayout, SandboxPolicy, secure_runtime_tree
 from core.extensions.supervisor import RestartPolicy, State, Supervisor
@@ -66,6 +72,13 @@ class StartReport:
     load_problems: list[str] = field(default_factory=list)
 
 
+def _stats_snapshot(days: int) -> dict[str, Any]:
+    """The Core's statistics (what ``stats.snapshot`` reads when nothing else is given)."""
+    from core import stats_registry
+
+    return stats_registry.get_stats().snapshot(days)
+
+
 class ExtensionRuntime:
     """Scans, resolves, launches and supervises native extensions."""
 
@@ -78,6 +91,7 @@ class ExtensionRuntime:
         call_ports: CallPorts | None = None,
         avatar_loader: AvatarLoader | None = None,
         info_loader: InfoLoader | None = None,
+        stats_snapshot: SnapshotLoader | None = None,
         endpoint_port: EndpointPort | None = None,
         turn_port: TurnPort | None = None,
         voice_port: VoicePort | None = None,
@@ -129,6 +143,9 @@ class ExtensionRuntime:
             self.announce_avatar = register_avatar_api(self.gateway, avatar_loader)
         if info_loader is not None:
             register_info_api(self.gateway, info_loader)
+        register_overview_api(
+            self.gateway, self._extensions_overview, stats_snapshot or _stats_snapshot
+        )
         if endpoint_port is not None:
             register_endpoint_api(self.gateway, endpoint_port)
         if turn_port is not None:
@@ -182,6 +199,14 @@ class ExtensionRuntime:
         )
         self._extra_roots = tuple(extra_roots)
         self.started = False
+
+    def _extensions_overview(
+        self,
+    ) -> tuple[Mapping[str, Manifest], set[str], set[str]]:
+        """Every known extension, which are on, which are running (``extensions.list``)."""
+        manifests = self.manager.manifests
+        enabled = {i for i in manifests if self.installed.is_enabled(i)}
+        return manifests, enabled, set(self.gateway.sessions)
 
     def _on_audit(self, record: AuditRecord) -> None:
         self._warn(
