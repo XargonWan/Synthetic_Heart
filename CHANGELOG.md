@@ -1,3 +1,9 @@
+### fix(webui): an update says what it did, and a file that cannot be replaced is a message
+
+The Store's update answers with the version it went `from` and `to`; the page says "Updated X to 0.1.1" or "X is already at 0.1.0" instead of "Updated" whatever happened, so an update that changed nothing is visible. A file that cannot be replaced or removed during an install or update (a permission, a directory not empty) is answered as `{"ok": false, "error": "PermissionError: ..."}` and shown as a message, instead of a bare HTTP 500.
+
+**Location.** `core/extensions/webui_store.py`, `res/synth_webui/js/extension_store.js`, `tests/test_extensions_store.py`.
+
 ### feat(extensions): mod.io as a repository, with no address to type
 
 The game on mod.io (https://mod.io/g/synthetic-heart) is a repository kind of its own, `modio`: **Plugins > Repositories > Add mod.io** (or `repo add modio --kind modio`), nothing to enter, because the game is one and everybody publishes to it. Its mods that carry the package's description in the active file's metadata (the official repository's `scripts/publish_modio.py` writes it; anyone can use it) are listed in the Catalog like any extension and installed, updated and rolled back the same way.

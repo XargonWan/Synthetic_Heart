@@ -569,6 +569,31 @@ class TestUpdates:
         assert "web.routes" not in store["inst"].grants.granted("dev/one")
 
     @pytest.mark.asyncio
+    async def test_an_update_says_which_version_it_went_from_and_to(
+        self, store: dict[str, Any]
+    ) -> None:
+        self._two(store)
+        reply = await post(store, "update", {"id": "dev/one"})
+        assert reply["ok"] and (reply["from"], reply["to"]) == ("1.0.0", "1.1.0")
+        # asked again with nothing newer: nothing changes, and it says so
+        again = await post(store, "update", {"id": "dev/one"})
+        assert again["ok"] and again["from"] == again["to"] == "1.1.0"
+        assert again["installed"] == []
+
+    @pytest.mark.asyncio
+    async def test_a_file_that_cannot_be_replaced_is_a_message_not_a_500(
+        self, store: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._two(store)
+
+        def refuse(ext_id: str, **kw: Any) -> Any:
+            raise PermissionError(13, "Permission denied", "/runtime/previous/dev/one")
+
+        monkeypatch.setattr(store["inst"], "update", refuse)
+        reply = await post(store, "update", {"id": "dev/one"})
+        assert reply["ok"] is False and "PermissionError" in reply["error"]
+
+    @pytest.mark.asyncio
     async def test_an_update_that_adds_nothing_asks_for_nothing(
         self, store: dict[str, Any]
     ) -> None:

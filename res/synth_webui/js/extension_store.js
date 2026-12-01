@@ -616,7 +616,13 @@
             node.disabled = true;
             try {
                 const result = await call('/update', { id: extensionId });
-                if (result.ok) { toast('Updated ' + extensionId); await askGrants(extensionId, result.requested); }
+                if (result.ok) {
+                    // Say what really happened: the version it was and the one it is now.
+                    toast(result.from && result.to && result.from === result.to
+                        ? extensionId + ' is already at ' + result.to
+                        : 'Updated ' + extensionId + (result.to ? ' to ' + result.to : ''));
+                    await askGrants(extensionId, result.requested);
+                }
                 else toast(result.error || 'Update failed', true);
             } catch (e) {
                 toast('Update: ' + e.message, true);

@@ -133,6 +133,9 @@ def build_router(
             return {"ok": False, "needs_confirmation": True, "error": str(exc)}
         except (InstallError, ConfigError) as exc:
             return {"ok": False, "error": str(exc)}
+        except OSError as exc:
+            # A file that could not be replaced or removed: said, not a bare HTTP 500.
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
     @router.post(f"{ROUTE}/install")
     async def install(request: Request) -> Any:
@@ -173,10 +176,15 @@ def build_router(
         def work(body: dict[str, Any]) -> dict[str, Any]:
             ext_id = _text(body, "id")
             holder["id"] = ext_id
+            before = installer.state.load().extensions.get(ext_id)
             result = installer.update(
                 ext_id, allow_untrusted=body.get("confirm_untrusted") is True
             )
+            after = installer.state.load().extensions.get(ext_id)
             return {
+                # What the page says: nothing changed (``from == to``) is not "updated".
+                "from": before.version if before else "",
+                "to": after.version if after else "",
                 "installed": result.installed,
                 "warnings": result.warnings,
                 # What the new version declares and nobody granted yet: a window or a route
