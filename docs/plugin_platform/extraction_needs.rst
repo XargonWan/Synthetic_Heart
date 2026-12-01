@@ -42,11 +42,8 @@ for a turn), ``voice`` (speak, transcribe), ``karada.*`` (frames, presence), ``v
    * - ``pdf_voice`` (*no auto*, Scarlet-Raine)
      - 669
      - ``vox_plugin``, outbound files, interface paths, config
-     - **Missing two APIs**: (1) *file inputs* for an action: it reads a PDF from the agent's
-       file area, a path the model names; the Core would check it with the outbound sandbox and
-       copy it into the extension's data directory (the mirror of ``files`` in an answer; it
-       would also bring back ``hass_image_edit`` and the Home Assistant notification picture and
-       is what ``document_skill`` needs); (2) delivering an audio file to a chat path or to the
+     - **Missing one API** (the other one, *file inputs*, exists now: a field of type ``file`` is
+       checked with the outbound sandbox and copied into the extension's data directory): delivering an audio file to a chat path or to the
        avatar (``voice`` can speak; sending a file to an interface path is not an API yet).
    * - HTTP voice engine (``plugins/vox_engines/http.py``)
      - 393
@@ -120,7 +117,8 @@ Order that costs least
 ----------------------
 
 #. Done: ``home_assistant`` and ``agpeer``. Next: *file inputs* for actions and delivery of a
-   file to a path (``pdf_voice``, ``document_skill``, Home Assistant's two missing pieces); the
+   file to a path (``pdf_voice``); *file inputs* are built (``document_skill`` and Home
+   Assistant's two missing pieces can use them); the
    HTTP voice engine is retired, not ported.
 #. ``web_search`` (one extension) after the cortex-as-text-processor call.
 #. ``weather_plugin`` after a recurring-event API and the location in ``core.info``.

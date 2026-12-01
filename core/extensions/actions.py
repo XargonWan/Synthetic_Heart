@@ -49,11 +49,16 @@ Spec of one action::
      "repeatable": true}                                 # a poll the agent may call again
 
 A field's ``type`` is ``string``, ``integer``, ``number``, ``boolean``, ``object``, ``array`` or
-``any``.
+``any`` or ``file``. A ``file`` field takes a path the model names (a PDF to read, a picture to
+edit): the Core checks it with the same sandbox rule as a file the model attaches to a message
+(allowed roots, no credential files), copies it into the extension's own data directory, hands the
+extension that copy as the field's value and removes it when ``action.execute`` returns. A path the
+sandbox refuses fails the action before the extension is called.
 """
 
 from __future__ import annotations
 
+import asyncio
 import fnmatch
 import json
 import re
@@ -93,6 +98,8 @@ FIELD_TYPES: dict[str, Any] = {
     "object": dict,
     "array": list,
     "any": object,
+    #: A path the model names to a file the extension needs (``file`` inputs, below).
+    "file": str,
 }
 MAX_DATA_BYTES = 64_000
 
@@ -270,6 +277,21 @@ def clean_blocks(raw: Mapping[str, Any]) -> dict[str, Block]:
     return blocks
 
 
+def _prompt_field(field: Mapping[str, Any]) -> dict[str, Any]:
+    """A field as the prompt shows it: a ``file`` is a path, said so."""
+    shown = {
+        key: value
+        for key, value in field.items()
+        if key in ("type", "example", "description", "optional")
+    }
+    if shown.get("type") == "file":
+        shown["type"] = "string"
+        shown["description"] = (
+            str(shown.get("description", "")) + " (path of a file)"
+        ).strip()
+    return shown
+
+
 class RemoteActionPlugin:
     """A plugin that stands for an extension's actions in the Core's registry."""
 
@@ -348,12 +370,7 @@ class RemoteActionPlugin:
         return {
             "description": spec["description"],
             "payload": {
-                name: {
-                    key: value
-                    for key, value in field.items()
-                    if key in ("type", "example", "description", "optional")
-                }
-                for name, field in spec["fields"].items()
+                name: _prompt_field(field) for name, field in spec["fields"].items()
             },
             "important_notes": list(spec["notes"]),
         }
@@ -390,21 +407,26 @@ class RemoteActionPlugin:
         name = action.get("type") or action.get("action")
         if name not in self.specs:
             return {"status": "failed", "message": f"Unknown action {name}"}
-        payload = action.get("payload")
+        raw = action.get("payload")
+        payload = dict(raw) if isinstance(raw, Mapping) else {}
         beat, beat_type = beat_info(original_message, context)
         turn = {"beat": beat, "beat_type": beat_type[:60]}
+        staged: list[Any] = []
         try:
-            result = await self._session.call(
-                "action.execute",
-                {
-                    "name": name,
-                    "payload": dict(payload) if isinstance(payload, Mapping) else {},
-                    "turn": turn,
-                },
-                timeout=EXECUTE_TIMEOUT,
-            )
-        except RpcError as exc:
-            return {"status": "failed", "message": exc.message[:200]}
+            refusal = await self._stage_files(name, payload, staged)
+            if refusal:
+                return {"status": "failed", "message": refusal}
+            try:
+                result = await self._session.call(
+                    "action.execute",
+                    {"name": name, "payload": payload, "turn": turn},
+                    timeout=EXECUTE_TIMEOUT,
+                )
+            except RpcError as exc:
+                return {"status": "failed", "message": exc.message[:200]}
+        finally:
+            for item in staged:
+                await asyncio.to_thread(item.cleanup)
         if not isinstance(result, Mapping):
             return {"status": "failed", "message": "no result"}
         answer: dict[str, Any] = {
@@ -431,6 +453,29 @@ class RemoteActionPlugin:
                 answer["message"] + " (its files could not be taken)"
             ).strip()
         return answer
+
+    async def _stage_files(
+        self, name: str, payload: dict[str, Any], staged: list[Any]
+    ) -> str:
+        """Replace each ``file`` field of ``payload`` by the extension's own copy. Returns why
+        it could not (the sandbox refused the path, no media bridge), or ``""``."""
+        for field, spec in self.specs[name]["fields"].items():
+            value = payload.get(field)
+            if spec["type"] != "file" or not value:
+                continue
+            media = self._media()
+            if media is None:
+                return f"{field}: files cannot be passed to the extension now"
+            try:
+                got = await media.stage_outbound(self.extension_id, [str(value)])
+            except Exception:  # noqa: BLE001 - a full disk or a gone directory
+                return f"{field}: the file could not be copied for the extension"
+            staged.append(got)
+            if not got.items:
+                reason = got.rejected[0][1] if got.rejected else "refused"
+                return f"{field}: {reason}"
+            payload[field] = got.items[0]["path"]
+        return ""
 
     async def _import_files(self, raw: Any) -> list[dict[str, Any]]:
         """The Core's own copies of the files the extension made, or ``[]``."""

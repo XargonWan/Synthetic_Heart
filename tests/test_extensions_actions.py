@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
@@ -630,3 +631,103 @@ def test_beat_types_accept_wildcards_and_ignore_case() -> None:
     assert _beat_matches("Morning_Check", ("morning*",))
     assert not _beat_matches("dream", ("morning*", "evening"))
     assert _beat_matches("anything", ())
+
+
+# ------------------------------------------------------------ files given to an action
+
+
+class FakeStaged:
+    def __init__(
+        self, items: list[dict[str, Any]], rejected: list[tuple[str, str]]
+    ) -> None:
+        self.items, self.rejected, self.cleaned = items, rejected, False
+
+    def cleanup(self) -> None:
+        self.cleaned = True
+
+
+class StagingMedia:
+    """The Core's outbound staging: a sandbox rule, then a copy in the extension's directory."""
+
+    def __init__(self, refuse: tuple[str, ...] = ()) -> None:
+        self.refuse, self.staged = refuse, []
+
+    async def stage_outbound(self, extension_id: str, paths: list[str]) -> FakeStaged:
+        path = paths[0]
+        if path in self.refuse:
+            got = FakeStaged([], [(path, "outside the allowed folders")])
+        else:
+            got = FakeStaged([{"path": f"/ext-data/outbox/0_{Path(path).name}"}], [])
+        self.staged.append(got)
+        return got
+
+
+FILE_SPECS = {
+    "read_pdf": {
+        "description": "Read a PDF.",
+        "fields": {
+            "path": {"type": "file"},
+            "title": {"type": "string", "optional": True},
+        },
+    }
+}
+
+
+def file_plugin(session: FakeSession, media: Any) -> RemoteActionPlugin:
+    specs = clean_specs(FILE_SPECS, ("read_pdf",))
+    return RemoteActionPlugin(session, specs, "Reader", media=lambda: media)  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_a_file_field_is_checked_copied_and_removed_after_the_call() -> None:
+    media = StagingMedia()
+    session = FakeSession({"status": "success"})
+    out = await file_plugin(session, media).execute_action(
+        {"type": "read_pdf", "payload": {"path": "/agent/books/a.pdf", "title": "A"}}
+    )
+    assert out["status"] == "success"
+    (call,) = session.calls
+    # the extension gets its own copy, never the model's path
+    assert call[1]["payload"] == {"path": "/ext-data/outbox/0_a.pdf", "title": "A"}
+    assert media.staged[0].cleaned is True
+
+
+@pytest.mark.asyncio
+async def test_a_path_the_sandbox_refuses_never_reaches_the_extension() -> None:
+    media = StagingMedia(refuse=("/home/me/.env",))
+    session = FakeSession({"status": "success"})
+    out = await file_plugin(session, media).execute_action(
+        {"type": "read_pdf", "payload": {"path": "/home/me/.env"}}
+    )
+    assert out["status"] == "failed" and "outside the allowed folders" in out["message"]
+    assert session.calls == [] and media.staged[0].cleaned is True
+
+
+@pytest.mark.asyncio
+async def test_the_copy_is_removed_even_when_the_extension_fails() -> None:
+    media = StagingMedia()
+    out = await file_plugin(FakeSession(error="boom"), media).execute_action(
+        {"type": "read_pdf", "payload": {"path": "/agent/a.pdf"}}
+    )
+    assert out["status"] == "failed" and media.staged[0].cleaned is True
+
+
+@pytest.mark.asyncio
+async def test_without_a_media_bridge_a_file_field_fails_instead_of_passing_the_raw_path() -> (
+    None
+):
+    session = FakeSession({"status": "success"})
+    out = await file_plugin(session, None).execute_action(
+        {"type": "read_pdf", "payload": {"path": "/agent/a.pdf"}}
+    )
+    assert out["status"] == "failed" and session.calls == []
+
+
+def test_a_file_field_shows_as_a_path_in_the_prompt_and_is_validated_as_text() -> None:
+    p = file_plugin(FakeSession(), None)
+    shown = p.get_prompt_instructions("read_pdf")["payload"]["path"]
+    assert shown["type"] == "string" and "path of a file" in shown["description"]
+    assert p.validate_payload("read_pdf", {"path": 3}) == [
+        "payload.path must be a file"
+    ]
+    assert p.validate_payload("read_pdf", {"path": "/x.pdf"}) == []
