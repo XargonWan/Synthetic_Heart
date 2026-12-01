@@ -60,10 +60,12 @@ table keeps a field only if the current code shows a need.
    * - ``name``, ``description``, ``author``, ``license``
      - Yes
      - ``get_metadata()`` already has ``name``, ``description``, ``author``.
-   * - ``version``
-     - Yes
-     - ``version`` exists but is "informational only"; the repository needs the
-       exact version of each package.
+   * - ``[[changelog]]`` (``version``, ``date``, ``notes``)
+     - Replaces ``version``
+     - The repository needs the exact version of each package, and a person needs to
+       know what changed. The version is **not** a key of ``[extension]``: it is the
+       ``version`` of the first (newest) ``[[changelog]]`` entry. See "Version and
+       changelog" below.
    * - ``provides`` (capabilities such as ``interface``, ``actions``, ``engine``,
        ``hooks``, ``ui``, ``vessel-adapter``)
      - Yes (**Decision**: no plugin/interface split)
@@ -119,6 +121,32 @@ table keeps a field only if the current code shows a need.
      - Lifecycle is managed by the runtime (start, stop, restart of the
        process); the extension implements ``start``/``stop`` callbacks.
 
+Version and changelog
+---------------------
+
+The version of an extension is the ``version`` of the first entry of its manifest's
+``[[changelog]]``, written like the releases of a Flatpak manifest: newest first, each with a
+``version`` (PEP 440, strictly lower than the entry above), a ``date`` (``YYYY-MM-DD``) and
+``notes`` (one to 30 sentences of at most 400 characters). ``[extension].version`` is not
+accepted next to it, and a source tree with a manifest of the old form is refused by the packer
+(an already installed package of the old form still loads).
+
+Any change that ships adds an entry at the top with a higher version: an installed version is
+never replaced by the same number, so without a new version nobody is offered the change. Three
+checks keep it so:
+
+* the packer refuses a manifest without a changelog;
+* each package of the catalog carries ``source_sha256`` (the hash of every file except
+  ``lib/``, whose bundled libraries differ from one build to the next) and the newest ten
+  entries of its changelog;
+* ``python -m core.extensions.cli check-release DIST --against <live synth-repo.json>`` compares
+  the catalog just built with the one that is live and fails when a version is the same with
+  another ``source_sha256`` or is lower. The pipelines of the plugin repositories run it before
+  publishing. On mod.io the same two values travel in the file's metadata, the notes of the
+  version become the file's changelog and "What is new" of the page.
+
+The Catalog shows the notes of the newest three releases in the extension's details.
+
 Example manifest. It is valid against the M1 parser (``tests/test_extensions_manifest.py``
 parses an equivalent file); the schema itself is not frozen until the SDK (M2)
 exists:
@@ -130,11 +158,21 @@ exists:
    [extension]
    id = "official/example_chat"
    name = "Example Chat"
-   version = "1.2.0"
    description = "Example of an interface extension."
    author = "Example Author"
    license = "MIT"
    experimental = false
+
+   # The version is the newest entry, the first one. Newest first, strictly decreasing.
+   [[changelog]]
+   version = "1.2.0"
+   date = "2026-12-01"
+   notes = ["Threads are answered in the thread.", "A reply to a deleted message is sent anyway."]
+
+   [[changelog]]
+   version = "1.1.0"
+   date = "2026-11-10"
+   notes = ["First release on the platform."]
 
    [compat]
    core_api = ">=0.1,<1"

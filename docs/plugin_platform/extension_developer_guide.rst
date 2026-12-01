@@ -57,8 +57,12 @@ Draft ``AGENTS.md`` for the official extensions repository
    - Never ship code that tries to detect, escape or modify the sandbox.
 
    ## What you must provide
-   - `synth-extension.toml`: id, version, `provides`, `core_api` range,
+   - `synth-extension.toml`: id, `[[changelog]]` (its newest entry is the version),
+     `provides`, `core_api` range,
      `permissions`, `config` schema, `requires`, libraries.
+   - A new `[[changelog]]` entry at the TOP for every change that ships (higher
+     version, date, notes): the pipeline refuses a changed extension whose version
+     was not raised.
    - Only the capabilities you really use. Unused capabilities are rejected.
    - Your own libraries, pinned.
    - Tests that run without the Core (use the SDK's fake gateway).

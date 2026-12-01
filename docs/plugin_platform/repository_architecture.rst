@@ -83,7 +83,9 @@ extension its own ``.zip`` asset.
      -
 
 There is no release per update: the tag moves to the newest commit and the assets are replaced.
-The version of an extension is its own, in the manifest inside its zip and in the catalog.
+The version of an extension is its own: the newest ``[[changelog]]`` entry of the manifest inside
+its zip, repeated in the catalog together with ``source_sha256`` and the newest releases' notes
+(see :doc:`manifest_proposal`, "Version and changelog").
 A release holds ``official-<name>.zip`` for each extension, ``synth-repo.json`` (the catalog:
 version, SHA-256, size, platform and capabilities of each package) and ``synth-repo.json.sig``
 (Ed25519 over the exact bytes of the catalog). A ``github`` repository is configured as

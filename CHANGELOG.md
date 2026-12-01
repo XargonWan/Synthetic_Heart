@@ -1,3 +1,15 @@
+### feat(extensions): the version of an extension is the newest entry of its changelog, and a change that is not bumped is refused
+
+An extension's manifest no longer has `version` in `[extension]`: it has a `[[changelog]]` (newest first, like a Flatpak manifest's releases: `version`, `date`, `notes`), and its **version is the first entry**. The packer refuses a source without one (an installed package of the old form still loads), the catalog carries each package's `source_sha256` (every file but `lib/`, whose bundled libraries differ between builds) and the notes of its newest ten releases, and `python -m core.extensions.cli check-release DIST --against <live synth-repo.json>` fails when an extension's version is the live one with other source, or lower. The pipelines of the official and Raine repositories and of the template run it before publishing and say in the run summary what to do; each has a conformance test, and the rule is in the `AGENTS.md` of all three.
+
+**mod.io.** `scripts/publish_modio.py` reads the version from the changelog, sends the notes of the version as the file's changelog and "What is new" on the page, puts `source_sha256` and the newest releases in the file's metadata (the Core reads them back), and compares the **source** of a live file with the new one: a rebuild whose libraries differ no longer warns "live with other bytes" (it did for `auris_vosk 0.1.1`, which had not changed).
+
+**Catalog.** The details of an extension show **What is new**: the version, date and notes of its newest three releases.
+
+**Bumped today** (their files had changed under the same version): official `discord` 0.2.1, `fluxer`, `matrix`, `openai_api`, `protocol_fish`, `protocol_harmony`, `radio_host` 0.1.1, `telegram` and `telegram_bot` 0.1.2; Raine `synth_stage` 0.1.2. The others kept their version, now written as a changelog entry.
+
+**Location.** `core/extensions/{manifest,archive,cli}.py`, `core/extensions/repo/{index,pack,versioning,modio,installer}.py`, `res/synth_webui/js/extension_store.js`, `tests/test_extensions_{changelog,versioning,modio}.py`, `docs/plugin_platform/{manifest_proposal,repository_architecture,extension_developer_guide,manual_checklist}.rst`, plugin repositories' manifests, `scripts/publish_modio.py`, `.github/workflows/publish.yml`, `AGENTS.md`.
+
 ### fix(webui): an update says what it did, and a file that cannot be replaced is a message
 
 The Store's update answers with the version it went `from` and `to`; the page says "Updated X to 0.1.1" or "X is already at 0.1.0" instead of "Updated" whatever happened, so an update that changed nothing is visible. A file that cannot be replaced or removed during an install or update (a permission, a directory not empty) is answered as `{"ok": false, "error": "PermissionError: ..."}` and shown as a message, instead of a bare HTTP 500.

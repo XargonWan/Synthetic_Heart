@@ -88,6 +88,15 @@ Plugins, store and the WebUI
    detail pane of every extension-backed plugin. Repositories lists, adds and removes
    repositories (a development folder is one too); the official one shows as *built in* and
    cannot be removed; an untrusted one asks for confirmation in an in-app modal.
+#. Changelog and versions (**new**): open an extension in the Catalog: its details have a
+   **What is new** block with the version, the date and the notes of its newest releases
+   (an extension installed from a repository that has gone away still shows its own). In the
+   plugins repository, change a file of one extension and push **without** touching its
+   ``[[changelog]]``: the pipeline stops at *Check the versions were bumped* (red run, the
+   reason and what to do in the run summary). Add an entry on top with a higher version and
+   push again: it publishes, the Catalog offers **Update**, and on mod.io the notes are the
+   file's changelog and the page's "What is new". A run with only a rebuild (nothing changed)
+   passes and does not warn about "other bytes".
 #. Plugins > Installed (**new**): the list on the left is the same width and look as the
    Catalog's (about 220 to 340 px, no draggable divider, no frame around the details), also
    if you had dragged it narrow before (the saved width is forgotten); the page scrolls as a
