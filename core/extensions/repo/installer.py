@@ -19,9 +19,10 @@ import shutil
 import stat
 import tempfile
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 from packaging.specifiers import SpecifierSet
 from packaging.version import InvalidVersion, Version
@@ -31,6 +32,7 @@ from core.extensions.grants import FileGrantStore
 from core.extensions.manifest import (
     EXTENSION_ID_RE,
     MANIFEST_FILENAME,
+    ChangelogEntry,
     Manifest,
     ManifestError,
     load_manifest,
@@ -79,6 +81,8 @@ from core.extensions.resolver import CORE_API_VERSION, check_install
 MAX_EXTRACTED_BYTES = 1024 * 1024 * 1024
 MAX_MEMBERS = 20_000
 MAX_DEPENDENCY_DEPTH = 8
+#: How many of the newest releases the catalog shows ("what is new").
+SHOWN_RELEASES = 3
 
 
 class InstallError(RuntimeError):
@@ -126,6 +130,17 @@ class Row:
     screenshots: int = 0
     #: The version an update left behind, which "Roll back" returns to ("" if none).
     previous: str = ""
+    #: What changed in the newest releases (``version``, ``date``, ``notes``), newest first:
+    #: the manifest's ``[[changelog]]``, from the catalog or, failing that, the installed copy.
+    changelog: list[dict[str, Any]] = field(default_factory=list)
+
+
+def release_notes(releases: Iterable[ChangelogEntry]) -> list[dict[str, Any]]:
+    """The releases as the WebUI shows them (the newest few)."""
+    return [
+        {"version": r.version, "date": r.date, "notes": list(r.notes)}
+        for r in list(releases)[:SHOWN_RELEASES]
+    ]
 
 
 def host_platform() -> str:
@@ -775,6 +790,7 @@ class Installer:
                 row.authors = list(entry.authors)
                 row.kind = "skins" if entry.kind == "skins" else "plugin"
                 row.screenshots = len(entry.screenshots)
+                row.changelog = release_notes(entry.changelog)
         installed_manifests = self._installed_manifests()
         for ext_id, record in state.extensions.items():
             row = rows.setdefault(ext_id, Row(ext_id, ext_id))
@@ -789,6 +805,7 @@ class Installer:
                 row.description = row.description or manifest.description
                 row.authors = row.authors or list(manifest.authors)
                 row.kind = manifest.kind
+                row.changelog = row.changelog or release_notes(manifest.changelog)
             newest = self._newest_for(ext_id, record, candidates)
             if newest is not None:
                 # What "Update" will install, from the repository it came from.
@@ -923,7 +940,9 @@ class Installer:
             if granted:
                 self.grants.grant(new, *granted)
             self.grants.revoke_all(old)
-            record.repo = RAINE_NAME if new.startswith(RAINE_NAME + "/") else record.repo
+            record.repo = (
+                RAINE_NAME if new.startswith(RAINE_NAME + "/") else record.repo
+            )
             state.extensions[new] = state.extensions.pop(old)
             if old in state.declined:
                 state.declined = [new if d == old else d for d in state.declined]

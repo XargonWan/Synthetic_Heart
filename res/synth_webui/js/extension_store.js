@@ -360,6 +360,18 @@
         if (x.authors && x.authors.length) {
             pane.appendChild(el('div', { className: 'plugin-detail-author meta', textContent: 'By ' + x.authors.join(' and ') }));
         }
+        // What changed in the newest releases, from the manifest's changelog.
+        if (x.changelog && x.changelog.length) {
+            const news = el('div', { className: 'plugin-detail-news', style: 'margin:10px 0' });
+            news.appendChild(el('div', { className: 'meta', textContent: 'What is new', style: 'margin-bottom:4px' }));
+            x.changelog.forEach((r) => {
+                news.appendChild(el('div', { textContent: r.version + (r.date ? ' · ' + r.date : ''), style: 'font-weight:600;margin-top:6px' }));
+                const notes = el('ul', { style: 'margin:2px 0 0 18px;padding:0' });
+                (r.notes || []).forEach((n) => notes.appendChild(el('li', { textContent: n })));
+                news.appendChild(notes);
+            });
+            pane.appendChild(news);
+        }
         // A skin shows its own picture large; the strip holds the others.
         const isSkin = x.kind === 'skins' && x.screenshots > 0;
         if (isSkin) pane.appendChild(skinPreview(x));

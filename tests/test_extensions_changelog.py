@@ -117,3 +117,27 @@ def test_a_note_cannot_be_a_wall_of_text() -> None:
             changelog=f'\n[[changelog]]\nversion = "1.0.0"\ndate = "2026-12-01"\nnotes = ["{long_note}"]\n'
         )
     )
+
+
+class TestWhatIsNewInTheCatalog:
+    """The rows the WebUI draws carry the newest releases' notes."""
+
+    def test_a_row_carries_the_changelog_of_the_catalog_then_of_the_installed_copy(
+        self, tmp_path
+    ) -> None:
+        from tests.test_extensions_repo import Repo, add_repo, installer
+
+        repo = Repo(tmp_path / "repo", tmp_path)
+        repo.add("dev/x", "1.0.0")
+        repo.publish()
+        inst = installer(tmp_path)
+        add_repo(inst, repo)
+        (row,) = inst.rows()[0]
+        assert row.changelog == [
+            {"version": "1.0.0", "date": "2026-01-01", "notes": ["test build"]}
+        ]
+        inst.install("dev/x")
+        # The repository goes away: what is installed still says what it is.
+        inst.repos.remove("test")
+        (row,) = inst.rows()[0]
+        assert row.installed == "1.0.0" and row.changelog[0]["version"] == "1.0.0"
