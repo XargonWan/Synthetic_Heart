@@ -425,6 +425,8 @@ class ExternalCortexEngine(AIPluginBase):
           The hardest constraint: the model must emit exactly one well-formed
           ``{"actions":[...]}`` object — no thinking preamble, malformed JSON,
           invented types, or repeated objects. A manual ``grammar`` wins over it.
+        * ``search_grounding`` (bool, Gemini endpoints) — let the model ground its
+          answer with Google Search (the old ``GEMINI_SEARCH_GROUNDING`` setting).
         * ``max_tokens`` (int) — cap on completion length. An explicit value
           always applies; otherwise a safe default is applied only when this is a
           local-model endpoint (``disable_tools`` / ``force_action_grammar``).
@@ -447,6 +449,11 @@ class ExternalCortexEngine(AIPluginBase):
                 kwargs["enable_thinking"] = not bool(extra.get("disable_thinking"))
             else:
                 kwargs["enable_thinking"] = False
+
+        if self._endpoint.protocol is EndpointProtocol.GEMINI and (
+            extra.get("search_grounding") is True
+        ):
+            kwargs["search_grounding"] = True
 
         # Cap completion length. An explicit value always wins; otherwise apply a
         # safe default ONLY for local-model endpoints (disable_tools /

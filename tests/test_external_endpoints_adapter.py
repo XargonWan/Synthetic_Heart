@@ -810,6 +810,63 @@ async def test_gemini_adapter_chat_completion_logs_usage_metadata(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_gemini_adapter_adds_google_search_when_grounding_is_asked(monkeypatch):
+    """The old GEMINI_SEARCH_GROUNDING setting, now ``extra_config.search_grounding``."""
+
+    class Cfg:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    class Tool:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    fake_types = SimpleNamespace(
+        GenerateContentConfig=Cfg,
+        SafetySetting=lambda **kw: SimpleNamespace(**kw),
+        HarmCategory=SimpleNamespace(
+            HARM_CATEGORY_HARASSMENT=1,
+            HARM_CATEGORY_HATE_SPEECH=2,
+            HARM_CATEGORY_SEXUALLY_EXPLICIT=3,
+            HARM_CATEGORY_DANGEROUS_CONTENT=4,
+        ),
+        HarmBlockThreshold=SimpleNamespace(OFF="OFF"),
+        Tool=Tool,
+        GoogleSearch=lambda: "search",
+    )
+    fake_google = cast(Any, types.ModuleType("google"))
+    fake_genai = cast(Any, types.ModuleType("google.genai"))
+    fake_genai.types = fake_types
+    fake_google.genai = fake_genai
+    monkeypatch.setitem(sys.modules, "google", fake_google)
+    monkeypatch.setitem(sys.modules, "google.genai", fake_genai)
+    seen: list[dict[str, Any]] = []
+
+    class Models:
+        def generate_content(self, **kwargs: Any) -> Any:
+            seen.append(kwargs)
+            return SimpleNamespace(
+                text="{}", prompt_feedback=None, candidates=[], usage_metadata=None
+            )
+
+    adapter = GeminiAdapter(api_key="unused")
+    monkeypatch.setattr(
+        adapter, "_get_client", lambda: SimpleNamespace(models=Models())
+    )
+    for name in ("log_cortex_request", "log_cortex_response"):
+        monkeypatch.setattr(
+            f"core.external_endpoints.adapters.gemini_adapter.{name}",
+            lambda *a, **k: None,
+        )
+    msgs = [{"role": "user", "content": "ping"}]
+    await adapter.chat_completion(msgs, model="m", search_grounding=True)
+    await adapter.chat_completion(msgs, model="m")
+    with_search, without = (call["config"].kwargs for call in seen)
+    assert [t.kwargs for t in with_search["tools"]] == [{"google_search": "search"}]
+    assert "tools" not in without
+
+
+@pytest.mark.asyncio
 async def test_gemini_adapter_forwards_tools_and_parses_function_calls(monkeypatch):
     class FakeGenerateContentConfig:
         def __init__(self, **kwargs: Any) -> None:
@@ -2687,3 +2744,46 @@ def test_openai_compat_openrouter_attribution_headers(monkeypatch: Any) -> None:
     captured.clear()
     OpenAICompatAdapter(base_url="http://fake-host", api_key="x")._get_client()
     assert captured["default_headers"] == {}
+
+
+def test_openai_compat_extra_headers_come_from_the_endpoint_and_win(
+    monkeypatch: Any,
+) -> None:
+    """``extra_config.headers`` (the old OPENAPI_CUSTOM_HEADERS) reach the client."""
+    import openai as openai_pkg
+
+    from core.external_endpoints.models import EndpointProtocol, ExternalEndpoint
+    from core.external_endpoints.probe import _headers
+
+    captured: dict[str, Any] = {}
+
+    class FakeClient:
+        def __init__(self, **kwargs: Any) -> None:
+            captured.update(kwargs)
+
+    monkeypatch.setattr(openai_pkg, "AsyncOpenAI", FakeClient)
+    endpoint = ExternalEndpoint(
+        id=1,
+        name="e",
+        display_label="E",
+        protocol=EndpointProtocol.OPENAI,
+        base_url="https://openrouter.ai/api/v1",
+        api_key_enc=None,
+        enabled=True,
+        capabilities={},
+        subsystem_map={},
+        available_models=[],
+        default_model=None,
+        probe_status="never",
+        last_probe_at=None,
+        extra_config={"headers": {"X-Title": "Mine", "X-Org": 7}, "bad": 1},
+    )
+    assert _headers(endpoint) == {"X-Title": "Mine", "X-Org": "7"}
+    OpenAICompatAdapter(
+        base_url=endpoint.base_url, api_key="x", headers=_headers(endpoint)
+    )._get_client()
+    assert captured["default_headers"]["X-Title"] == "Mine"
+    assert captured["default_headers"]["X-Org"] == "7"
+    assert "HTTP-Referer" in captured["default_headers"]  # attribution kept
+    endpoint.extra_config = {"headers": "nope"}
+    assert _headers(endpoint) == {}

@@ -110,6 +110,14 @@ def _timeout(endpoint: ExternalEndpoint, default: float = 300.0) -> float:
     return float((endpoint.extra_config or {}).get("timeout", default))
 
 
+def _headers(endpoint: ExternalEndpoint) -> dict[str, str]:
+    """``extra_config.headers``: extra request headers (names and values are text)."""
+    raw = (endpoint.extra_config or {}).get("headers")
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): str(v) for k, v in raw.items() if k and v is not None}
+
+
 def _openai_adapter(endpoint: ExternalEndpoint, api_key: str) -> Any:
     from core.external_endpoints.adapters.openai_compat import OpenAICompatAdapter
 
@@ -117,6 +125,7 @@ def _openai_adapter(endpoint: ExternalEndpoint, api_key: str) -> Any:
         base_url=_need_base_url(endpoint),
         api_key=api_key,
         timeout=_timeout(endpoint),
+        headers=_headers(endpoint),
     )
 
 
@@ -152,6 +161,7 @@ def _custom_adapter(endpoint: ExternalEndpoint, api_key: str) -> Any:
         base_url=_need_base_url(endpoint),
         api_key=api_key,
         timeout=_timeout(endpoint, 60.0),
+        headers=_headers(endpoint),
     )
 
 
