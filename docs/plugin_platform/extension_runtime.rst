@@ -302,6 +302,16 @@ capability it announces in ``interfaces.register(capabilities=[...])``):
        synth's name, the union of what its engines provide (booleans only), and whether
        the Core runs in a container (so a server can pick a bind address). SDK:
        ``await ctx.core.get()``. Read-only.
+   * - ``actions.provide`` capability
+     - An extension that is not an interface gives the model actions. The manifest lists the
+       names (``[provides] actions = [...]``); ``actions.provide`` (``ctx.actions.provide``)
+       describes them: ``{description, fields: {name: {type, optional, description, example}},
+       notes, security_level (default medium), external_effects}``, at most 20 actions of 8
+       fields. The Core registers a plugin that stands for the extension (the actions reach the
+       prompt, the payload is validated against the fields, the safety policy applies) and calls
+       ``action.execute`` ``{name, payload}`` on it (``ctx.actions.on_execute``), which answers
+       ``{status, message}`` within 60 s. Providing again replaces the list; the plugin goes away
+       with the extension. Not yet: a block of text for every prompt (static injection).
    * - ``extensions.list`` capability
      - ``extensions.list`` answers ``{"extensions": [{id, name, version, description, kind,
        enabled, running, provides, stats_prefix}]}`` for every extension the runtime knows.

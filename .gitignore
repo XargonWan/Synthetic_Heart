@@ -89,11 +89,6 @@ installer/vendor/*.msi
 !mcp_servers/grok-api-mcp/dist/
 !mcp_servers/grok-api-mcp/dist/**
 
-# SyntH Stage frontend (Node toolchain corner, see frontend/README.md)
-frontend/node_modules/
-frontend/dist/
-frontend/.pnpm-store
-
 # Minecraft Vessel bridge — the ``mineflayer/`` package folder is committed
 # source (its package.json ships with the plugin), but the installed Node
 # modules and runtime artefacts (state, logs) are not. node_modules/ is already
@@ -117,7 +112,6 @@ memories/session
 # Kilo agent config (per-workspace, not shared)
 .kilo/
 # Local dev artifacts
-frontend/scripts/voice-settings.png
 # Runtime-generated TTS audio
 res/synth_webui/static/audio/tts/
 

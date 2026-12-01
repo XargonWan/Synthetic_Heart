@@ -4,9 +4,10 @@ SyntH Stage frontend
 **SyntH Stage** is an alternative WebUI: a standalone Vue 3 single-page
 application focused on the avatar stage, chat overlay, and live-voice client
 for SyntH — well suited to OBS browser sources and desktop-companion overlays.
-It lives in the ``frontend/`` directory and is the one Node.js corner of an
-otherwise uv-only Python repository. It is where most new frontend work is
-targeted.
+Its sources live in Scarlet-Raine's plugins repository, inside the extension that serves
+them (``extensions/synth_stage/client/``): it is the one Node.js corner of the project. They were
+in this repository's ``frontend/`` until commit ``07c33bd3`` removed them; ``git log --diff-filter=D --
+frontend/package.json`` finds it, with their history.
 
 The classic WebUI (``core/webui_templates/`` + ``res/synth_webui/js/``) is the
 official interface. It keeps working alongside Stage — both are
@@ -22,17 +23,15 @@ single source of truth (:pyfile:`core/animation_handler.py`).
    WebUI token in its own storage and calls ``/api`` and ``/ws`` as the person, so it
    needs the Core's origin).
 
-   - **In Docker**: the image builds Stage and packs the extension with the other
-     defaults (see `Production deployment`_). Extensions are on by default
-     (``EXTENSIONS_ENABLED``) and the baked-in defaults, Stage included, are installed
-     granted on the first start, so it is available out of the box.
-   - **Outside Docker**: build the client into the extension package, then install the
-     extension from the repository or run it from ``<raine plugins repo>/extensions/``:
+   - **Installed from a repository**: Scarlet-Raine's repository is added at the first start and
+     the Stage is one of its defaults, installed and granted on the first start (the image carries
+     no extensions).
+   - **From a checkout**: build the client into the extension's folder, then run it from
+     ``<raine plugins repo>/extensions/``:
 
      .. code-block:: bash
 
-        scripts/build_stage_extension.sh   # pnpm install + build, copied to
-                                           # <raine plugins repo>/extensions/synth_stage/web/
+        extensions/synth_stage/build.sh   # pnpm install + build, into extensions/synth_stage/web/
 
      See `Toolchain`_ for the Node >= 22 / pnpm requirements.
 
@@ -59,7 +58,7 @@ Toolchain
 
 .. warning::
 
-   ``frontend/`` uses Node ≥ 22 and **pnpm**. None of the Python tooling rules
+   ``client/`` uses Node ≥ 22 and **pnpm**. None of the Python tooling rules
    apply inside it; conversely, never run ``uv`` or ``pip`` in here.
 
 .. code-block:: bash
@@ -67,7 +66,7 @@ Toolchain
    cd frontend
    pnpm install
    pnpm dev        # http://localhost:5173
-   pnpm build      # emits frontend/dist/
+   pnpm build      # emits client/dist/
    pnpm typecheck
 
 The dev server proxies ``/api``, ``/ws``, ``/skins``, ``/uploads`` and
@@ -82,7 +81,7 @@ Override the target with:
 Production deployment
 ---------------------
 
-``pnpm build`` produces ``frontend/dist/``. ``scripts/build_stage_extension.sh`` copies
+``pnpm build`` produces ``client/dist/``. ``extensions/synth_stage/build.sh`` copies
 it into ``<raine plugins repo>/extensions/synth_stage/web/``, which the ``scarlet-raine/synth_stage`` extension
 serves at ``/stage/`` on the Core's origin (no CORS involved) through the extension web
 provision (:pyfile:`core/extensions/webui_web.py`). Visit
@@ -95,7 +94,7 @@ Docker build
 The Dockerfile builds Stage automatically as part of the image build, so no
 manual ``pnpm build`` step is needed for containerized deployments. The Core's image does not
 build the Stage client any more: it is an extension, so Scarlet-Raine's plugins repository builds it
-(``scripts/build_stage_extension.sh``, called by that repository's release build) and
+(``extensions/synth_stage/build.sh``, called by that repository's release build) and
 publishes it with the other extensions. The first start downloads it with the defaults. After
 ``docker compose up -d --build`` and granting the extension, look for ``serving the Stage
 client at /stage/`` in the extension's log lines.
@@ -186,4 +185,4 @@ Attribution
 
 Portions of Stage are ported from
 `Project AIRI <https://github.com/moeru-ai/airi>`_ (MIT). See
-``frontend/NOTICE.md`` for the license text and the per-file port table.
+``client/NOTICE.md`` for the license text and the per-file port table.
