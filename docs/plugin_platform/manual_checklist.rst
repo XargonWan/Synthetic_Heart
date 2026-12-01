@@ -242,7 +242,8 @@ Extensions that were Core code
    base64) and, if the Core is not on ``develop`` yet, the variable ``SYNTH_CORE_REF``; the
    *publish* workflow must go green and create the release ``latest-develop``. Then, on a fresh
    SyntH: Plugins > Repositories lists ``scarlet-raine`` (removable), the Stage and the
-   Dashboard come from it on the first start with their permissions granted. On a synth that had
+   Dashboard are in its Catalog but are **not** installed on their own (only the official repository
+   has defaults: the Core ignores the flag elsewhere). On a synth that had
    them from the official repository: after the update they are the same extensions under the
    id ``scarlet-raine/...`` (settings, data and permissions kept), updated from that repository.
    Remove the repository and restart: it does not come back. The official repository must

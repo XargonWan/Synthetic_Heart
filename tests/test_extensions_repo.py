@@ -926,7 +926,7 @@ class TestDefaults:
         record = inst.state.load().extensions["dev/core_ui"]
         assert record.enabled is True  # on as well as granted
 
-    def test_a_default_another_repository_merely_flags_is_not_granted(
+    def test_a_default_another_repository_flags_is_ignored_it_is_not_even_installed(
         self, tmp_path: Path
     ) -> None:
         other = Repo(tmp_path / "other", tmp_path)
@@ -936,7 +936,8 @@ class TestDefaults:
         inst = Installer(tmp_path / "runtime", core_api_version="0.1.0")
         add_repo(inst, other, name="other")
         installed, failed = inst.ensure_defaults()
-        assert installed == ["dev/pushy"] and failed == []
+        # Only the official repository has defaults: the Core ignores the flag elsewhere.
+        assert installed == [] and failed == []
         assert inst.grants.granted("dev/pushy") == frozenset()
 
     def test_only_the_defaults_are_granted_not_the_rest_of_the_catalog(
@@ -964,11 +965,25 @@ class TestDefaults:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         bundle = Repo(tmp_path / "catalog", tmp_path)
+        bundle.sign_with_new_key()
         bundle.add("dev/good")
         bundle.add("dev/bad")
-        bundle.publish(defaults=("dev/good", "dev/bad"))
+        bundle.publish(name="official", defaults=("dev/good", "dev/bad"))
+        monkeypatch.setattr(
+            "core.extensions.repo.config.builtin_repositories",
+            lambda: [
+                Repository(
+                    name="official",
+                    location=str(bundle.dir),
+                    kind="local",
+                    public_key=bundle.public,
+                    require_signature=True,
+                    trusted=True,
+                    builtin=True,
+                )
+            ],
+        )
         inst = Installer(tmp_path / "runtime", core_api_version="0.1.0")
-        add_repo(inst, bundle)
         real = inst.install
 
         def picky(ext_id: str, **kw: Any) -> Any:

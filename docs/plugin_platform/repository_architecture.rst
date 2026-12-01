@@ -97,7 +97,7 @@ the 162 MB user-account Telegram package needs nothing special.
 SyntH adds the repository by itself the first time the extension runtime starts
 (``official``: trusted, signed, key pinned in ``core/extensions/repo/config.py``); removing it
 afterwards sticks. A default it flags (``default_install``) is installed granted, like those of
-the baked-in repository. The publisher key is ``~/.config/synth/publisher.key`` and never goes
+the baked-in repository. Only this repository has defaults: see *Default installs* below. The publisher key is ``~/.config/synth/publisher.key`` and never goes
 in a repository; in CI it is the secret ``SYNTH_PUBLISHER_KEY``.
 
 **The pipeline** (``.github/workflows/publish.yml`` in that repository) runs on a push to
@@ -190,7 +190,10 @@ Install, update and removal semantics
   or offer to keep it; behaviour on update must preserve data across
   compatible versions.
 * **Default installs**: ``default_install`` marks extensions installed at first
-  start. The user can uninstall them; the Core must work without them (for
+  start. **Only the official repository may have them**: the Core ignores the flag in the
+  catalog of any other repository (one the operator added, mod.io, or one the Core provisions
+  such as Scarlet-Raine's), enforced in ``Installer.available`` (``without_default``), so it is
+  not a courtesy of the publisher. The user can uninstall them; the Core must work without them (for
   example without any Cortex endpoint it shows an explicit error message).
 
 Lifecycle states

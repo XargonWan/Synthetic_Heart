@@ -4,6 +4,7 @@ moved to it from the official one."""
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -82,30 +83,83 @@ class TestSeeding:
         found = inst.repos.get(RAINE_NAME)
         assert found is not None and found.location == "/somewhere/else"
 
-    def test_what_it_offers_as_a_default_installs_on_a_first_start_and_is_granted(
+    def test_a_default_it_names_is_ignored_only_the_official_repository_has_defaults(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        # A rule of the Core: nothing installs itself from a repository that is not official,
+        # whatever its catalog says.
         bundle, repo = stand_in(tmp_path)
         bundle.add("scarlet-raine/synth_stage")
-        bundle.add("scarlet-raine/extra")
         bundle.publish(name=RAINE_NAME, defaults=("scarlet-raine/synth_stage",))
         provision(monkeypatch, repo)
         inst = installer(tmp_path)
         installed, failed = inst.ensure_defaults()
-        assert installed == ["scarlet-raine/synth_stage"] and failed == []
-        assert inst.grants.granted(
-            "scarlet-raine/synth_stage"
-        )  # granted what it declares
-        assert set(inst.state.load().extensions) == {"scarlet-raine/synth_stage"}
+        assert installed == [] and failed == []
+        assert inst.state.load().extensions == {}
+        (row,) = [r for r in inst.rows()[0] if r.id == "scarlet-raine/synth_stage"]
+        assert row.default_install is False  # the catalog does not show it as a default
+        # it can still be installed by hand, and then it is not a "default" to put back
+        inst.install("scarlet-raine/synth_stage")
+        assert (
+            inst.state.load().extensions["scarlet-raine/synth_stage"].default_install
+            is False
+        )
+        inst.remove("scarlet-raine/synth_stage")
+        assert "scarlet-raine/synth_stage" not in inst.state.load().declined
 
-    def test_an_unreadable_repository_keeps_the_defaults_for_the_next_start(
+    def test_no_added_repository_has_defaults_either(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        mine = Repo(tmp_path / "mine", tmp_path)
+        mine.add("dev/pushy")
+        mine.publish(name="mine", defaults=("dev/pushy",))
+        inst = installer(tmp_path)
+        add_repo(inst, mine, name="mine")
+        assert inst.ensure_defaults() == ([], [])
+        assert inst.state.load().extensions == {}
+
+    def test_a_repository_cannot_pass_for_the_official_one_by_its_name(
+        self, tmp_path: Path
+    ) -> None:
+        from core.extensions.repo.config import OFFICIAL_NAME
+        from core.extensions.repo.installer import without_default
+        from core.extensions.repo.index import PackageEntry
+
+        mine = Repo(tmp_path / "mine", tmp_path)
+        mine.add("dev/pushy")
+        mine.publish(name="mine", defaults=("dev/pushy",))
+        entry = PackageEntry(
+            **{**self._entry_fields(tmp_path), "default_install": True}
+        )
+        # same name, but not the built-in repository: ignored
+        copy = Repository(name=OFFICIAL_NAME, location="/x", kind="local")
+        assert without_default(entry, copy).default_install is False
+        builtin = Repository(
+            name=OFFICIAL_NAME, location="/x", kind="local", builtin=True
+        )
+        assert without_default(entry, builtin).default_install is True
+
+    @staticmethod
+    def _entry_fields(tmp_path: Path) -> dict[str, Any]:
+        bundle = Repo(tmp_path / "e", tmp_path)
+        bundle.add("dev/pushy")
+        bundle.publish(name="e", defaults=("dev/pushy",))
+        from core.extensions.repo import index as repo_index
+
+        parsed = repo_index.parse_index((bundle.dir / "synth-repo.json").read_bytes())
+        entry = parsed.packages[0]
+        return {f: getattr(entry, f) for f in entry.__dataclass_fields__}
+
+    def test_an_unreadable_provisioned_repository_does_not_hold_the_defaults_back(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _, repo = stand_in(tmp_path)  # nothing published: no index to read
         provision(monkeypatch, repo)
         inst = installer(tmp_path)
         _, failed = inst.ensure_defaults()
-        assert failed and not inst.state.load().defaults_done
+        assert (
+            failed == [] and inst.state.load().defaults_done
+        )  # it has no defaults to wait for
 
 
 class TestAnExtensionThatChangedPublisher:

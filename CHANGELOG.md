@@ -1,3 +1,7 @@
+### feat(extensions): only the official repository has first-start defaults, enforced by the Core
+
+A rule of the Core, not a courtesy of publishers: `default_install` in the catalog of any repository that is not the built-in official one (one the operator added, mod.io, or one the Core provisions such as Scarlet-Raine's) is ignored (`without_default` in `Installer.available`). Nothing installs itself from them, they do not show as defaults, and removing what was installed by hand does not mark it as a default to keep removed. Scarlet-Raine's repository no longer names defaults: the Stage and the Dashboard are in her Catalog, installed by hand (an installation that already had them keeps them). Files in `Installer`, `tests/test_extensions_provisioned.py`.
+
 ### feat(extensions): blocks that ride only some turns or replace the weather, and the house time zone
 
 The two couplings that kept a home-automation plugin from being an extension. `actions.inject` blocks take `when` (`always`, `chat`, `beat`: chosen from the turn's routing markers, never its text) and `supersedes` (`weather` or `location`: the built-in provider's text is dropped while the block is present, as Home Assistant's block does today). `timezone.set` (capability `time.house_zone`, SDK `ctx.timezone.set`) lets such an extension tell the Core's clock the zone the household lives in; it is given back when the extension stops, unless another one set it since.

@@ -20,7 +20,7 @@ import stat
 import tempfile
 import zipfile
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from packaging.specifiers import SpecifierSet
@@ -141,8 +141,14 @@ def _version(text: str) -> Version | None:
         return None
 
 
-#: The repositories whose first-start defaults are installed and granted.
-PROVISIONED_NAMES = (OFFICIAL_NAME, RAINE_NAME)
+def without_default(entry: PackageEntry, repo: Repository) -> PackageEntry:
+    """Only the official repository may name extensions that install themselves at the first
+    start (``default_install``). A repository anyone can add, or the Core provisions for someone
+    else, can say it in its catalog and it is ignored here: this is a rule of the Core, not a
+    courtesy of the publisher."""
+    if entry.default_install and not (repo.builtin and repo.name == OFFICIAL_NAME):
+        return replace(entry, default_install=False)
+    return entry
 
 
 class Installer:
@@ -247,7 +253,8 @@ class Installer:
                 problems.append(str(exc))
                 continue
             found.extend(
-                Candidate(entry, repo, index, signed) for entry in index.packages
+                Candidate(without_default(entry, repo), repo, index, signed)
+                for entry in index.packages
             )
         return found, problems
 
@@ -941,15 +948,12 @@ class Installer:
         # release yet): that is a failure, reported, and the defaults are not done. The
         # next start tries again.
         failed: list[str] = [
-            p
-            for p in problems
-            for name in PROVISIONED_NAMES
-            if p.startswith(f"repository {name!r}")
+            p for p in problems if p.startswith(f"repository {OFFICIAL_NAME!r}")
         ]
         trusted = {
             c.entry.id
             for c in candidates
-            if c.entry.default_install and c.repo.name in PROVISIONED_NAMES
+            if c.entry.default_install and c.repo.name == OFFICIAL_NAME
         }
         for ext_id in wanted:
             if ext_id in state.declined or ext_id in state.extensions:
@@ -958,10 +962,9 @@ class Installer:
                 self.install(ext_id, allow_untrusted=True)
                 installed.append(ext_id)
                 if ext_id in trusted:
-                    # The official repository and the one provisioned with it are
-                    # SyntH's own: what they ship as a default is on and granted what it
-                    # declares, so the first start works. A default another repository
-                    # merely *flags* is not.
+                    # The official repository is SyntH's own: what it ships as a
+                    # default is on and granted what it declares, so the first start
+                    # works. (No other repository has defaults: see ``without_default``.)
                     self.grant(ext_id)
             except InstallError as exc:
                 failed.append(f"{ext_id}: {exc}")
