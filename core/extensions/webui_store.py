@@ -24,6 +24,7 @@ from core.extensions.repo import index as repo_index
 from core.extensions.repo import progress as repo_progress
 from core.extensions.repo.config import ConfigError, Repository
 from core.extensions.repo.installer import InstallError, Installer, UntrustedRepository
+from core.extensions.repo.modio import MODIO_LOCATION, MODIO_NAME
 from core.extensions.repo.transports import github_shorthand, guess_kind
 from core.extensions.runtime import ExtensionRuntime
 
@@ -388,6 +389,11 @@ def build_router(
             key = _text(body, "key")
             if kind == "github":
                 location = github_shorthand(location) or location
+            if kind == "modio":
+                # The game on mod.io: no address, no key (mod.io signs nothing), and never
+                # trusted by default.
+                location, key = MODIO_LOCATION, ""
+                body = {**body, "name": _text(body, "name") or MODIO_NAME}
             repo = Repository(
                 name=_text(body, "name"),
                 location=location

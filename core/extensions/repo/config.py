@@ -55,6 +55,10 @@ def _read_json(path: Path) -> Any:
         return None
 
 
+#: ``modio`` is the Synthetic Heart game on mod.io: it needs no address (see ``repo.modio``).
+REPOSITORY_KINDS = ("local", "http", "git", "github", "modio")
+
+
 class ConfigError(ValueError):
     """A repository or state change that is not acceptable."""
 
@@ -64,7 +68,7 @@ class Repository:
     name: str
     location: str
     kind: str = (
-        "local"  # local | http | git | github (release assets; ``branch`` is the tag)
+        "local"  # local | http | git | github (release assets; ``branch`` is the tag) | modio
     )
     priority: int = 100  # lower wins when two repositories offer the same version
     enabled: bool = True
@@ -115,8 +119,8 @@ class RepoStore:
             raise ConfigError(
                 "a repository name is lowercase letters, digits, '_', '-' or '.'"
             )
-        if repo.kind not in ("local", "http", "git", "github"):
-            raise ConfigError("kind must be local, http, git or github")
+        if repo.kind not in REPOSITORY_KINDS:
+            raise ConfigError(f"kind must be {', '.join(REPOSITORY_KINDS[:-1])} or {REPOSITORY_KINDS[-1]}")
         repos = self.load()
         if any(r.name == repo.name for r in repos):
             raise ConfigError(f"a repository named {repo.name!r} already exists")
@@ -191,6 +195,20 @@ def official_repository() -> Repository:
         require_signature=True,
         trusted=True,
         builtin=True,
+    )
+
+
+def modio_repository(name: str = "modio") -> Repository:
+    """The Synthetic Heart game on mod.io, as a repository the operator adds with one click.
+
+    There is nothing to type: the game is one, and everybody publishes to it. It is never
+    trusted and carries no key (mod.io signs nothing), so each install is confirmed."""
+    return Repository(
+        name=name or "modio",
+        location="mod.io",
+        kind="modio",
+        require_signature=False,
+        trusted=False,
     )
 
 

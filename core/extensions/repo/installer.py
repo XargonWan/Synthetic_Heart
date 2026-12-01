@@ -61,6 +61,7 @@ from core.extensions.repo.index import (
     parse_index,
     verify_index,
 )
+from core.extensions.repo.modio import ModioTransport
 from core.extensions.repo.transports import (
     GithubReleaseTransport,
     GitTransport,
@@ -188,6 +189,8 @@ class Installer:
             return HttpTransport(repo.location, token=repo.token or None)
         if repo.kind == "git":
             return GitTransport(repo.location, self.cache / "git", branch=repo.branch)
+        if repo.kind == "modio":
+            return ModioTransport()
         if repo.kind == "github":
             return GithubReleaseTransport(
                 repo.location.removeprefix("github:"),

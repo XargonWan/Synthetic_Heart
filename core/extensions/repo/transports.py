@@ -513,8 +513,11 @@ def github_shorthand(location: str) -> str | None:
 
 
 def guess_kind(location: str) -> str:
-    """``local``, ``http``, ``git`` or ``github`` for what the operator typed
-    (``github:owner/name`` names a repository served as release assets)."""
+    """``local``, ``http``, ``git``, ``github`` or ``modio`` for what the operator typed
+    (``github:owner/name`` names a repository served as release assets; ``mod.io`` is the
+    game's page on mod.io, which needs no address)."""
+    if location.strip().lower() in ("mod.io", "modio", "modio:"):
+        return "modio"
     if github_shorthand(location):
         # A catalog is published as the assets of a release, not committed to the repository, so
         # the address of a GitHub repository means its releases. (``--kind git`` still reads one

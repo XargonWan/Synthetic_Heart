@@ -156,7 +156,7 @@
         return el('label', { style: 'display:flex;flex-direction:column;gap:2px;margin:0 10px 8px 0;font-size:0.85rem' }, [text, input]);
     }
 
-    function repoForm(root) {
+    function repoForm(root, data) {
         const field = (placeholder, width) => el('input', { type: 'text', placeholder, style: 'width:' + width });
         const name = field('official', '9em');
         const location = field('folder, https:// URL, Git URL or github:owner/name', '24em');
@@ -182,8 +182,20 @@
                 key: key.value, trusted: trusted.checked,
             }, root),
         });
+        // The Synthetic Heart game on mod.io: one address, the same for everybody, so there is
+        // nothing to type. Never trusted by default: mod.io signs nothing.
+        const modio = el('button', {
+            className: 'pill', textContent: 'Add mod.io', style: 'margin-bottom:8px',
+            title: 'The community extensions published on mod.io/g/synthetic-heart',
+            onclick: () => act('/repo/add', { name: 'modio', kind: 'modio' }, root),
+        });
+        const known = ((data && data.repositories) || []).some((r) => r.kind === 'modio');
         return el('div', { style: 'margin-top:14px' }, [
             el('h3', { textContent: 'Add a repository' }),
+            ...(known ? [] : [el('div', { style: 'margin-bottom:8px' }, [
+                modio,
+                el('span', { className: 'meta', textContent: ' Community extensions from mod.io, no address needed. Each install asks for your confirmation.' }),
+            ])]),
             el('div', { style: 'display:flex;flex-wrap:wrap;align-items:flex-end' }, [
                 labelled('Name', name), labelled('Location', location),
                 el('label', { style: 'display:flex;flex-direction:column;gap:2px;margin:0 10px 8px 0;font-size:0.85rem' }, [branchLabel, branch]),
@@ -526,7 +538,7 @@
         root.appendChild(refreshBar());
         problems(data, root);
         root.appendChild(repoTable(data, root));
-        root.appendChild(repoForm(root));
+        root.appendChild(repoForm(root, data));
     }
 
     // Both views read the same overview; an action redraws whichever are on the page.

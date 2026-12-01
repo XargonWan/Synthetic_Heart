@@ -22,6 +22,23 @@ def text(lines: list[str]) -> str:
     return "\n".join(lines)
 
 
+class TestModio:
+    def test_the_game_on_mod_io_needs_no_location(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from core.extensions.repo.modio import ModioTransport
+
+        monkeypatch.setattr(ModioTransport, "_mods", lambda self: iter(()))
+        code, lines = run(tmp_path, "repo", "add", "modio", "--kind", "modio")
+        assert code == 0 and "added modio (modio)" in text(lines)
+        code, lines = run(tmp_path, "repo", "list")
+        assert "mod.io" in text(lines)
+
+    def test_any_other_kind_still_needs_one(self, tmp_path: Path) -> None:
+        code, lines = run(tmp_path, "repo", "add", "x", "--kind", "http")
+        assert code == 2 and "needs a location" in text(lines)
+
+
 class TestBuildAndPublish:
     def test_keygen_pack_index_then_add_install_update_remove(
         self, tmp_path: Path

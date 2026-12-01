@@ -24,7 +24,8 @@ from pathlib import Path
 
 from core.extensions.skins import default_skins_dir
 from core.extensions.repo import index as repo_index
-from core.extensions.repo.config import ConfigError, Repository
+from core.extensions.repo.config import REPOSITORY_KINDS, ConfigError, Repository
+from core.extensions.repo.modio import MODIO_LOCATION
 from core.extensions.repo.installer import InstallError, Installer, UntrustedRepository
 from core.extensions.repo.pack import (
     PackError,
@@ -68,9 +69,13 @@ def build_parser() -> argparse.ArgumentParser:
     add = rsub.add_parser("add", help="add a repository")
     add.add_argument("name")
     add.add_argument(
-        "location", help="a directory, an https:// URL, a Git URL or github:owner/name"
+        "location",
+        nargs="?",
+        default="",
+        help="a directory, an https:// URL, a Git URL or github:owner/name "
+        "(none with --kind modio: the game on mod.io has a fixed address)",
     )
-    add.add_argument("--kind", choices=("local", "http", "git", "github"))
+    add.add_argument("--kind", choices=REPOSITORY_KINDS)
     add.add_argument("--priority", type=int, default=100)
     add.add_argument("--key", default="", help="the publisher's public key (base64)")
     add.add_argument(
@@ -176,6 +181,11 @@ def _split(spec: str) -> tuple[str, str | None]:
 def _run_repo(args: argparse.Namespace, inst: Installer, out: Out) -> int:
     if args.repo_command == "add":
         kind = args.kind or guess_kind(args.location)
+        if kind != "modio" and not args.location:
+            out("a repository needs a location (only --kind modio needs none)")
+            return 2
+        if kind == "modio":
+            args.location = MODIO_LOCATION
         if kind == "github":
             args.location = github_shorthand(args.location) or args.location
         location = (

@@ -250,6 +250,31 @@ class TestRoutes:
         assert (await post(store, "repo/remove", {"name": "other"}))["ok"] is False
 
     @pytest.mark.asyncio
+    async def test_mod_io_is_added_with_no_address_and_is_not_trusted(
+        self, store: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from core.extensions.repo.modio import ModioTransport
+
+        monkeypatch.setattr(ModioTransport, "_mods", lambda self: iter(()))
+        added = await post(store, "repo/add", {"kind": "modio"})  # no name, no location
+        assert added["ok"] and added["packages"] == 0 and added["signed"] is False
+        repo = store["inst"].repos.get("modio")
+        assert repo is not None
+        assert (repo.kind, repo.location, repo.trusted, repo.public_key) == (
+            "modio", "mod.io", False, "",
+        )
+        # whatever the page sent, the address and the key are not the caller's to choose
+        await post(store, "repo/remove", {"name": "modio"})
+        added = await post(
+            store,
+            "repo/add",
+            {"kind": "modio", "name": "m", "location": "https://evil.test", "key": "AAAA"},
+        )
+        assert added["ok"]
+        repo = store["inst"].repos.get("m")
+        assert repo is not None and (repo.location, repo.public_key) == ("mod.io", "")
+
+    @pytest.mark.asyncio
     async def test_grant_is_limited_to_what_was_declared(
         self, store: dict[str, Any]
     ) -> None:

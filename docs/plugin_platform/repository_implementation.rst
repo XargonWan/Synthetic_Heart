@@ -126,6 +126,50 @@ Screenshots, progress and updates in the Store
 * **Questions are a modal inside Synthetic Heart** (``synth-dialog.js``), not the browser's
   ``confirm()`` box.
 
+mod.io, the community's repository
+-----------------------------------
+
+Kind ``modio`` (``core/extensions/repo/modio.py``) is the Synthetic Heart game on mod.io
+(https://mod.io/g/synthetic-heart): **no address** (the game is one, and everybody publishes
+to it), added with one click (Plugins > Repositories > *Add mod.io*) or
+``python -m core.extensions.cli repo add modio --kind modio``.
+
+* **A transport that builds the index.** ``ModioTransport.read("synth-repo.json")`` pages through
+  the game's public mods with its read-only key and turns each into the usual index entry, so
+  choosing, downloading, verifying and the update marks are the code every repository goes
+  through. A package is fetched by asking mod.io for the file's address at that moment (it
+  expires), never from the listing.
+* **What makes a mod an extension.** The active file's ``metadata_blob`` is a JSON object
+  ``{"synth": 1, "id", "version", "sha256", "core_api", "platform", "capabilities",
+  "experimental", "authors", "kind", "size"}``. mod.io itself only has an MD5, so the SHA-256
+  the installer checks comes from there; ``size`` is the package's own, because the file mod.io
+  holds may be **the package inside a compressed zip**: the firewall in front of mod.io
+  (Cloudflare) answers 403 to some uploads when a stretch of the uncompressed Python sources of
+  a package looks like an attack (``current_task(`` in a bundled anyio), and the publishing
+  script then sends the same zip wrapped. ``ModioTransport.fetch`` takes the package out of a
+  wrapper (one ``.zip`` member, nothing else, bounded by the listed size) and the installer's
+  SHA-256 and size check applies to the package, which is the release's own. ``scripts/publish_modio.py`` of the official repository
+  writes it; a mod without it is not listed.
+* **Never trusted, never signed.** mod.io vouches for nobody: the repository is added with
+  ``trusted = false`` and no key, so every install asks the operator (as for any untrusted
+  repository), and installing grants nothing. The SHA-256 only proves the file is the one
+  listed; the archive and its manifest are checked as always, and the manifest must say the id
+  and version the listing claimed.
+* **Names.** ``official/...`` is never taken from mod.io (it would let a mod pass for an
+  official extension: the official ones are signed and come from the official repository), and
+  when two mods claim one id the older mod keeps it. An extension installed from mod.io is
+  updated from mod.io only (``_update_source``).
+* **The key.** The game's read-only API key is in ``modio.py`` (mod.io hands it out to be
+  shipped in clients: it can list and download what is public, nothing else).
+  ``SYNTH_MODIO_API_KEY`` and ``SYNTH_MODIO_API_URL`` override them.
+
+Tested against a fake mod.io (``tests/test_extensions_modio.py``): paging, the key, the
+download address, the refused names, a file that is not the listed one, the confirmation.
+**Not exercised**: installing from the real mod.io (the listing was read for real while it was
+empty; the 16 official extensions have since been published there, six of them wrapped, but this
+transport has not yet been run against them), and the game's page being public (the game was
+*not accepted* on mod.io when this was written).
+
 What was measured, and what was not
 -----------------------------------
 

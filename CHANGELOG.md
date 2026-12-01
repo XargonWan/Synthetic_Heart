@@ -1,3 +1,15 @@
+### feat(extensions): mod.io as a repository, with no address to type
+
+The game on mod.io (https://mod.io/g/synthetic-heart) is a repository kind of its own, `modio`: **Plugins > Repositories > Add mod.io** (or `repo add modio --kind modio`), nothing to enter, because the game is one and everybody publishes to it. Its mods that carry the package's description in the active file's metadata (the official repository's `scripts/publish_modio.py` writes it; anyone can use it) are listed in the Catalog like any extension and installed, updated and rolled back the same way.
+
+**Trust.** mod.io signs nothing, so the repository is never trusted: every install asks for confirmation, and installing grants nothing. The SHA-256 in the metadata pins the download to the listing; the archive and its manifest are checked as for every repository. `official/...` is never taken from mod.io, and an extension id already claimed by an older mod cannot be claimed again.
+
+**Wrapped packages.** mod.io's firewall (Cloudflare) refuses some uploads of a package, because its stored Python sources contain text that looks like an attack (a line of anyio). The publisher then sends the package inside a compressed zip, and the transport takes it out again (one `.zip` member, bounded by the listed `size`) before the installer checks its SHA-256.
+
+**Not verified here.** Tested against a fake mod.io only: the official extensions are now published there (six of them wrapped), but this transport has not been run against them, and the game's page was not accepted yet. The new button was not looked at in a browser (no Node here to run the script through a syntax check either). The game's read-only API key is in `core/extensions/repo/modio.py`.
+
+**Location.** `core/extensions/repo/{modio,config,installer,transports}.py`, `core/extensions/{cli,webui_store}.py`, `res/synth_webui/js/extension_store.js`, `tests/test_extensions_modio.py`, `docs/plugin_platform/repository_implementation.rst`, plugins repository `scripts/publish_modio.py`, `.github/workflows/publish.yml`.
+
 ### fix(extensions): a GitHub address means its releases, and the field is called Release tag
 
 Adding `https://github.com/owner/name` (or its clone URL, or `github:owner/name`) was read as a plain HTTP or Git address and looked for `synth-repo.json` in the repository's files; the catalog is an asset of a **release**. Any way of writing a GitHub repository is now a `github:owner/name` repository, the form's field says **Release tag** (and *Branch* for another Git address) as soon as the address is typed, the API takes `tag` as well as `branch`, the command line `--tag` as well as `--branch`, and the 404 message names the tag it looked for (`latest` by default; a develop build is `latest-develop`) and where to change it. `--kind git` still reads a catalog committed to the repository.
