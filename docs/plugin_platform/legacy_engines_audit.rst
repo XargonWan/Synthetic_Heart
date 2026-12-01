@@ -1,7 +1,7 @@
 Retiring ``engines/external_engines/*``: audit
 ==============================================
 
-Status as of 2026-12-01. Nothing was removed; this is what has to be true first. The five
+Status as of 2026-12-01. The engines are **not removed yet**; the gaps below are closed (marked *done*) and the data migration exists, so what is left is the real-key check and the deletion. The five
 engines are registered at start-up by ``engines/external_engines/external_engines_base.py``
 (a directory scan) and loaded by name through ``CortexRegistry.load_engine``; no other
 code imports them. The endpoint system (``core/external_endpoints/``, presets in
@@ -15,21 +15,21 @@ siblings keep working if an endpoint carries the same name.
    * - Legacy engine
      - Settings it reads
      - Endpoint that replaces it
-     - Name to give it
+     - Endpoint name
      - What the endpoint does not do yet
    * - ``anthropic`` (641 lines)
      - ``ANTHROPIC_API_KEY``, ``_BASE_URL``, ``_DEFAULT_MODEL``, ``_MAX_TOKENS``
      - preset ``anthropic`` (protocol ``anthropic``)
      - ``anthropic`` (same)
-     - Nothing found. ``_MAX_TOKENS`` becomes endpoint ``extra_config``. The Core's
+     - Nothing found. ``_MAX_TOKENS`` becomes endpoint ``extra_config.max_tokens``. The Core's
        ``BASE_CORTEX`` resolver (``core/config.py``) special-cases the name ``anthropic``
        because the legacy engine is "always registered"; that goes away with it.
    * - ``gemini_api`` (2,219 lines)
      - ``GEMINI_API_KEY``, ``_API_BASE_URL``, ``GEMINI_MODEL``, ``GEMINI_SEARCH_GROUNDING``
      - preset ``gemini`` (protocol ``gemini``)
-     - ``gemini`` (was ``gemini_api``: stored values are renamed)
-     - **Search grounding** (``GEMINI_SEARCH_GROUNDING``) is not in
-       ``adapters/gemini_adapter.py``. Speech-to-text exists in the adapter
+     - ``gemini_api`` (kept: nothing stored has to be renamed)
+     - **Search grounding** (*done*): ``extra_config.search_grounding`` adds Google Search to the
+       request (``cortex_bridge._extra_api_kwargs``, ``adapters/gemini_adapter.py``). Speech-to-text exists in the adapter
        (``transcribe_audio``) but the preset says ``auris: false``; the endpoint has to be
        created with it on. Its Live voice code is dead (the Live extension replaces it) and
        so is its ``GeminiAurisAdapter`` once the endpoint does STT.
@@ -38,23 +38,25 @@ siblings keep working if an endpoint carries the same name.
        headers, manual model catalog, vision/audio/tools switches, default context and
        max tokens
      - preset ``custom`` (protocol ``openai``)
-     - the engine's own name is not a provider: use ``custom``
-     - Timeout, retries, custom headers and the manual model catalog are not endpoint
-       fields yet (``extra_config`` could carry them; the adapter would have to read them).
-       The vision/audio/tools switches are the endpoint's capability map.
+     - ``openapi`` (kept)
+     - Timeout (``extra_config.timeout``) and retries (``retry_attempts``) already existed;
+       custom headers are *done* (``extra_config.headers``, read by the OpenAI adapter). The
+       manual model catalog is dropped (the endpoint lists the server's models). The
+       vision/audio/tools switches are the endpoint's capability map (``disable_tools``).
    * - ``openrouter`` (1,748 lines)
      - ``OPENROUTER_API_KEY``, ``_BASE_URL``, ``_DEFAULT_MODEL``, ``_DISABLE_TOOLS``,
        ``_SITE_URL``, ``_APP_NAME``, ``_MODEL_ROUTES``, catalog refresh
      - preset ``openrouter`` (protocol ``openai``)
      - ``openrouter`` (same)
-     - **Per-model routes** (``OPENROUTER_MODEL_ROUTES``: which provider serves which
-       model) have no equivalent. The site URL and app name headers exist in
-       ``openai_compat.py``. ``_DISABLE_TOOLS`` is ``extra_config.disable_tools``. Its
+     - **Per-scope model routes** (``OPENROUTER_MODEL_ROUTES``) are *dropped*: the scope
+       settings choose a model per scope for every endpoint (``scope_model_override``), and
+       the per-action half of the routes was never called. The site URL and app name become
+       ``extra_config.headers``. ``_DISABLE_TOOLS`` is ``extra_config.disable_tools``. Its
        speech-to-text through Gemini is not carried (the Gemini endpoint does STT).
    * - ``xai_grok`` (781 lines)
      - ``XAI_API_KEY``, ``_BASE_URL``, ``_DEFAULT_MODEL``, ``_MAX_TOKENS``
      - preset ``xai_grok`` (protocol ``openai``)
-     - ``xai-grok`` (was ``xai_grok``: stored values are renamed)
+     - ``xai_grok`` (kept)
      - Nothing found.
 
 What else names them
@@ -70,35 +72,28 @@ What else names them
   they check about the *behaviour* (multimodal parts, tool rendering) has to be re-aimed at
   the adapters, not just deleted.
 
-The data migration (the part that is not optional)
---------------------------------------------------
+The data migration (done)
+-------------------------
 
-A synth whose ``BASE_CORTEX`` (or ``ACTIVE_*`` siblings: ``DSP_CORTEX`` and the like) is
-one of the five names must not lose its cortex. The precedent is the SELENIUM to ZEN
-migration in ``core/migrations.py``. For each legacy engine, **only if its API key is set**
-and no endpoint of the target name exists:
+``core/migrations_llm_engines.py``, run at start-up (``migrate_legacy_llm_engines``). The
+endpoints are named **exactly like the engines**, so ``BASE_CORTEX`` and its siblings need no
+rewrite. For each legacy engine whose API key is set (``openapi``: whose address is set; the
+environment wins over the ``config`` table), and only if no endpoint of that name exists, it
+creates the endpoint with the key encrypted the way the wizard does, the old base URL if it was
+changed, the old default model (written directly, not through ``set_default_model``, which would
+overwrite the model of every scope) and the options as ``extra_config``. It runs once
+(``LEGACY_LLM_ENGINES_MIGRATED``), so an endpoint the operator deletes later is not brought
+back. The old rows stay. A non-empty ``OPENROUTER_MODEL_ROUTES`` is reported in the log.
 
-#. create the endpoint of the table (preset values, the old base URL if it was changed, the
-   old default model, ``extra_config`` from the old switches) with the key encrypted the
-   way the wizard does (``core/external_endpoints/crypto.py``);
-#. rewrite the stored engine names (``gemini_api`` to ``gemini``, ``xai_grok`` to
-   ``xai-grok``; ``openapi`` to ``custom``) wherever a cortex setting holds one;
-#. leave the old keys in place (they are harmless and let the operator go back to a
-   checkout that still has the engines).
+Until the engines are deleted, an engine and its endpoint share a name in the cortex registry;
+the endpoint registers later and wins.
 
-Order
------
+What is left
+------------
 
-#. Close the two gaps that are real features: Gemini search grounding in the Gemini
-   adapter; OpenRouter per-model routes (or decide they are dropped).
-#. Add the openapi ``extra_config`` fields (timeout, retries, headers) to the openai
-   adapter, or decide they are dropped.
-#. The migration above, with tests that start from a database holding each legacy
-   configuration.
+#. With a real key for each provider: one turn per engine through the endpoint, before and after
+   (the one step that needs the real services).
 #. Re-aim the four test files at the adapters.
 #. Delete ``engines/external_engines/*`` (the legacy Gemini STT adapter included) in a commit
-   of its own and leave its hash here, as ``CLAUDE.md`` asks; then remove the dynamic
-   fallback and the ``anthropic`` special case.
-
-Nothing in this list needs the real services except the last check: with a real key for
-each provider, one turn per engine before and after.
+   of its own and leave its hash here, as ``CLAUDE.md`` asks; then remove the dynamic fallback,
+   the ``anthropic`` special case and the model map in ``core/webui.py``.

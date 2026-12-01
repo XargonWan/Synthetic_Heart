@@ -229,6 +229,13 @@ Extensions that were Core code
    Installed with the icon of their package, not the SyntH logo. **Mate Engine Integration**
    is under *Interfaces*. Stage's settings drawer has no "Open classic WebUI" button
    (rebuild the Stage release for it).
+#. **Legacy LLM engines migrated to endpoints.** On a synth that had a provider key in Settings
+   (Anthropic, Gemini, OpenRouter, xAI or an OpenAPI address), after the first start with this
+   version: Engines lists an endpoint of the same name, the cortex that was active still
+   answers, and one turn through each provider works (with Gemini also a voice note if Auris
+   used it, and search grounding if ``GEMINI_SEARCH_GROUNDING`` was on). The log says "Legacy
+   LLM engines are endpoints now". Delete one of those endpoints and restart: it does not come
+   back. Only then are the old engines deleted.
 #. **Skin pictures after the release is rebuilt** (push the Core, then run the plugins
    repository's *publish* workflow): both Riko and Miku have their picture in the Catalog,
    also after uninstalling them. The build log must not say "WARNING: the preview ...".
