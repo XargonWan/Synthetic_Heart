@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 from collections.abc import Sequence
@@ -138,8 +139,16 @@ def _publish_screenshots(archive: Path, repo_dir: Path) -> list[dict[str, object
             if member is None:
                 continue
             fitted = fit(bundle.read(member), Path(member).suffix.lower())
-            if fitted is not None:
-                pictures.append((f"{skin.name}-preview{fitted[1]}", fitted[0]))
+            if fitted is None:
+                # Never silently: a skin without its picture looks like a bug in the
+                # catalog. Usually a too big preview and no Pillow to shrink it.
+                print(
+                    f"WARNING: the preview {member} of {archive.name} is not published: it"
+                    " cannot be made small enough (is Pillow available to the packer?)",
+                    file=sys.stderr,
+                )
+                continue
+            pictures.append((f"{skin.name}-preview{fitted[1]}", fitted[0]))
         names = sorted(
             info.filename
             for info in bundle.infolist()

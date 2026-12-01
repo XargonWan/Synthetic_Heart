@@ -207,6 +207,27 @@ class TestPreview:
         assert 0 < shot.size <= 2 * 1024 * 1024
         assert (repo / shot.file).stat().st_size == shot.size
 
+    def test_a_preview_that_cannot_be_shrunk_is_reported_not_dropped_silently(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # The release once lost Miku's picture without a word: the packer ran without Pillow.
+        repo = publish_with_preview(tmp_path, b"not a picture " * 300000)
+        parsed = repo_index.parse_index((repo / "synth-repo.json").read_bytes())
+        assert parsed.packages[0].screenshots == ()
+        assert "Pillow" in capsys.readouterr().err
+
+    def test_an_uninstalled_skin_is_shown_with_its_picture_again(
+        self, tmp_path: Path
+    ) -> None:
+        small = picture(64)
+        repo = publish_with_preview(tmp_path, small)
+        inst = installer_for(tmp_path, repo, tmp_path / "skins")
+        inst.install("dev/skin_ada")
+        inst.remove("dev/skin_ada")
+        row = inst.rows()[0][0]
+        assert not row.installed and row.screenshots == 1
+        assert inst.screenshot("dev/skin_ada", 0) == (small, "image/png")
+
     def test_a_skin_without_a_preview_has_no_picture(self, tmp_path: Path) -> None:
         repo = publish(tmp_path)
         parsed = repo_index.parse_index((repo / "synth-repo.json").read_bytes())
