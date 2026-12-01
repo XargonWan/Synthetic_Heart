@@ -557,3 +557,33 @@ class CoreReconHost:
         from core.recon import get_registered_recon_keys
 
         return set(get_registered_recon_keys())
+
+
+class CoreActionHost:
+    """``ActionHost`` backed by the Core's plugin registry (see :mod:`core.extensions.actions`)."""
+
+    async def register(self, name: str, plugin: Any) -> None:
+        from core.core_initializer import core_initializer, register_plugin
+
+        register_plugin(name, plugin)
+        core_initializer._invalidate_action_caches()  # noqa: SLF001
+        await core_initializer._build_actions_block()  # noqa: SLF001
+
+    async def unregister(self, name: str, plugin: Any) -> None:
+        from core.core_initializer import (
+            PLUGIN_REGISTRY,
+            ComponentStatus,
+            core_initializer,
+        )
+
+        if PLUGIN_REGISTRY.get(name) is not plugin:
+            return  # only undo what this very object registered
+        core_initializer._unregister_plugin_actions(plugin)  # noqa: SLF001
+        PLUGIN_REGISTRY.pop(name, None)
+        info = core_initializer.components.get(name)
+        if info is not None:
+            info.status = ComponentStatus.SKIPPED
+            info.actions = []
+            info.details = "Extension stopped"
+        core_initializer._invalidate_action_caches()  # noqa: SLF001
+        await core_initializer._build_actions_block()  # noqa: SLF001

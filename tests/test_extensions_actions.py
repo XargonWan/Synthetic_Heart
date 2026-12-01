@@ -1,0 +1,268 @@
+"""``actions.provide``: an extension gives the model actions, through a plugin that stands for it."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from synth_sdk.rpc import ErrorCode, RpcError
+
+from core.extensions.actions import (
+    CAP_ACTIONS,
+    RemoteActionPlugin,
+    clean_specs,
+    plugin_name,
+    register_action_api,
+)
+from core.extensions.gateway import Gateway
+from core.extensions.grants import MemoryGrantStore
+from core.extensions.manifest import Manifest, Permissions, Provides
+from core.extensions.memory_ports import memory_ports
+from tests.test_extensions_gateway import Client, Env
+from tests.test_extensions_runtime import h  # noqa: F401  (fixture)
+
+WEATHER = {
+    "get_forecast": {
+        "description": "The forecast for a city.",
+        "fields": {
+            "city": {"type": "string", "description": "Where", "example": "Rome"},
+            "days": {"type": "integer", "optional": True},
+        },
+        "notes": ["Only when the person asks."],
+        "security_level": "low",
+        "external_effects": ["network"],
+    },
+    "clear_cache": {"description": "Forget what was fetched."},
+}
+
+
+class FakeHost:
+    def __init__(self) -> None:
+        self.plugins: dict[str, Any] = {}
+        self.log: list[str] = []
+
+    async def register(self, name: str, plugin: Any) -> None:
+        self.plugins[name] = plugin
+        self.log.append(f"register {name}")
+
+    async def unregister(self, name: str, plugin: Any) -> None:
+        if self.plugins.get(name) is plugin:
+            del self.plugins[name]
+        self.log.append(f"unregister {name}")
+
+
+def manifest(
+    *caps: str, actions: tuple[str, ...] = ("get_forecast", "clear_cache")
+) -> Manifest:
+    return Manifest(
+        id="dev/weather",
+        name="Weather",
+        version="1.0.0",
+        core_api=">=0.1",
+        permissions=Permissions(capabilities=caps),
+        provides=Provides(actions=actions),
+    )
+
+
+@pytest_asyncio.fixture
+async def env() -> AsyncIterator[tuple[Env, FakeHost]]:
+    ports, grants, host = memory_ports(), MemoryGrantStore(), FakeHost()
+    gateway = Gateway(grants=grants)
+    register_action_api(gateway, host)
+    e = Env(gateway, grants, ports)
+    try:
+        yield e, host
+    finally:
+        await e.close()
+
+
+async def connect(e: Env, *caps: str, **kw: Any) -> Client:
+    return await e.connect(manifest(*caps, **kw), grant=caps)
+
+
+@pytest.mark.asyncio
+async def test_the_plugin_is_registered_and_removed_with_the_extension(
+    env: tuple[Env, FakeHost],
+) -> None:
+    e, host = env
+    client = await connect(e, CAP_ACTIONS)
+    got = await client.call("actions.provide", actions=WEATHER, display_name="Weather")
+    assert got == {"registered": ["clear_cache", "get_forecast"]}
+    plugin = host.plugins["dev_weather"]
+    assert plugin.display_name == "Weather" and plugin.extension_id == "dev/weather"
+    await e.gateway.sessions["dev/weather"].close()
+    for _ in range(50):  # the cleanup runs as the session winds down
+        if "dev_weather" not in host.plugins:
+            break
+        await asyncio.sleep(0.02)
+    assert "dev_weather" not in host.plugins
+    assert host.log == ["register dev_weather", "unregister dev_weather"]
+
+
+@pytest.mark.asyncio
+async def test_providing_again_replaces_the_plugin(env: tuple[Env, FakeHost]) -> None:
+    e, host = env
+    client = await connect(e, CAP_ACTIONS)
+    await client.call("actions.provide", actions=WEATHER)
+    first = host.plugins["dev_weather"]
+    await client.call(
+        "actions.provide", actions={"clear_cache": WEATHER["clear_cache"]}
+    )
+    second = host.plugins["dev_weather"]
+    assert second is not first and set(second.specs) == {"clear_cache"}
+    assert host.log == [
+        "register dev_weather",
+        "unregister dev_weather",
+        "register dev_weather",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_action_the_manifest_did_not_declare_is_refused(
+    env: tuple[Env, FakeHost],
+) -> None:
+    e, host = env
+    client = await connect(e, CAP_ACTIONS, actions=("clear_cache",))
+    err = await client.expect(
+        ErrorCode.INVALID_PARAMS, "actions.provide", actions=WEATHER
+    )
+    assert "get_forecast" in err.message and host.plugins == {}
+
+
+@pytest.mark.asyncio
+async def test_it_needs_the_capability_declared_and_granted(
+    env: tuple[Env, FakeHost],
+) -> None:
+    e, host = env
+    undeclared = await connect(e)
+    with pytest.raises(Exception):
+        await undeclared.call("actions.provide", actions=WEATHER)
+    assert host.plugins == {}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {},
+        {"get_forecast": "text"},
+        {"get_forecast": {"fields": {"city": {"type": "image"}}}},
+        {"get_forecast": {"fields": {"Bad Name": {"type": "string"}}}},
+        {"get_forecast": {"security_level": "none"}},
+        {"get_forecast": {"notes": ["a"] * 9}},
+        {"get_forecast": {"external_effects": [1]}},
+        {"Get-Forecast": {}},
+    ],
+)
+def test_specs_that_are_off_are_refused(bad: dict[str, Any]) -> None:
+    with pytest.raises(RpcError):
+        clean_specs(bad, ("get_forecast", "Get-Forecast"))
+
+
+def test_a_spec_is_normalised_and_defaults_to_medium_safety() -> None:
+    specs = clean_specs(WEATHER, ("get_forecast", "clear_cache"))
+    assert specs["clear_cache"]["security_level"] == "medium"
+    assert specs["get_forecast"]["security_level"] == "low"
+    assert specs["get_forecast"]["fields"]["days"] == {
+        "type": "integer",
+        "optional": True,
+    }
+
+
+class FakeSession:
+    extension_id = "dev/weather"
+
+    def __init__(self, answer: Any = None, error: str = "") -> None:
+        self.answer, self.error, self.calls = answer, error, []
+
+    async def call(self, method: str, params: Any = None, *, timeout: float = 0) -> Any:
+        self.calls.append((method, params))
+        if self.error:
+            raise RpcError(ErrorCode.INTERNAL_ERROR, self.error)
+        return self.answer
+
+
+def plugin(session: FakeSession) -> RemoteActionPlugin:
+    specs = clean_specs(WEATHER, ("get_forecast", "clear_cache"))
+    return RemoteActionPlugin(session, specs, "Weather")  # type: ignore[arg-type]
+
+
+def test_the_plugin_declares_what_the_core_reads() -> None:
+    p = plugin(FakeSession())
+    actions = p.get_supported_actions()
+    assert actions["get_forecast"]["required_fields"] == ["city"]
+    assert actions["get_forecast"]["optional_fields"] == ["days"]
+    assert actions["get_forecast"]["security_level"] == "low"
+    assert actions["get_forecast"]["external_effects"] == ["network"]
+    prompt = p.get_prompt_instructions("get_forecast")
+    assert prompt["payload"]["city"]["example"] == "Rome"
+    assert prompt["important_notes"] == ["Only when the person asks."]
+    assert p.get_prompt_instructions("nope") == {}
+    assert p.get_metadata()["extension_id"] == "dev/weather"
+
+
+def test_payloads_are_validated_against_the_declared_fields() -> None:
+    p = plugin(FakeSession())
+    assert p.validate_payload("get_forecast", {"city": "Rome"}) == []
+    assert p.validate_payload("get_forecast", {}) == ["payload.city is required"]
+    assert p.validate_payload("get_forecast", {"city": 3}) == [
+        "payload.city must be a string"
+    ]
+    # a boolean is not an integer
+    assert p.validate_payload("get_forecast", {"city": "R", "days": True}) == [
+        "payload.days must be a integer"
+    ]
+    assert p.validate_payload("unknown", {}) == []
+
+
+@pytest.mark.asyncio
+async def test_execute_asks_the_extension_and_returns_its_answer() -> None:
+    session = FakeSession({"status": "success", "message": "Sunny", "secret": "x"})
+    result = await plugin(session).execute_action(
+        {"type": "get_forecast", "payload": {"city": "Rome"}}
+    )
+    assert result == {"status": "success", "message": "Sunny"}
+    assert session.calls == [
+        ("action.execute", {"name": "get_forecast", "payload": {"city": "Rome"}})
+    ]
+
+
+@pytest.mark.asyncio
+async def test_execute_reports_a_failing_extension_and_unknown_actions() -> None:
+    failing = plugin(FakeSession(error="boom"))
+    out = await failing.execute_action({"type": "get_forecast", "payload": {}})
+    assert out["status"] == "failed" and "boom" in out["message"]
+    silent = plugin(FakeSession("not a mapping"))
+    assert (await silent.execute_action({"type": "clear_cache"}))["status"] == "failed"
+    unknown = plugin(FakeSession())
+    out = await unknown.execute_action({"type": "elsewhere"})
+    assert out["status"] == "failed" and unknown._session.calls == []  # type: ignore[attr-defined]
+
+
+def test_the_plugin_name_is_the_id_without_the_slash() -> None:
+    assert plugin_name("official/weather_x") == "official_weather_x"
+    assert SimpleNamespace  # keep the import used
+
+
+@pytest.mark.asyncio
+async def test_the_core_host_puts_the_plugin_in_the_registries_and_takes_it_out() -> (
+    None
+):
+    from core.core_initializer import ACTION_REGISTRY, PLUGIN_REGISTRY
+    from core.extensions.core_interfaces import CoreActionHost
+
+    host = CoreActionHost()
+    p = plugin(FakeSession())
+    await host.register("dev_weather_test", p)
+    try:
+        assert PLUGIN_REGISTRY["dev_weather_test"] is p
+        handlers = ACTION_REGISTRY["get_forecast"]
+        assert p in (handlers if isinstance(handlers, list) else [handlers])
+    finally:
+        await host.unregister("dev_weather_test", p)
+    assert "dev_weather_test" not in PLUGIN_REGISTRY
+    assert "get_forecast" not in ACTION_REGISTRY
+    await host.unregister("dev_weather_test", p)  # twice is harmless

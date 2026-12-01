@@ -35,6 +35,7 @@ from core.extensions.overview import (
 from core.extensions.protocols import ProtocolHost, attach_protocols
 from core.extensions.recon import ReconHost, attach_recon
 from core.extensions.turns import TurnPort, register_turn_api
+from core.extensions.actions import ActionHost, register_action_api
 from core.extensions.karada import KaradaHost, register_karada_api
 from core.extensions.vessels import VesselHost, attach_vessels, register_vessel_api
 from core.extensions.voice import VoicePort, register_voice_api
@@ -100,6 +101,7 @@ class ExtensionRuntime:
         vessel_host: VesselHost | None = None,
         live_host: LiveHost | None = None,
         karada_host: KaradaHost | None = None,
+        action_host: ActionHost | None = None,
         media_root: Path | None = None,
         outbound_resolver: OutboundResolver | None = None,
         classifier: Classifier | None = None,
@@ -185,6 +187,8 @@ class ExtensionRuntime:
             attach_protocols(self.gateway, protocol_host, self.media, warn=self._warn)
         if karada_host is not None:
             register_karada_api(self.gateway, karada_host)
+        if action_host is not None:
+            register_action_api(self.gateway, action_host)
         if live_host is not None:
             register_live_api(self.gateway, live_host)
         if vessel_host is not None:
@@ -410,6 +414,7 @@ async def start_extension_runtime() -> StartReport | None:
         from core.extensions.vessels import CoreVesselHost
         from core.extensions.live import CoreLiveHost
         from core.extensions.core_interfaces import (
+            CoreActionHost,
             CoreReconHost,
             CoreTurns,
             CoreVoice,
@@ -444,6 +449,7 @@ async def start_extension_runtime() -> StartReport | None:
             vessel_host=CoreVesselHost(),
             live_host=CoreLiveHost(),
             karada_host=CoreKaradaHost(),
+            action_host=CoreActionHost(),
             media_root=data_root() / "media" / "extensions",
             outbound_resolver=core_outbound_resolver,
             classifier=core_classifier,

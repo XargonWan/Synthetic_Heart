@@ -1,0 +1,317 @@
+"""Actions an extension gives the model (capability ``actions.provide``).
+
+An interface can already offer actions of its own, next to ``send_message``. Most plugins that
+are not interfaces (the weather, a document reader, a home-automation bridge, a PDF voice) are
+only that: a few things the model may *do*. This is their API.
+
+``actions.provide``
+    the extension describes its actions, once it is ready (and again whenever they change; the
+    new list replaces the old one). Every name must be one the manifest lists in
+    ``provides.actions``. The Core registers a plugin that stands for the extension: the actions
+    reach the prompt like any other, the Core validates a payload against the declared fields, and
+    the Core's safety policy applies (``security_level``, ``external_effects``).
+
+``action.execute`` (Core to extension)
+    called when the model uses one of the actions: ``{"name", "payload", "context"}``; the
+    extension answers ``{"status", "message"}``. The call has a time limit.
+
+The plugin is removed when the extension stops. Nothing here persists: an extension starting or
+stopping is not the operator switching a plugin off.
+
+Spec of one action::
+
+    {"description": "What it does, for the model.",
+     "fields": {"city": {"type": "string", "description": "...", "optional": true,
+                         "example": "Rome"}},
+     "notes": ["Only when the person asks."],
+     "security_level": "low" | "medium" | "high",        # default "medium"
+     "external_effects": ["network"]}                    # optional
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from typing import Any, Protocol
+
+from synth_sdk.rpc import ErrorCode, RpcError
+
+from core.extensions.gateway import (
+    ApiMethod,
+    CallContext,
+    Gateway,
+    Param,
+    Session,
+    extension_slug,
+)
+
+CAP_ACTIONS = "actions.provide"
+
+MAX_ACTIONS = 20
+MAX_FIELDS = 8
+MAX_NOTES = 5
+MAX_TEXT = 400
+EXECUTE_TIMEOUT = 60.0
+LEVELS = ("low", "medium", "high")
+FIELD_TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool}
+
+_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,59}$")
+
+
+class ActionHost(Protocol):
+    """What the Core offers: a place to register a plugin and take it away."""
+
+    async def register(self, name: str, plugin: Any) -> None: ...
+
+    async def unregister(self, name: str, plugin: Any) -> None: ...
+
+
+def _text(value: Any, what: str, limit: int = MAX_TEXT) -> str:
+    if not isinstance(value, str):
+        raise RpcError(ErrorCode.INVALID_PARAMS, f"{what} must be a string")
+    return value[:limit]
+
+
+def clean_specs(
+    raw: Mapping[str, Any], declared: tuple[str, ...]
+) -> dict[str, dict[str, Any]]:
+    """The validated, normalised actions. Raises ``RpcError`` for anything off."""
+    if not raw or len(raw) > MAX_ACTIONS:
+        raise RpcError(ErrorCode.INVALID_PARAMS, f"between 1 and {MAX_ACTIONS} actions")
+    specs: dict[str, dict[str, Any]] = {}
+    for name, spec in raw.items():
+        if not isinstance(name, str) or not _NAME_RE.match(name):
+            raise RpcError(ErrorCode.INVALID_PARAMS, f"{name!r} is not an action name")
+        if name not in declared:
+            raise RpcError(
+                ErrorCode.INVALID_PARAMS,
+                f"{name} is not in the manifest's provides.actions",
+            )
+        if not isinstance(spec, Mapping):
+            raise RpcError(ErrorCode.INVALID_PARAMS, f"{name}: a spec is an object")
+        fields_in = spec.get("fields") or {}
+        if not isinstance(fields_in, Mapping) or len(fields_in) > MAX_FIELDS:
+            raise RpcError(
+                ErrorCode.INVALID_PARAMS, f"{name}: at most {MAX_FIELDS} fields"
+            )
+        fields: dict[str, dict[str, Any]] = {}
+        for field_name, field in fields_in.items():
+            if not isinstance(field_name, str) or not _NAME_RE.match(field_name):
+                raise RpcError(
+                    ErrorCode.INVALID_PARAMS,
+                    f"{name}: {field_name!r} is not a field name",
+                )
+            if not isinstance(field, Mapping):
+                raise RpcError(
+                    ErrorCode.INVALID_PARAMS, f"{name}.{field_name}: an object"
+                )
+            kind = str(field.get("type", "string"))
+            if kind not in FIELD_TYPES:
+                raise RpcError(
+                    ErrorCode.INVALID_PARAMS,
+                    f"{name}.{field_name}: type is one of {', '.join(FIELD_TYPES)}",
+                )
+            entry: dict[str, Any] = {"type": kind}
+            if field.get("optional"):
+                entry["optional"] = True
+            if field.get("description") is not None:
+                entry["description"] = _text(
+                    field["description"], f"{name}.{field_name}"
+                )
+            if field.get("example") is not None:
+                entry["example"] = _text(
+                    str(field["example"]), f"{name}.{field_name}", 120
+                )
+            fields[field_name] = entry
+        notes_in = spec.get("notes") or []
+        if not isinstance(notes_in, list) or len(notes_in) > MAX_NOTES:
+            raise RpcError(
+                ErrorCode.INVALID_PARAMS, f"{name}: at most {MAX_NOTES} notes"
+            )
+        level = str(spec.get("security_level", "medium"))
+        if level not in LEVELS:
+            raise RpcError(
+                ErrorCode.INVALID_PARAMS, f"{name}: security_level is one of {LEVELS}"
+            )
+        effects = spec.get("external_effects") or []
+        if not isinstance(effects, list) or not all(
+            isinstance(e, str) for e in effects
+        ):
+            raise RpcError(
+                ErrorCode.INVALID_PARAMS, f"{name}: external_effects is a list of text"
+            )
+        specs[name] = {
+            "description": _text(spec.get("description", ""), f"{name}.description"),
+            "fields": fields,
+            "notes": [_text(n, f"{name}.notes") for n in notes_in],
+            "security_level": level,
+            "external_effects": [e[:40] for e in effects[:5]],
+        }
+    return specs
+
+
+class RemoteActionPlugin:
+    """A plugin that stands for an extension's actions in the Core's registry."""
+
+    def __init__(
+        self,
+        session: Session,
+        specs: dict[str, dict[str, Any]],
+        display_name: str,
+        description: str = "",
+    ) -> None:
+        self._session = session
+        self.specs = specs
+        self.display_name = display_name
+        self.description = description
+        self.extension_id = session.extension_id
+
+    # ------------------------------------------------------- declaration
+
+    def get_metadata(self) -> dict[str, Any]:
+        return {
+            "display_name": self.display_name,
+            "description": self.description,
+            "category": "Various",
+            "extension_id": self.extension_id,
+        }
+
+    def get_supported_actions(self) -> dict[str, Any]:
+        return {
+            name: {
+                "description": spec["description"],
+                "required_fields": [
+                    f for f, d in spec["fields"].items() if not d.get("optional")
+                ],
+                "optional_fields": [
+                    f for f, d in spec["fields"].items() if d.get("optional")
+                ],
+                "security_level": spec["security_level"],
+                "external_effects": list(spec["external_effects"]),
+            }
+            for name, spec in self.specs.items()
+        }
+
+    def get_prompt_instructions(self, action_name: str) -> dict[str, Any]:
+        spec = self.specs.get(action_name)
+        if spec is None:
+            return {}
+        return {
+            "description": spec["description"],
+            "payload": {
+                name: {
+                    key: value
+                    for key, value in field.items()
+                    if key in ("type", "example", "description", "optional")
+                }
+                for name, field in spec["fields"].items()
+            },
+            "important_notes": list(spec["notes"]),
+        }
+
+    def validate_payload(self, action_type: str, payload: dict[str, Any]) -> list[str]:
+        spec = self.specs.get(action_type)
+        if spec is None:
+            return []
+        problems: list[str] = []
+        for name, field in spec["fields"].items():
+            value = payload.get(name)
+            if value is None:
+                if not field.get("optional"):
+                    problems.append(f"payload.{name} is required")
+                continue
+            kind = FIELD_TYPES[field["type"]]
+            if not isinstance(value, kind) or (
+                field["type"] != "boolean" and isinstance(value, bool)
+            ):
+                problems.append(f"payload.{name} must be a {field['type']}")
+        return problems
+
+    # --------------------------------------------------------- execution
+
+    async def execute_action(
+        self,
+        action: dict[str, Any],
+        context: Any = None,
+        bot: Any = None,
+        original_message: Any = None,
+    ) -> dict[str, Any]:
+        name = action.get("type") or action.get("action")
+        if name not in self.specs:
+            return {"status": "failed", "message": f"Unknown action {name}"}
+        payload = action.get("payload")
+        try:
+            result = await self._session.call(
+                "action.execute",
+                {
+                    "name": name,
+                    "payload": dict(payload) if isinstance(payload, Mapping) else {},
+                },
+                timeout=EXECUTE_TIMEOUT,
+            )
+        except RpcError as exc:
+            return {"status": "failed", "message": exc.message[:200]}
+        if not isinstance(result, Mapping):
+            return {"status": "failed", "message": "no result"}
+        return {
+            "status": str(result.get("status", "failed"))[:20],
+            "message": str(result.get("message", ""))[:2000],
+        }
+
+
+def plugin_name(extension_id: str) -> str:
+    """The name the plugin is registered under: ``publisher_name``."""
+    return extension_slug(extension_id).replace(".", "_")
+
+
+def register_action_api(gateway: Gateway, host: ActionHost) -> None:
+    """Register ``actions.provide`` and take the plugin away when the extension goes."""
+
+    def current(session: Session) -> dict[str, Any]:
+        return session.state.setdefault("actions", {"plugin": None})
+
+    def on_attach(session: Session) -> None:
+        async def cleanup() -> None:
+            slot = current(session)
+            plugin = slot["plugin"]
+            if plugin is not None:
+                slot["plugin"] = None
+                await host.unregister(plugin_name(session.extension_id), plugin)
+
+        session.on_close(cleanup)
+
+    gateway.on_attach.append(on_attach)
+
+    async def provide(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        specs = clean_specs(args["actions"], ctx.manifest.provides.actions)
+        display = args["display_name"] or ctx.manifest.name or ctx.extension_id
+        plugin = RemoteActionPlugin(
+            ctx.session, specs, display, str(ctx.manifest.description or "")
+        )
+        slot = current(ctx.session)
+        name = plugin_name(ctx.extension_id)
+        old = slot["plugin"]
+        if old is not None:
+            await host.unregister(name, old)
+        await host.register(name, plugin)
+        slot["plugin"] = plugin
+        return {"registered": sorted(specs)}
+
+    gateway.register(
+        ApiMethod(
+            "actions.provide",
+            CAP_ACTIONS,
+            (
+                Param("actions", "object"),
+                Param(
+                    "display_name",
+                    required=False,
+                    default="",
+                    max_length=60,
+                    pattern=re.compile(r"[^\x00-\x1f]*"),
+                ),
+            ),
+            provide,
+            "Give the model actions: the extension's declared ones, with their fields.",
+        )
+    )

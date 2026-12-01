@@ -481,6 +481,48 @@ class Interfaces(_Namespace):
         self._ctx.handle("interface.resolve_names", adapter)
 
 
+class Actions(_Namespace):
+    """Things the model may do through you (capability ``actions.provide``).
+
+    List the action names in the manifest (``[provides] actions = [...]``), describe them with
+    :meth:`provide` once you are ready, and answer each use in a handler given to
+    :meth:`on_execute`. The Core validates the payload against the fields you declare and its
+    safety policy applies to every call."""
+
+    async def provide(
+        self, actions: dict[str, dict[str, Any]], *, display_name: str = ""
+    ) -> list[str]:
+        """Register (or replace) your actions. Each spec: ``{"description", "fields":
+        {name: {"type": "string"|"integer"|"number"|"boolean", "optional", "description",
+        "example"}}, "notes": [...], "security_level": "low"|"medium"|"high",
+        "external_effects": [...]}``. Returns the names registered."""
+        reply = await self._ctx.call(
+            "actions.provide", actions=actions, display_name=display_name
+        )
+        return list(reply["registered"])
+
+    def on_execute(
+        self,
+        handler: Callable[
+            [str, dict[str, Any]], Awaitable[dict[str, Any]] | dict[str, Any]
+        ],
+    ) -> None:
+        """``handler(name, payload)`` answers a use of one of your actions with
+        ``{"status": "success" | "failed" | ..., "message": text}`` (text the model reads)."""
+
+        async def adapter(params: dict[str, Any]) -> dict[str, Any]:
+            result: Any = handler(
+                str(params.get("name", "")), dict(params.get("payload") or {})
+            )
+            if asyncio.iscoroutine(result):
+                result = await result
+            if not isinstance(result, dict):
+                return {}
+            return {str(k): v for k, v in result.items()}
+
+        self._ctx.handle("action.execute", adapter)
+
+
 class CoreInfo(_Namespace):
     """Facts the Core shares about itself (capability ``core.info``)."""
 
@@ -1333,6 +1375,7 @@ class Context:
         self.live = Live(self)
         self.avatar = Avatar(self)
         self.core = CoreInfo(self)
+        self.actions = Actions(self)
         self.web = Web(self)
         self.endpoints = Endpoints(self)
         self.turns = Turns(self)
