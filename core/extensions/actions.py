@@ -15,7 +15,7 @@ only that: a few things the model may *do*. This is their API.
     called when the model uses one of the actions: ``{"name", "payload", "turn"}`` (``turn`` is
     ``{"beat": bool, "beat_type": str}``, from the turn's routing metadata: whether the synth is on
     one of its own beats, so an action that changes the world can refuse); the extension answers
-    ``{"status", "message", "data", "files"}``. ``data`` (an object, JSON, at most 20,000 bytes) is
+    ``{"status", "message", "data", "files"}``. ``data`` (an object, JSON, at most 64,000 bytes) is
     handed to the model as it is, next to ``message``. The call has a time limit. ``files`` (at most 4, each
     ``{"path", "filename", "mime_type"}``, paths inside the extension's own data directory, such as
     a picture it made) are copied by the Core into its own media tree, checked like any inbound
@@ -94,7 +94,7 @@ FIELD_TYPES: dict[str, Any] = {
     "array": list,
     "any": object,
 }
-MAX_DATA_BYTES = 20_000
+MAX_DATA_BYTES = 64_000
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,59}$")
 

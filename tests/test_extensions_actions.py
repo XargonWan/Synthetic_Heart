@@ -592,7 +592,7 @@ async def test_data_is_passed_to_the_model_and_a_huge_one_is_not() -> None:
         {"type": "get_forecast", "payload": {"city": "x"}}
     )
     assert out["data"] == {"count": 3, "when": "object"}
-    huge = FakeSession({"status": "ok", "data": {"blob": "x" * 30000}})
+    huge = FakeSession({"status": "ok", "data": {"blob": "x" * 70000}})
     out = await plugin(huge).execute_action(
         {"type": "get_forecast", "payload": {"city": "x"}}
     )
