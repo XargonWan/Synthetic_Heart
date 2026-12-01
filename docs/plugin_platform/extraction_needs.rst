@@ -1,7 +1,7 @@
 Extracting the remaining plugins: what each one needs
 =====================================================
 
-Status as of 2026-12-01. The plugins left in ``plugins/`` that are to become extensions (decisions
+Status as of 2026-12-01 (updated after the first ports). The plugins left in ``plugins/`` that are to become extensions (decisions
 in the TODO file: *auto* is installed at the first start, *no auto* is only in the catalog), and
 what each of them takes from the Core today, read from its imports (``core.*``, other plugins).
 This is a map from the imports, **not** a reading of every function: a row says where the
@@ -25,22 +25,37 @@ for a turn), ``voice`` (speak, transcribe), ``karada.*`` (frames, presence), ``v
      - Ready, and what is missing
    * - ``home_assistant`` (*no auto*, Scarlet-Raine)
      - 2,605
-     - config, outbound files, time zone, plugin base
-     - **Ready**: actions, injected house state, config, its own polling. Check: how it hands a
-       file (a camera picture) to a chat (``media``).
+     - config, outbound files, time zone, beats, plugin base
+     - **Ported** (``extensions/home_assistant`` in the Scarlet-Raine repository, tested against a
+       fake Home Assistant). It needed four things the platform did not have, now built: blocks
+       that ride only some turns or replace the built-in weather and location
+       (``actions.inject``: ``when``, ``beat_types``, ``supersedes``), ``timezone.set``, an
+       action that returns files and data, and the turn's beat flag in ``action.execute``. Not
+       carried: ``hass_image_edit`` and the notification picture (they read a file from the
+       Core: see *file inputs* below). The in-tree plugin is still there until a real run.
    * - ``agpeer`` (*no auto*, Scarlet-Raine)
      - 932
      - config, plugin base, registry
-     - **Ready** by its imports (actions and config); read what it talks to.
-   * - ``pdf_voice`` (*no auto*)
+     - **Ported** (``extensions/agpeer`` in the same repository, tested against a fake agpeer
+       core, with its download sandbox and the destructive-verb gate checked). The in-tree plugin
+       is still there until a real run.
+   * - ``pdf_voice`` (*no auto*, Scarlet-Raine)
      - 669
      - ``vox_plugin``, outbound files, interface paths, config
-     - **Nearly ready**: ``voice`` (speak) and ``media`` exist; it calls ``plugins.vox_plugin``
-       directly, which becomes a ``voice`` call.
-   * - HTTP voice engine (``plugins/vox_engines/http.py``, *no auto*, if kept)
+     - **Missing two APIs**: (1) *file inputs* for an action: it reads a PDF from the agent's
+       file area, a path the model names; the Core would check it with the outbound sandbox and
+       copy it into the extension's data directory (the mirror of ``files`` in an answer; it
+       would also bring back ``hass_image_edit`` and the Home Assistant notification picture and
+       is what ``document_skill`` needs); (2) delivering an audio file to a chat path or to the
+       avatar (``voice`` can speak; sending a file to an interface path is not an API yet).
+   * - HTTP voice engine (``plugins/vox_engines/http.py``)
      - 393
      - ``vox_registry``, ``vox_base``
-     - **Ready**: the same shape as ``vox_kitten`` (a Vox engine extension).
+     - **Not worth extracting: redundant.** Its two payload styles are already covered: the
+       legacy ``{text, voice_wav}`` one by the *custom* endpoint's ``LegacyHttpTTSAdapter``
+       (``core/external_endpoints/adapters/custom_tts_adapter.py``) and the Fish Audio one by
+       ``official/protocol_fish``. Retire it, with a migration of ``HTTP_TTS_*`` into an
+       endpoint (the pattern of ``core/migrations_llm_engines.py``).
    * - ``weather_plugin`` (*no auto*)
      - 1,034
      - db, calendar events, ``auto_response``, time zone, the Core's location setting
@@ -104,8 +119,9 @@ for a turn), ``voice`` (speak, transcribe), ``karada.*`` (frames, presence), ``v
 Order that costs least
 ----------------------
 
-#. ``home_assistant`` and ``agpeer`` (Scarlet-Raine's repository), the HTTP voice engine and
-   ``pdf_voice``: no new Core API.
+#. Done: ``home_assistant`` and ``agpeer``. Next: *file inputs* for actions and delivery of a
+   file to a path (``pdf_voice``, ``document_skill``, Home Assistant's two missing pieces); the
+   HTTP voice engine is retired, not ported.
 #. ``web_search`` (one extension) after the cortex-as-text-processor call.
 #. ``weather_plugin`` after a recurring-event API and the location in ``core.info``.
 #. ``document_skill`` after an operator-chosen file area; ``blocklist`` after a pre-queue hook;
