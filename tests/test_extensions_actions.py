@@ -266,3 +266,135 @@ async def test_the_core_host_puts_the_plugin_in_the_registries_and_takes_it_out(
     assert "dev_weather_test" not in PLUGIN_REGISTRY
     assert "get_forecast" not in ACTION_REGISTRY
     await host.unregister("dev_weather_test", p)  # twice is harmless
+
+
+# ----------------------------------------------------------------- actions.inject
+
+
+@pytest.fixture(autouse=True)
+def _clean_blocks():  # noqa: ANN202
+    from core import context_blocks
+
+    yield
+    for key in list(context_blocks.keys()):
+        context_blocks.unregister(key)
+
+
+@pytest.mark.asyncio
+async def test_a_block_reaches_the_plugin_and_the_prompt_engine(
+    env: tuple[Env, FakeHost],
+) -> None:
+    from core import context_blocks
+    from core.prompt_engine import _extension_blocks, _unrendered_injection_keys
+
+    e, host = env
+    client = await connect(e, CAP_ACTIONS)
+    await client.call("actions.provide", actions=WEATHER)
+    got = await client.call(
+        "actions.inject",
+        blocks={"now": {"heading": "Weather", "text": "Sunny, 21 C"}},
+    )
+    assert got == {"blocks": ["now"]}
+    plugin = host.plugins["dev_weather"]
+    # offering a block makes it a static_inject plugin, so a new registration
+    assert "static_inject" in plugin.get_supported_actions()
+    assert await plugin.get_static_injection() == {"ext_dev_weather_now": "Sunny, 21 C"}
+    assert ("ext_dev_weather_now", "[Weather]", None) in _extension_blocks()
+    assert _unrendered_injection_keys(["ext_dev_weather_now", "nobody"]) == ["nobody"]
+    assert context_blocks.keys() == {"ext_dev_weather_now"}
+    assert host.log == [
+        "register dev_weather",
+        "unregister dev_weather",
+        "register dev_weather",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_updating_the_text_does_not_register_again_but_clearing_does(
+    env: tuple[Env, FakeHost],
+) -> None:
+    e, host = env
+    client = await connect(e, CAP_ACTIONS)
+    await client.call("actions.provide", actions=WEATHER)
+    await client.call(
+        "actions.inject", blocks={"now": {"heading": "Weather", "text": "a"}}
+    )
+    registered = len(host.log)
+    await client.call(
+        "actions.inject", blocks={"now": {"heading": "Weather", "text": "b"}}
+    )
+    assert len(host.log) == registered  # same plugin, new text
+    plugin = host.plugins["dev_weather"]
+    assert await plugin.get_static_injection() == {"ext_dev_weather_now": "b"}
+    await client.call("actions.inject", blocks={})
+    assert "static_inject" not in host.plugins["dev_weather"].get_supported_actions()
+    assert await host.plugins["dev_weather"].get_static_injection() == {}
+
+
+@pytest.mark.asyncio
+async def test_an_extension_with_only_a_block_needs_no_declared_actions(
+    env: tuple[Env, FakeHost],
+) -> None:
+    e, host = env
+    client = await connect(e, CAP_ACTIONS, actions=())
+    await client.call(
+        "actions.inject", blocks={"home": {"heading": "Home", "text": "lights on"}}
+    )
+    plugin = host.plugins["dev_weather"]
+    assert set(plugin.get_supported_actions()) == {"static_inject"}
+
+
+@pytest.mark.asyncio
+async def test_providing_actions_keeps_the_blocks(env: tuple[Env, FakeHost]) -> None:
+    e, host = env
+    client = await connect(e, CAP_ACTIONS)
+    await client.call(
+        "actions.inject", blocks={"now": {"heading": "Weather", "text": "a"}}
+    )
+    await client.call("actions.provide", actions=WEATHER)
+    plugin = host.plugins["dev_weather"]
+    assert await plugin.get_static_injection() == {"ext_dev_weather_now": "a"}
+    assert {"get_forecast", "static_inject"} <= set(plugin.get_supported_actions())
+
+
+@pytest.mark.asyncio
+async def test_the_blocks_go_with_the_extension(env: tuple[Env, FakeHost]) -> None:
+    from core import context_blocks
+
+    e, host = env
+    client = await connect(e, CAP_ACTIONS)
+    await client.call(
+        "actions.inject", blocks={"now": {"heading": "Weather", "text": "a"}}
+    )
+    await e.gateway.sessions["dev/weather"].close()
+    for _ in range(50):
+        if not context_blocks.keys():
+            break
+        await asyncio.sleep(0.02)
+    assert context_blocks.keys() == frozenset() and host.plugins == {}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"now": "text"},
+        {"now": {"heading": "", "text": "x"}},
+        {"now": {"heading": "A [b]", "text": "x"}},
+        {"now": {"heading": "Line\nbreak", "text": "x"}},
+        {"now": {"heading": "W", "text": 5}},
+        {"Bad Name": {"heading": "W", "text": "x"}},
+        {f"b{i}": {"heading": "W", "text": "x"} for i in range(9)},
+    ],
+)
+def test_blocks_that_are_off_are_refused(bad: dict[str, Any]) -> None:
+    from core.extensions.actions import clean_blocks
+
+    with pytest.raises(RpcError):
+        clean_blocks(bad)
+
+
+def test_a_long_text_is_cut_not_refused() -> None:
+    from core.extensions.actions import MAX_BLOCK_TEXT, clean_blocks
+
+    got = clean_blocks({"n": {"heading": "W", "text": "x" * 9000}})
+    assert len(got["n"][1]) == MAX_BLOCK_TEXT and got["n"][0] == "[W]"

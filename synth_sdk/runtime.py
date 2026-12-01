@@ -501,6 +501,13 @@ class Actions(_Namespace):
         )
         return list(reply["registered"])
 
+    async def inject(self, blocks: dict[str, dict[str, str]]) -> list[str]:
+        """Put blocks of text in **every** prompt: ``{name: {"heading": "Weather", "text":
+        "..."}}`` (at most 8, 4,000 characters each). The list replaces the last one you sent,
+        and ``{}`` removes them. Push when your data changes: a prompt never waits for you."""
+        reply = await self._ctx.call("actions.inject", blocks=blocks)
+        return list(reply["blocks"])
+
     def on_execute(
         self,
         handler: Callable[

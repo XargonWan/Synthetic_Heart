@@ -183,12 +183,15 @@ def test_blank_or_missing_dream_and_facial_blocks_add_nothing():
 def test_both_renderers_use_the_same_block_table():
     # Chat/beat summary plus the live route: a key rendered by only one of them
     # is the exact shape of the bug this file exists to prevent.
-    assert (
-        _PROMPT_ENGINE_SOURCE.count(
-            "for _plugin_key, _plugin_heading, _plugin_legacy in _PLUGIN_CONTEXT_BLOCKS"
-        )
-        >= 2
+    # (both also draw the blocks extensions registered, see core.context_blocks)
+    import re
+
+    loops = re.findall(
+        r"for _plugin_key, _plugin_heading, _plugin_legacy in \(\s*"
+        r"\*_PLUGIN_CONTEXT_BLOCKS,\s*\*_extension_blocks\(\),?\s*\):",
+        _PROMPT_ENGINE_SOURCE,
     )
+    assert len(loops) >= 2
 
 
 def test_setting_block_renders_on_chat_and_beat_routes():
@@ -308,3 +311,24 @@ async def test_retraction_injections_carry_active_and_pending_claims():
 @pytest.mark.asyncio
 async def test_retraction_injections_never_raise_without_soul():
     assert await _add_retraction_injections({"home": "x"}) == {"home": "x"}
+
+
+def test_a_block_an_extension_registered_renders_on_the_chat_and_beat_routes():
+    from core import context_blocks
+
+    context_blocks.register("ext_dev_weather_now", "[Forecast]")
+    try:
+        for is_grillo_internal in (False, True):
+            summary = _build_context_summary(
+                {"ext_dev_weather_now": "rain until noon", "date": "2026-09-21"},
+                is_grillo_internal=is_grillo_internal,
+            )
+            assert "[Forecast]\nrain until noon" in summary
+        assert _unrendered_injection_keys(["ext_dev_weather_now"]) == []
+    finally:
+        context_blocks.unregister("ext_dev_weather_now")
+    # once the extension is gone its key is an unrendered one again, and is not drawn
+    assert _unrendered_injection_keys(["ext_dev_weather_now"]) == [
+        "ext_dev_weather_now"
+    ]
+    assert "[Forecast]" not in _build_context_summary({"ext_dev_weather_now": "rain"})

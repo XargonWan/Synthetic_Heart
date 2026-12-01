@@ -1303,13 +1303,23 @@ def _apply_plugin_block_supersedes(
     return dropped
 
 
+def _extension_blocks() -> tuple[tuple[str, str, str | None], ...]:
+    """The blocks extensions registered (``core.context_blocks``), rendered like the plugin ones."""
+    from core import context_blocks
+
+    return context_blocks.all_blocks()
+
+
 def _unrendered_injection_keys(keys: Any) -> list[str]:
     """Return injected keys that no renderer consumes (drop detector)."""
     try:
         candidates = {str(key) for key in keys}
     except TypeError:
         return []
-    return sorted(key for key in candidates if key not in _RENDERED_CONTEXT_KEYS)
+    from core import context_blocks
+
+    known = _RENDERED_CONTEXT_KEYS | context_blocks.keys()
+    return sorted(key for key in candidates if key not in known)
 
 
 def _temporal_short_stamp(value: Any) -> str:
@@ -1431,7 +1441,10 @@ def _build_context_summary(
     # Plugin-supplied blocks (see _PLUGIN_CONTEXT_BLOCKS): a plugin's injected
     # string only reaches the model because it is rendered HERE, and a block that
     # supersedes a built-in provider's key has already dropped it above.
-    for _plugin_key, _plugin_heading, _plugin_legacy in _PLUGIN_CONTEXT_BLOCKS:
+    for _plugin_key, _plugin_heading, _plugin_legacy in (
+        *_PLUGIN_CONTEXT_BLOCKS,
+        *_extension_blocks(),
+    ):
         _plugin_block = str(context_section.get(_plugin_key) or "").strip()
         if _plugin_block:
             parts.append(f"{_plugin_heading}\n{_plugin_block}")
@@ -4854,7 +4867,10 @@ async def build_live_prompt_request(
     _superseded = _apply_plugin_block_supersedes(injections, injections.keys())
     if _superseded:
         log_debug(f"[live_prompt] plugin blocks superseded: {_superseded}")
-    for _plugin_key, _plugin_heading, _plugin_legacy in _PLUGIN_CONTEXT_BLOCKS:
+    for _plugin_key, _plugin_heading, _plugin_legacy in (
+        *_PLUGIN_CONTEXT_BLOCKS,
+        *_extension_blocks(),
+    ):
         _plugin_block = injections.pop(_plugin_key, "")
         if _plugin_block and isinstance(_plugin_block, str):
             parts.append(f"{_plugin_heading}\n{_plugin_block}")

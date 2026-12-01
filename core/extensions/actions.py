@@ -15,6 +15,13 @@ only that: a few things the model may *do*. This is their API.
     called when the model uses one of the actions: ``{"name", "payload", "context"}``; the
     extension answers ``{"status", "message"}``. The call has a time limit.
 
+``actions.inject``
+    the extension gives the model a block of text in **every** prompt (the weather, what the
+    house is doing): ``{"blocks": {name: {"heading": "Weather", "text": "..."}}}``, at most 8,
+    each up to 4,000 characters. The list replaces the previous one; an empty ``blocks`` removes
+    them all. The Core keeps the latest and renders it under ``[Heading]``; the extension pushes
+    when its data changes, so a prompt never waits for it.
+
 The plugin is removed when the extension stops. Nothing here persists: an extension starting or
 stopping is not the operator switching a plugin off.
 
@@ -36,6 +43,7 @@ from typing import Any, Protocol
 
 from synth_sdk.rpc import ErrorCode, RpcError
 
+from core import context_blocks
 from core.extensions.gateway import (
     ApiMethod,
     CallContext,
@@ -50,6 +58,8 @@ CAP_ACTIONS = "actions.provide"
 MAX_ACTIONS = 20
 MAX_FIELDS = 8
 MAX_NOTES = 5
+MAX_BLOCKS = 8
+MAX_BLOCK_TEXT = 4000
 MAX_TEXT = 400
 EXECUTE_TIMEOUT = 60.0
 LEVELS = ("low", "medium", "high")
@@ -150,6 +160,29 @@ def clean_specs(
     return specs
 
 
+def clean_blocks(raw: Mapping[str, Any]) -> dict[str, tuple[str, str]]:
+    """The validated blocks: ``name -> ([Heading], text)``."""
+    if len(raw) > MAX_BLOCKS:
+        raise RpcError(ErrorCode.INVALID_PARAMS, f"at most {MAX_BLOCKS} blocks")
+    blocks: dict[str, tuple[str, str]] = {}
+    for name, block in raw.items():
+        if not isinstance(name, str) or not _NAME_RE.match(name):
+            raise RpcError(ErrorCode.INVALID_PARAMS, f"{name!r} is not a block name")
+        if not isinstance(block, Mapping):
+            raise RpcError(ErrorCode.INVALID_PARAMS, f"{name}: a block is an object")
+        heading = context_blocks.clean_heading(str(block.get("heading", "")))
+        if heading is None:
+            raise RpcError(
+                ErrorCode.INVALID_PARAMS,
+                f"{name}: heading is 1 to 40 characters, no brackets or line breaks",
+            )
+        text = block.get("text", "")
+        if not isinstance(text, str):
+            raise RpcError(ErrorCode.INVALID_PARAMS, f"{name}: text must be a string")
+        blocks[name] = (heading, text[:MAX_BLOCK_TEXT])
+    return blocks
+
+
 class RemoteActionPlugin:
     """A plugin that stands for an extension's actions in the Core's registry."""
 
@@ -165,6 +198,12 @@ class RemoteActionPlugin:
         self.display_name = display_name
         self.description = description
         self.extension_id = session.extension_id
+        #: ``name -> ([Heading], text)``: what goes in every prompt (``actions.inject``).
+        self.blocks: dict[str, tuple[str, str]] = {}
+        self.name = plugin_name(session.extension_id)
+
+    def block_key(self, name: str) -> str:
+        return f"ext_{self.name}_{name}"
 
     # ------------------------------------------------------- declaration
 
@@ -177,7 +216,7 @@ class RemoteActionPlugin:
         }
 
     def get_supported_actions(self) -> dict[str, Any]:
-        return {
+        supported: dict[str, Any] = {
             name: {
                 "description": spec["description"],
                 "required_fields": [
@@ -190,6 +229,21 @@ class RemoteActionPlugin:
                 "external_effects": list(spec["external_effects"]),
             }
             for name, spec in self.specs.items()
+        }
+        if self.blocks:
+            # How the Core's prompt builder finds the plugins that add a block of text.
+            supported["static_inject"] = {
+                "description": f"{self.display_name}: context for every prompt",
+                "required_fields": [],
+                "optional_fields": [],
+            }
+        return supported
+
+    async def get_static_injection(self, *_: Any) -> dict[str, str]:
+        return {
+            self.block_key(name): text
+            for name, (_, text) in self.blocks.items()
+            if text
         }
 
     def get_prompt_instructions(self, action_name: str) -> dict[str, Any]:
@@ -265,10 +319,15 @@ def plugin_name(extension_id: str) -> str:
 
 
 def register_action_api(gateway: Gateway, host: ActionHost) -> None:
-    """Register ``actions.provide`` and take the plugin away when the extension goes."""
+    """Register ``actions.provide`` and ``actions.inject``, and take the plugin away when the
+    extension goes."""
 
     def current(session: Session) -> dict[str, Any]:
         return session.state.setdefault("actions", {"plugin": None})
+
+    def forget_blocks(plugin: RemoteActionPlugin) -> None:
+        for name in plugin.blocks:
+            context_blocks.unregister(plugin.block_key(name))
 
     def on_attach(session: Session) -> None:
         async def cleanup() -> None:
@@ -276,26 +335,58 @@ def register_action_api(gateway: Gateway, host: ActionHost) -> None:
             plugin = slot["plugin"]
             if plugin is not None:
                 slot["plugin"] = None
-                await host.unregister(plugin_name(session.extension_id), plugin)
+                forget_blocks(plugin)
+                await host.unregister(plugin.name, plugin)
 
         session.on_close(cleanup)
 
     gateway.on_attach.append(on_attach)
 
-    async def provide(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
-        specs = clean_specs(args["actions"], ctx.manifest.provides.actions)
-        display = args["display_name"] or ctx.manifest.name or ctx.extension_id
+    async def replace(
+        ctx: CallContext,
+        specs: dict[str, dict[str, Any]],
+        blocks: dict[str, tuple[str, str]],
+        display: str,
+    ) -> RemoteActionPlugin:
+        """Register a new plugin in place of the old one (the registry reads a plugin's
+        actions when it is registered, so a change of actions is a new registration)."""
+        slot = current(ctx.session)
         plugin = RemoteActionPlugin(
             ctx.session, specs, display, str(ctx.manifest.description or "")
         )
-        slot = current(ctx.session)
-        name = plugin_name(ctx.extension_id)
+        plugin.blocks = blocks
         old = slot["plugin"]
         if old is not None:
-            await host.unregister(name, old)
-        await host.register(name, plugin)
+            await host.unregister(old.name, old)
+        await host.register(plugin.name, plugin)
         slot["plugin"] = plugin
+        return plugin
+
+    def display_of(ctx: CallContext, given: str = "") -> str:
+        return given or ctx.manifest.name or ctx.extension_id
+
+    async def provide(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        specs = clean_specs(args["actions"], ctx.manifest.provides.actions)
+        old = current(ctx.session)["plugin"]
+        blocks = dict(old.blocks) if old is not None else {}
+        await replace(ctx, specs, blocks, display_of(ctx, args["display_name"]))
         return {"registered": sorted(specs)}
+
+    async def inject(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        blocks = clean_blocks(args["blocks"])
+        old = current(ctx.session)["plugin"]
+        if old is None:
+            plugin = await replace(ctx, {}, blocks, display_of(ctx))
+        else:
+            had = bool(old.blocks)
+            forget_blocks(old)
+            old.blocks = blocks
+            plugin = old
+            if had != bool(blocks):  # whether it offers ``static_inject`` changed
+                plugin = await replace(ctx, old.specs, blocks, old.display_name)
+        for name, (heading, _) in blocks.items():
+            context_blocks.register(plugin.block_key(name), heading)
+        return {"blocks": sorted(blocks)}
 
     gateway.register(
         ApiMethod(
@@ -313,5 +404,14 @@ def register_action_api(gateway: Gateway, host: ActionHost) -> None:
             ),
             provide,
             "Give the model actions: the extension's declared ones, with their fields.",
+        )
+    )
+    gateway.register(
+        ApiMethod(
+            "actions.inject",
+            CAP_ACTIONS,
+            (Param("blocks", "object"),),
+            inject,
+            "Put blocks of text in every prompt (replaces the previous ones).",
         )
     )

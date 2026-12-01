@@ -311,7 +311,11 @@ capability it announces in ``interfaces.register(capabilities=[...])``):
        prompt, the payload is validated against the fields, the safety policy applies) and calls
        ``action.execute`` ``{name, payload}`` on it (``ctx.actions.on_execute``), which answers
        ``{status, message}`` within 60 s. Providing again replaces the list; the plugin goes away
-       with the extension. Not yet: a block of text for every prompt (static injection).
+       with the extension. ``actions.inject`` (``ctx.actions.inject``) puts blocks of text in **every**
+       prompt: ``{blocks: {name: {heading, text}}}``, at most 8, 4,000 characters each, replacing the
+       previous list (``{}`` removes them). The Core keeps the latest and draws it under ``[heading]``
+       (``core/context_blocks.py``, read by ``core.prompt_engine``), so a prompt never waits for the
+       extension; push when the data changes. An extension may inject without providing actions.
    * - ``extensions.list`` capability
      - ``extensions.list`` answers ``{"extensions": [{id, name, version, description, kind,
        enabled, running, provides, stats_prefix}]}`` for every extension the runtime knows.
