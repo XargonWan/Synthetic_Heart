@@ -4,7 +4,7 @@ A rule of the Core, not a courtesy of publishers: `default_install` in the catal
 
 ### feat(extensions): blocks that ride only some turns or replace the weather, and the house time zone
 
-The two couplings that kept a home-automation plugin from being an extension. `actions.inject` blocks take `when` (`always`, `chat`, `beat`: chosen from the turn's routing markers, never its text) and `supersedes` (`weather` or `location`: the built-in provider's text is dropped while the block is present, as Home Assistant's block does today). `timezone.set` (capability `time.house_zone`, SDK `ctx.timezone.set`) lets such an extension tell the Core's clock the zone the household lives in; it is given back when the extension stops, unless another one set it since.
+The two couplings that kept a home-automation plugin from being an extension. `actions.inject` blocks take `when` (`always`, `chat`, `beat`: chosen from the turn's routing markers, never its text) and `supersedes` (`weather` or `location`: the built-in provider's text is dropped while the block is present, as Home Assistant's block does today). `timezone.set` (capability `time.house_zone`, SDK `ctx.timezone.set`) lets such an extension tell the Core's clock the zone the household lives in; it is given back when the extension stops, unless another one set it since. An action may answer with `files` (pictures it made in its own data directory): the Core copies them into its media tree under the inbound checks and the model gets its own paths to attach.
 
 **Location.** `core/extensions/{actions,timezone,runtime}.py`, `core/context_blocks.py`, `core/prompt_engine.py`, `core/action_parser.py`, `synth_sdk/runtime.py`, `tests/test_extensions_{actions,timezone}.py`.
 

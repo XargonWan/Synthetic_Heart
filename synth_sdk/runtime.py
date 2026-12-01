@@ -515,7 +515,10 @@ class Actions(_Namespace):
         ],
     ) -> None:
         """``handler(name, payload)`` answers a use of one of your actions with
-        ``{"status": "success" | "failed" | ..., "message": text}`` (text the model reads)."""
+        ``{"status": "success" | "failed" | ..., "message": text}`` (text the model reads). Add
+        ``"files": [{"path", "filename", "mime_type"}]`` (at most 4, inside your own data directory,
+        such as a picture you made) and the Core copies them into its media tree and gives the model
+        its own paths to attach to a message; your copies are removed."""
 
         async def adapter(params: dict[str, Any]) -> dict[str, Any]:
             result: Any = handler(

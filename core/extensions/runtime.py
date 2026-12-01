@@ -190,7 +190,7 @@ class ExtensionRuntime:
         if karada_host is not None:
             register_karada_api(self.gateway, karada_host)
         if action_host is not None:
-            register_action_api(self.gateway, action_host)
+            register_action_api(self.gateway, action_host, lambda: self.media)
         if timezone_port is not None:
             register_timezone_api(self.gateway, timezone_port)
         if live_host is not None:

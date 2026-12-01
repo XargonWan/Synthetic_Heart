@@ -310,7 +310,9 @@ capability it announces in ``interfaces.register(capabilities=[...])``):
        fields. The Core registers a plugin that stands for the extension (the actions reach the
        prompt, the payload is validated against the fields, the safety policy applies) and calls
        ``action.execute`` ``{name, payload}`` on it (``ctx.actions.on_execute``), which answers
-       ``{status, message}`` within 60 s. Providing again replaces the list; the plugin goes away
+       ``{status, message, files}`` within 60 s. ``files`` (at most 4 ``{path, filename, mime_type}``
+       inside the extension's own data directory, a picture it made) are copied by the Core into its media tree under the
+       inbound checks, and the answer the model reads carries the Core's paths to attach with ``send_message``. Providing again replaces the list; the plugin goes away
        with the extension. ``actions.inject`` (``ctx.actions.inject``) puts blocks of text in **every**
        prompt: ``{blocks: {name: {heading, text}}}``, at most 8, 4,000 characters each, replacing the
        previous list (``{}`` removes them). The Core keeps the latest and draws it under ``[heading]``

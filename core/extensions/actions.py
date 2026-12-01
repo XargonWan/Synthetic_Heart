@@ -12,8 +12,12 @@ only that: a few things the model may *do*. This is their API.
     the Core's safety policy applies (``security_level``, ``external_effects``).
 
 ``action.execute`` (Core to extension)
-    called when the model uses one of the actions: ``{"name", "payload", "context"}``; the
-    extension answers ``{"status", "message"}``. The call has a time limit.
+    called when the model uses one of the actions: ``{"name", "payload"}``; the extension answers
+    ``{"status", "message", "files"}``. The call has a time limit. ``files`` (at most 4, each
+    ``{"path", "filename", "mime_type"}``, paths inside the extension's own data directory, such as
+    a picture it made) are copied by the Core into its own media tree, checked like any inbound
+    attachment, and the answer the model reads carries the Core's paths, which it can attach to a
+    message with ``send_message``. The extension's own copies are removed.
 
 ``actions.inject``
     the extension gives the model a block of text in the prompt (the weather, what the
@@ -43,7 +47,7 @@ Spec of one action::
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -66,6 +70,7 @@ MAX_FIELDS = 8
 MAX_NOTES = 5
 MAX_BLOCKS = 8
 MAX_BLOCK_TEXT = 4000
+MAX_RESULT_FILES = 4
 WHEN = ("always", "chat", "beat")
 MAX_TEXT = 400
 EXECUTE_TIMEOUT = 60.0
@@ -224,8 +229,10 @@ class RemoteActionPlugin:
         specs: dict[str, dict[str, Any]],
         display_name: str,
         description: str = "",
+        media: Callable[[], Any] | None = None,
     ) -> None:
         self._session = session
+        self._media = media or (lambda: None)
         self.specs = specs
         self.display_name = display_name
         self.description = description
@@ -342,10 +349,49 @@ class RemoteActionPlugin:
             return {"status": "failed", "message": exc.message[:200]}
         if not isinstance(result, Mapping):
             return {"status": "failed", "message": "no result"}
-        return {
+        answer: dict[str, Any] = {
             "status": str(result.get("status", "failed"))[:20],
             "message": str(result.get("message", ""))[:2000],
         }
+        files = await self._import_files(result.get("files"))
+        if files:
+            answer["files"] = files
+            answer["note"] = (
+                "attach these paths to a message with send_message to share the files"
+            )
+        elif result.get("files"):
+            answer["status"] = "failed"
+            answer["message"] = (
+                answer["message"] + " (its files could not be taken)"
+            ).strip()
+        return answer
+
+    async def _import_files(self, raw: Any) -> list[dict[str, Any]]:
+        """The Core's own copies of the files the extension made, or ``[]``."""
+        media = self._media()
+        if media is None or not isinstance(raw, list) or not raw:
+            return []
+        items = [
+            {
+                "path": str(item.get("path", "")),
+                "filename": str(item.get("filename", ""))[:120],
+                "mime_type": str(item.get("mime_type", ""))[:100],
+            }
+            for item in raw[:MAX_RESULT_FILES]
+            if isinstance(item, Mapping)
+        ]
+        try:
+            copies = await media.import_inbound(self.extension_id, items)
+        except Exception:  # noqa: BLE001 - a bad path or a full quota is a failed attach
+            return []
+        return [
+            {
+                "path": str(c["path"]),
+                "mime_type": str(c.get("mime_type", "")),
+                "filename": str(c.get("filename", "")),
+            }
+            for c in copies
+        ]
 
 
 def plugin_name(extension_id: str) -> str:
@@ -353,7 +399,11 @@ def plugin_name(extension_id: str) -> str:
     return extension_slug(extension_id).replace(".", "_")
 
 
-def register_action_api(gateway: Gateway, host: ActionHost) -> None:
+def register_action_api(
+    gateway: Gateway,
+    host: ActionHost,
+    media: Callable[[], Any] | None = None,
+) -> None:
     """Register ``actions.provide`` and ``actions.inject``, and take the plugin away when the
     extension goes."""
 
@@ -387,7 +437,7 @@ def register_action_api(gateway: Gateway, host: ActionHost) -> None:
         actions when it is registered, so a change of actions is a new registration)."""
         slot = current(ctx.session)
         plugin = RemoteActionPlugin(
-            ctx.session, specs, display, str(ctx.manifest.description or "")
+            ctx.session, specs, display, str(ctx.manifest.description or ""), media
         )
         plugin.blocks = blocks
         old = slot["plugin"]

@@ -455,3 +455,79 @@ def test_when_and_supersedes_are_a_closed_list(bad: dict[str, Any]) -> None:
 
     with pytest.raises(RpcError):
         clean_blocks(bad)
+
+
+# --------------------------------------------------------- files an action made
+
+
+class FakeMedia:
+    def __init__(self, fail: bool = False) -> None:
+        self.fail, self.seen = fail, []
+
+    async def import_inbound(self, extension_id: str, items: list[dict[str, Any]]):
+        self.seen.append((extension_id, items))
+        if self.fail:
+            raise RuntimeError("outside its data directory")
+        return [
+            {
+                "path": f"/core/media/{i}.png",
+                "mime_type": "image/png",
+                "filename": "x.png",
+                "size": 1,
+            }
+            for i, _ in enumerate(items)
+        ]
+
+
+def plugin_with_media(session: FakeSession, media: Any) -> RemoteActionPlugin:
+    specs = clean_specs(WEATHER, ("get_forecast", "clear_cache"))
+    return RemoteActionPlugin(session, specs, "Weather", media=lambda: media)  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_files_the_extension_made_come_back_as_the_cores_own_copies() -> None:
+    media = FakeMedia()
+    session = FakeSession(
+        {
+            "status": "success",
+            "message": "done",
+            "files": [{"path": "/data/ext/p.png", "mime_type": "image/png"}, "junk"],
+        }
+    )
+    out = await plugin_with_media(session, media).execute_action(
+        {"type": "get_forecast", "payload": {"city": "x"}}
+    )
+    assert out["files"] == [
+        {"path": "/core/media/0.png", "mime_type": "image/png", "filename": "x.png"}
+    ]
+    assert "send_message" in out["note"] and out["status"] == "success"
+    ext_id, items = media.seen[0]
+    assert ext_id == "dev/weather" and items[0]["path"] == "/data/ext/p.png"
+
+
+@pytest.mark.asyncio
+async def test_files_that_cannot_be_taken_fail_the_action_instead_of_vanishing() -> (
+    None
+):
+    session = FakeSession(
+        {"status": "success", "message": "done", "files": [{"path": "/etc/passwd"}]}
+    )
+    out = await plugin_with_media(session, FakeMedia(fail=True)).execute_action(
+        {"type": "get_forecast", "payload": {"city": "x"}}
+    )
+    assert out["status"] == "failed" and "could not be taken" in out["message"]
+    assert "files" not in out
+
+
+@pytest.mark.asyncio
+async def test_at_most_four_files_are_taken_and_none_without_a_media_bridge() -> None:
+    media = FakeMedia()
+    many = {"status": "success", "files": [{"path": f"/d/{i}"} for i in range(9)]}
+    await plugin_with_media(FakeSession(many), media).execute_action(
+        {"type": "get_forecast", "payload": {"city": "x"}}
+    )
+    assert len(media.seen[0][1]) == 4
+    out = await plugin(FakeSession(many)).execute_action(
+        {"type": "get_forecast", "payload": {"city": "x"}}
+    )
+    assert out["status"] == "failed" and "files" not in out
