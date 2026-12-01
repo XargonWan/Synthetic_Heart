@@ -1,3 +1,13 @@
+### feat(endpoints): the legacy LLM engines' keys and options become endpoints, and the endpoints learn what they did
+
+**Before.** Anthropic, Gemini, OpenAI-style, OpenRouter and xAI each had an in-tree engine (`engines/external_engines/`, 7,249 lines) that read its own settings (`OPENROUTER_API_KEY`, `GEMINI_SEARCH_GROUNDING`, ...), next to the endpoint system that serves the same providers.
+
+**Now.** At start-up, once, every legacy engine whose key (OpenAPI: address) is set gets an endpoint **named like the engine**, with the key encrypted, the old base URL and model and its options as `extra_config`; `BASE_CORTEX` and the other cortex settings need no rewrite (`core/migrations_llm_engines.py`, `LEGACY_LLM_ENGINES_MIGRATED`). Two things the engines did and the endpoints did not: `extra_config.search_grounding` (Gemini endpoints add Google Search) and `extra_config.headers` (extra request headers on OpenAI-style endpoints, which also lets OpenRouter's site and app name travel). OpenRouter's per-scope model routes are not carried: the scope settings do it for every endpoint. The engines are not deleted yet (see `docs/plugin_platform/legacy_engines_audit.rst`).
+
+**Not verified here.** Tested with a fake database and fake adapters only; no real key was used. A real turn per provider is in the manual checklist.
+
+**Location.** `core/migrations_llm_engines.py`, `core/migrations.py`, `core/external_endpoints/{probe,bridges/cortex_bridge,adapters/openai_compat,adapters/gemini_adapter}.py`, `tests/test_migrations_llm_engines.py`.
+
 ### feat(webui): Update all in the Catalog, interface icons, a Dashboard that follows what is installed, and the small fixes of the list
 
 **Catalog.** The top right of Catalog (Plugins and Skins) says how many of the listed extensions have an update ("3 updates available"), then **Update all** in the highlight colour (`pill-accent`), then Refresh. Update all there updates only what that list shows (`POST /api/extensions/store/update-all` takes `ids`). Every install, update or removal done in the Catalog now also refreshes the update marks of the Installed tab and its bar (they kept showing an update for an extension that had just been updated, as with OpenAI API).
