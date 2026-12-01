@@ -21,6 +21,15 @@ class MateEnginePlugin:
     interface_id = "mate_engine_plugin"
 
     @staticmethod
+    def get_metadata() -> Dict[str, Any]:
+        """Mate Engine is the connection to a desktop client: an interface, listed as one."""
+        return {
+            "display_name": MateEnginePlugin.display_name,
+            "category": "Interfaces",
+            "type": "interface",
+        }
+
+    @staticmethod
     def get_supported_actions() -> Dict[str, Dict[str, Any]]:
         return {
             "send_mate_message": {

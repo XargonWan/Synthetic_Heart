@@ -97,3 +97,16 @@ async def test_promote_upload_requires_guard(monkeypatch, tmp_path):
     delete_upload(upload_id)
     shutil.rmtree(Path("skins") / "TestSkin")
     del os.environ["SYNTH_MATEENGINE_PROMOTE_ENABLED"]
+
+
+def test_mate_engine_is_listed_with_the_interfaces() -> None:
+    from core.core_initializer import derive_plugin_category
+
+    meta = MateEnginePlugin().get_metadata()
+    assert meta["type"] == "interface"
+    assert (
+        derive_plugin_category(
+            "plugins.mate_engine.mate_engine", "plugins/mate_engine", meta["category"]
+        )
+        == "Interfaces"
+    )

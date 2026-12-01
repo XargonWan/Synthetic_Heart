@@ -12421,6 +12421,11 @@ class SynthWebUIInterface:
             meta = self._get_component_meta(name)
             info = core_initializer.components.get(name)
             iface_enabled = core_initializer._is_interface_enabled(name)
+            # An interface an extension provides has the icon of its package (the Store's
+            # icon route); a built-in one has the icon next to its code.
+            providing_extension = getattr(
+                getattr(interface, "_session", None), "extension_id", None
+            )
             interfaces_data.append(
                 {
                     "name": name,
@@ -12438,14 +12443,17 @@ class SynthWebUIInterface:
                     else self._led_for_status(meta["status"]),
                     "enabled": iface_enabled,
                     "disable_allowed": not core_initializer.is_core_interface(name),
-                    "has_icon": self._plugin_has_icon(info, name),
-                    "icon_url": f"/api/plugins/{name}/icon",
+                    "has_icon": bool(providing_extension)
+                    or self._plugin_has_icon(info, name),
+                    "icon_url": (
+                        f"/api/extensions/store/icon/{providing_extension}"
+                        if providing_extension
+                        else f"/api/plugins/{name}/icon"
+                    ),
                     "guide": self._read_plugin_guide(info, name),
                     # The extension that provides this interface (None for a built-in
                     # one): the page offers its update.
-                    "extension_id": getattr(
-                        getattr(interface, "_session", None), "extension_id", None
-                    ),
+                    "extension_id": providing_extension,
                 }
             )
 

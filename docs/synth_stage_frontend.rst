@@ -119,9 +119,8 @@ URL:
   ``SynthWebUIInterface._stage_available`` in :pyfile:`core/webui.py`), and the
   settings JS hides the card when the flag is false, so the link never 404s. Stage is
   also in the **More** menu.
-- **Stage → Classic WebUI**: the settings drawer has an *Interface* section with
-  an *Open classic WebUI* button linking to ``/``. No flag is needed — the
-  classic WebUI is always served at the root path.
+- **Stage → Classic WebUI**: none. Stage is opened from the WebUI's *More* menu,
+  inside the WebUI itself, so it has no button to go back to it.
 
 Authentication
 --------------
