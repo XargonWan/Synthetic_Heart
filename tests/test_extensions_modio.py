@@ -75,6 +75,31 @@ class TestEntry:
         assert entry["capabilities"] == ["log"] and entry["authors"] == ["Somebody"]
         assert entry["name"] == "Hello" and entry["description"] == "what it does"
 
+    def test_the_changelog_and_the_source_hash_of_the_blob_reach_the_entry(
+        self,
+    ) -> None:
+        notes = [{"version": "1.0.0", "date": "2026-12-01", "notes": ["It works."]}]
+        entry = entry_for(
+            mod(5, "acme/hello", blob={"source_sha256": "b" * 64, "changelog": notes})
+        )
+        assert entry is not None
+        assert entry["source_sha256"] == "b" * 64 and entry["changelog"] == notes
+
+    @pytest.mark.parametrize(
+        "extras",
+        [
+            {"source_sha256": "nope"},
+            {"changelog": "not a list"},
+            {"changelog": [{"version": "1"}]},
+        ],
+    )
+    def test_a_bad_changelog_is_left_out_and_the_mod_stays_listed(
+        self, extras: dict[str, Any]
+    ) -> None:
+        entry = entry_for(mod(5, "acme/hello", blob=extras))
+        assert entry is not None and entry["id"] == "acme/hello"
+        assert "source_sha256" not in entry and "changelog" not in entry
+
     @pytest.mark.parametrize(
         "broken",
         [

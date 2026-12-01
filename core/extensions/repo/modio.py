@@ -16,7 +16,13 @@ What an author publishes
          "sha256": "<64 hex digits of the zip>", "size": <bytes of the zip>,
          "core_api": ">=0.1,<1",
          "platform": "any", "capabilities": ["log"], "experimental": false,
-         "authors": ["you"]}
+         "authors": ["you"],
+         "source_sha256": "<64 hex digits: the package's files without lib/>",
+         "changelog": [{"version": "0.1.0", "date": "2026-12-01", "notes": ["First release."]}]}
+
+    ``source_sha256`` and ``changelog`` are optional: they are what the catalog shows as "what
+    is new" and what tells a changed extension from a rebuilt one. When they are not valid they
+    are left out and the mod is still listed.
 
     ``scripts/publish_modio.py`` of the official repository writes it (and is meant to be
     used by anybody); a mod without it is a mod of something else and is not listed.
@@ -178,6 +184,23 @@ def entry_for(mod: Mapping[str, Any]) -> dict[str, Any] | None:
     except IndexError_ as exc:
         logger.info("mod.io: mod %s is not listed: %s", mod_id, exc)
         return None
+    # What an author may add about the release: kept only when the index accepts it, so a
+    # badly written changelog never costs the mod its place.
+    extras = {k: blob[k] for k in ("source_sha256", "changelog") if k in blob}
+    if extras:
+        try:
+            parse_index(
+                json.dumps(
+                    {"schema": SCHEMA, "packages": [{**entry, **extras}]}
+                ).encode("utf-8")
+            )
+        except (IndexError_, TypeError, ValueError):
+            logger.info(
+                "mod.io: mod %s: its changelog or source hash is not valid, left out",
+                mod_id,
+            )
+        else:
+            entry.update(extras)
     return entry
 
 
