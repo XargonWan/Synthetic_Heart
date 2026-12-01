@@ -1,3 +1,9 @@
+### feat(extensions): blocks that ride only some turns or replace the weather, and the house time zone
+
+The two couplings that kept a home-automation plugin from being an extension. `actions.inject` blocks take `when` (`always`, `chat`, `beat`: chosen from the turn's routing markers, never its text) and `supersedes` (`weather` or `location`: the built-in provider's text is dropped while the block is present, as Home Assistant's block does today). `timezone.set` (capability `time.house_zone`, SDK `ctx.timezone.set`) lets such an extension tell the Core's clock the zone the household lives in; it is given back when the extension stops, unless another one set it since.
+
+**Location.** `core/extensions/{actions,timezone,runtime}.py`, `core/context_blocks.py`, `core/prompt_engine.py`, `core/action_parser.py`, `synth_sdk/runtime.py`, `tests/test_extensions_{actions,timezone}.py`.
+
 ### feat(extensions): actions for the model from any extension, .packignore, and the Stage client inside its own extension
 
 **Actions.** `actions.provide` (capability of the same name; SDK `ctx.actions.provide` and `ctx.actions.on_execute`): an extension that is not an interface describes the actions it declared in `provides.actions`, and the Core registers a plugin standing for it: the actions reach the prompt, the payload is validated, the safety policy applies, and each use is an `action.execute` call back to the extension. This is the missing piece for moving the plugins that only give the model things to do (weather, documents, PDF voice, Home Assistant). `actions.inject` puts blocks of text in every prompt (`core/context_blocks.py`, drawn by the prompt engine under the extension's heading), which is what the weather and Home Assistant need.

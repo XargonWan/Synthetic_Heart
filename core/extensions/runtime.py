@@ -36,6 +36,7 @@ from core.extensions.protocols import ProtocolHost, attach_protocols
 from core.extensions.recon import ReconHost, attach_recon
 from core.extensions.turns import TurnPort, register_turn_api
 from core.extensions.actions import ActionHost, register_action_api
+from core.extensions.timezone import TimezonePort, register_timezone_api
 from core.extensions.karada import KaradaHost, register_karada_api
 from core.extensions.vessels import VesselHost, attach_vessels, register_vessel_api
 from core.extensions.voice import VoicePort, register_voice_api
@@ -102,6 +103,7 @@ class ExtensionRuntime:
         live_host: LiveHost | None = None,
         karada_host: KaradaHost | None = None,
         action_host: ActionHost | None = None,
+        timezone_port: TimezonePort | None = None,
         media_root: Path | None = None,
         outbound_resolver: OutboundResolver | None = None,
         classifier: Classifier | None = None,
@@ -189,6 +191,8 @@ class ExtensionRuntime:
             register_karada_api(self.gateway, karada_host)
         if action_host is not None:
             register_action_api(self.gateway, action_host)
+        if timezone_port is not None:
+            register_timezone_api(self.gateway, timezone_port)
         if live_host is not None:
             register_live_api(self.gateway, live_host)
         if vessel_host is not None:
@@ -413,6 +417,7 @@ async def start_extension_runtime() -> StartReport | None:
         from core.extensions.karada import CoreKaradaHost
         from core.extensions.vessels import CoreVesselHost
         from core.extensions.live import CoreLiveHost
+        from core.extensions.timezone import CoreTimezone
         from core.extensions.core_interfaces import (
             CoreActionHost,
             CoreReconHost,
@@ -450,6 +455,7 @@ async def start_extension_runtime() -> StartReport | None:
             live_host=CoreLiveHost(),
             karada_host=CoreKaradaHost(),
             action_host=CoreActionHost(),
+            timezone_port=CoreTimezone(),
             media_root=data_root() / "media" / "extensions",
             outbound_resolver=core_outbound_resolver,
             classifier=core_classifier,

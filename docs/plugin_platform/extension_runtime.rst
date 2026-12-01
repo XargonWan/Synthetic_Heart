@@ -315,7 +315,15 @@ capability it announces in ``interfaces.register(capabilities=[...])``):
        prompt: ``{blocks: {name: {heading, text}}}``, at most 8, 4,000 characters each, replacing the
        previous list (``{}`` removes them). The Core keeps the latest and draws it under ``[heading]``
        (``core/context_blocks.py``, read by ``core.prompt_engine``), so a prompt never waits for the
-       extension; push when the data changes. An extension may inject without providing actions.
+       extension; push when the data changes. An extension may inject without providing actions. A block may say ``when``
+       (``always``, ``chat`` for turns a person starts, ``beat`` for the ones the synth starts: decided from the
+       turn's routing markers) and ``supersedes`` (``weather`` or ``location``: the built-in provider's text is dropped while
+       the block is there).
+   * - ``time.house_zone`` capability
+     - ``timezone.set(zone)`` (``ctx.timezone.set``): an extension that talks to the home itself tells the
+       Core the zone the household lives in (an IANA name); the Core's clock follows it with ``TZ`` as the fallback,
+       ``""`` gives it back, an unknown name is refused. The last extension to set it wins; a session that
+       ends gives the clock back only if the zone is still the one it set.
    * - ``extensions.list`` capability
      - ``extensions.list`` answers ``{"extensions": [{id, name, version, description, kind,
        enabled, running, provides, stats_prefix}]}`` for every extension the runtime knows.

@@ -397,4 +397,61 @@ def test_a_long_text_is_cut_not_refused() -> None:
     from core.extensions.actions import MAX_BLOCK_TEXT, clean_blocks
 
     got = clean_blocks({"n": {"heading": "W", "text": "x" * 9000}})
-    assert len(got["n"][1]) == MAX_BLOCK_TEXT and got["n"][0] == "[W]"
+    assert len(got["n"].text) == MAX_BLOCK_TEXT and got["n"].heading == "[W]"
+
+
+# ------------------------------------------------- when / supersedes (the house blocks)
+
+
+@pytest.mark.asyncio
+async def test_a_block_rides_only_the_turns_it_says(env: tuple[Env, FakeHost]) -> None:
+    e, host = env
+    client = await connect(e, CAP_ACTIONS)
+    await client.call(
+        "actions.inject",
+        blocks={
+            "always": {"heading": "A", "text": "a"},
+            "chat": {"heading": "B", "text": "b", "when": "chat"},
+            "beat": {"heading": "C", "text": "c", "when": "beat"},
+        },
+    )
+    plugin = host.plugins["dev_weather"]
+    chat = await plugin.get_static_injection(None, {})
+    assert set(chat) == {"ext_dev_weather_always", "ext_dev_weather_chat"}
+    beat_by_context = await plugin.get_static_injection(None, {"grillo_beat": True})
+    assert set(beat_by_context) == {"ext_dev_weather_always", "ext_dev_weather_beat"}
+    beat_by_message = await plugin.get_static_injection(
+        SimpleNamespace(grillo_beat=True), None
+    )
+    assert set(beat_by_message) == set(beat_by_context)
+
+
+@pytest.mark.asyncio
+async def test_a_block_that_supersedes_drops_the_built_in_text(
+    env: tuple[Env, FakeHost],
+) -> None:
+    from core.prompt_engine import _apply_plugin_block_supersedes
+
+    e, host = env
+    client = await connect(e, CAP_ACTIONS)
+    await client.call(
+        "actions.inject",
+        blocks={"wx": {"heading": "Weather", "text": "rain", "supersedes": "weather"}},
+    )
+    section = {"ext_dev_weather_wx": "rain", "weather": "wttr.in text", "location": "x"}
+    assert _apply_plugin_block_supersedes(section, section.keys()) == ["weather"]
+    assert section == {"ext_dev_weather_wx": "rain", "location": "x"}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"n": {"heading": "W", "when": "sometimes"}},
+        {"n": {"heading": "W", "supersedes": "persona"}},
+    ],
+)
+def test_when_and_supersedes_are_a_closed_list(bad: dict[str, Any]) -> None:
+    from core.extensions.actions import clean_blocks
+
+    with pytest.raises(RpcError):
+        clean_blocks(bad)

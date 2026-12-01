@@ -12,7 +12,11 @@ from __future__ import annotations
 import re
 
 _HEADING = re.compile(r"^[^\[\]\x00-\x1f]{1,40}$")
-_BLOCKS: dict[str, str] = {}
+#: The built-in provider keys a block may replace (``supersedes``): when the block is present
+#: and not blank, the provider's own text for the same thing is dropped, so the model is
+#: never told two stories about the weather or the place.
+SUPERSEDABLE = ("weather", "location")
+_BLOCKS: dict[str, tuple[str, str | None]] = {}
 
 
 def clean_heading(text: str) -> str | None:
@@ -21,8 +25,8 @@ def clean_heading(text: str) -> str | None:
     return f"[{title}]" if _HEADING.match(title) else None
 
 
-def register(key: str, heading: str) -> None:
-    _BLOCKS[key] = heading
+def register(key: str, heading: str, supersedes: str | None = None) -> None:
+    _BLOCKS[key] = (heading, supersedes if supersedes in SUPERSEDABLE else None)
 
 
 def unregister(key: str) -> None:
@@ -34,5 +38,9 @@ def keys() -> frozenset[str]:
 
 
 def all_blocks() -> tuple[tuple[str, str, str | None], ...]:
-    """The registered blocks in the shape of ``_PLUGIN_CONTEXT_BLOCKS``: ``(key, heading, None)``."""
-    return tuple((key, heading, None) for key, heading in sorted(_BLOCKS.items()))
+    """The registered blocks in the shape of ``_PLUGIN_CONTEXT_BLOCKS``:
+    ``(key, heading, supersedes)``."""
+    return tuple(
+        (key, heading, supersedes)
+        for key, (heading, supersedes) in sorted(_BLOCKS.items())
+    )

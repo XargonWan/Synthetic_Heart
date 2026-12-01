@@ -3299,9 +3299,12 @@ async def gather_static_injections(message=None, context_memory=None):
     # what this turn actually carries. Without the replacement present nothing is
     # touched and the built-in provider behaves exactly as before.
     try:
-        from core.prompt_engine import _PLUGIN_CONTEXT_BLOCKS
+        from core.prompt_engine import _PLUGIN_CONTEXT_BLOCKS, _extension_blocks
 
-        for _pkey, _pheading, _plegacy in _PLUGIN_CONTEXT_BLOCKS:
+        for _pkey, _pheading, _plegacy in (
+            *_PLUGIN_CONTEXT_BLOCKS,
+            *_extension_blocks(),
+        ):
             if _plegacy and _pkey in injections and _plegacy in injections:
                 injections.pop(_plegacy, None)
                 log_info(

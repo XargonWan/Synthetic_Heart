@@ -1291,7 +1291,7 @@ def _apply_plugin_block_supersedes(
     except TypeError:
         return []
     dropped: list[str] = []
-    for key, _heading, legacy in _PLUGIN_CONTEXT_BLOCKS:
+    for key, _heading, legacy in (*_PLUGIN_CONTEXT_BLOCKS, *_extension_blocks()):
         if not legacy or key not in present:
             continue
         value = section.get(key)

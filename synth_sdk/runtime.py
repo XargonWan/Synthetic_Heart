@@ -530,6 +530,16 @@ class Actions(_Namespace):
         self._ctx.handle("action.execute", adapter)
 
 
+class Timezone(_Namespace):
+    """The house's time zone (capability ``time.house_zone``)."""
+
+    async def set(self, zone: str) -> str:
+        """Tell the Core the zone the household lives in (an IANA name, ``Europe/Rome``): its
+        clock follows it, with the ``TZ`` setting as the fallback. ``""`` gives the clock back.
+        Returns the zone in force. An unknown name is refused."""
+        return str((await self._ctx.call("timezone.set", zone=zone))["zone"])
+
+
 class CoreInfo(_Namespace):
     """Facts the Core shares about itself (capability ``core.info``)."""
 
@@ -1383,6 +1393,7 @@ class Context:
         self.avatar = Avatar(self)
         self.core = CoreInfo(self)
         self.actions = Actions(self)
+        self.timezone = Timezone(self)
         self.web = Web(self)
         self.endpoints = Endpoints(self)
         self.turns = Turns(self)

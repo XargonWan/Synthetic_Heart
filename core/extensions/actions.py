@@ -16,11 +16,16 @@ only that: a few things the model may *do*. This is their API.
     extension answers ``{"status", "message"}``. The call has a time limit.
 
 ``actions.inject``
-    the extension gives the model a block of text in **every** prompt (the weather, what the
-    house is doing): ``{"blocks": {name: {"heading": "Weather", "text": "..."}}}``, at most 8,
+    the extension gives the model a block of text in the prompt (the weather, what the
+    house is doing): ``{"blocks": {name: {"heading": "Weather", "text": "...", "when":
+    "always" | "chat" | "beat", "supersedes": "weather" | "location"}}}``, at most 8,
     each up to 4,000 characters. The list replaces the previous one; an empty ``blocks`` removes
-    them all. The Core keeps the latest and renders it under ``[Heading]``; the extension pushes
-    when its data changes, so a prompt never waits for it.
+    them all. ``when`` says on which turns it rides: every turn (default), only the ones a person
+    starts (``chat``) or only the ones the synth starts itself (``beat``); the Core decides from
+    the turn's routing metadata, never from its text. ``supersedes`` names a built-in provider
+    whose own text for the same thing is dropped while this block is present. The Core keeps the
+    latest and renders it under ``[Heading]``; the extension pushes when its data changes, so a
+    prompt never waits for it.
 
 The plugin is removed when the extension stops. Nothing here persists: an extension starting or
 stopping is not the operator switching a plugin off.
@@ -39,6 +44,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from synth_sdk.rpc import ErrorCode, RpcError
@@ -60,6 +66,7 @@ MAX_FIELDS = 8
 MAX_NOTES = 5
 MAX_BLOCKS = 8
 MAX_BLOCK_TEXT = 4000
+WHEN = ("always", "chat", "beat")
 MAX_TEXT = 400
 EXECUTE_TIMEOUT = 60.0
 LEVELS = ("low", "medium", "high")
@@ -160,11 +167,27 @@ def clean_specs(
     return specs
 
 
-def clean_blocks(raw: Mapping[str, Any]) -> dict[str, tuple[str, str]]:
-    """The validated blocks: ``name -> ([Heading], text)``."""
+@dataclass(frozen=True)
+class Block:
+    heading: str
+    text: str
+    when: str = "always"
+    supersedes: str | None = None
+
+
+def is_beat_turn(message: Any, context_memory: Any) -> bool:
+    """Whether the turn is one the synth started itself (a GRILLO beat), from the routing
+    markers the chain puts on it: never from the message text."""
+    if isinstance(context_memory, Mapping) and context_memory.get("grillo_beat"):
+        return True
+    return bool(getattr(message, "grillo_beat", False))
+
+
+def clean_blocks(raw: Mapping[str, Any]) -> dict[str, Block]:
+    """The validated blocks."""
     if len(raw) > MAX_BLOCKS:
         raise RpcError(ErrorCode.INVALID_PARAMS, f"at most {MAX_BLOCKS} blocks")
-    blocks: dict[str, tuple[str, str]] = {}
+    blocks: dict[str, Block] = {}
     for name, block in raw.items():
         if not isinstance(name, str) or not _NAME_RE.match(name):
             raise RpcError(ErrorCode.INVALID_PARAMS, f"{name!r} is not a block name")
@@ -179,7 +202,16 @@ def clean_blocks(raw: Mapping[str, Any]) -> dict[str, tuple[str, str]]:
         text = block.get("text", "")
         if not isinstance(text, str):
             raise RpcError(ErrorCode.INVALID_PARAMS, f"{name}: text must be a string")
-        blocks[name] = (heading, text[:MAX_BLOCK_TEXT])
+        when = str(block.get("when", "always"))
+        if when not in WHEN:
+            raise RpcError(ErrorCode.INVALID_PARAMS, f"{name}: when is one of {WHEN}")
+        supersedes = block.get("supersedes")
+        if supersedes is not None and supersedes not in context_blocks.SUPERSEDABLE:
+            raise RpcError(
+                ErrorCode.INVALID_PARAMS,
+                f"{name}: supersedes is one of {context_blocks.SUPERSEDABLE}",
+            )
+        blocks[name] = Block(heading, text[:MAX_BLOCK_TEXT], when, supersedes)
     return blocks
 
 
@@ -199,7 +231,7 @@ class RemoteActionPlugin:
         self.description = description
         self.extension_id = session.extension_id
         #: ``name -> ([Heading], text)``: what goes in every prompt (``actions.inject``).
-        self.blocks: dict[str, tuple[str, str]] = {}
+        self.blocks: dict[str, Block] = {}
         self.name = plugin_name(session.extension_id)
 
     def block_key(self, name: str) -> str:
@@ -239,11 +271,14 @@ class RemoteActionPlugin:
             }
         return supported
 
-    async def get_static_injection(self, *_: Any) -> dict[str, str]:
+    async def get_static_injection(
+        self, message: Any = None, context_memory: Any = None
+    ) -> dict[str, str]:
+        beat = is_beat_turn(message, context_memory)
         return {
-            self.block_key(name): text
-            for name, (_, text) in self.blocks.items()
-            if text
+            self.block_key(name): block.text
+            for name, block in self.blocks.items()
+            if block.text and block.when in ("always", "beat" if beat else "chat")
         }
 
     def get_prompt_instructions(self, action_name: str) -> dict[str, Any]:
@@ -345,7 +380,7 @@ def register_action_api(gateway: Gateway, host: ActionHost) -> None:
     async def replace(
         ctx: CallContext,
         specs: dict[str, dict[str, Any]],
-        blocks: dict[str, tuple[str, str]],
+        blocks: dict[str, Block],
         display: str,
     ) -> RemoteActionPlugin:
         """Register a new plugin in place of the old one (the registry reads a plugin's
@@ -384,8 +419,10 @@ def register_action_api(gateway: Gateway, host: ActionHost) -> None:
             plugin = old
             if had != bool(blocks):  # whether it offers ``static_inject`` changed
                 plugin = await replace(ctx, old.specs, blocks, old.display_name)
-        for name, (heading, _) in blocks.items():
-            context_blocks.register(plugin.block_key(name), heading)
+        for name, block in blocks.items():
+            context_blocks.register(
+                plugin.block_key(name), block.heading, block.supersedes
+            )
         return {"blocks": sorted(blocks)}
 
     gateway.register(
