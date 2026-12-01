@@ -1034,6 +1034,12 @@ async def _migrate_live_history_paths() -> None:
             log_info(f"[migrations] Live history paths: {old}* -> {new}* ({changed} rows)")
 
 
+async def _migrate_legacy_llm_engines() -> None:
+    from core.migrations_llm_engines import migrate_legacy_llm_engines
+
+    await migrate_legacy_llm_engines()
+
+
 # Registry of startup migrations, applied in order. Each entry is
 # (name, coroutine-callable). Add new one-shot migrations here.
 _STARTUP_MIGRATIONS: list[tuple[str, Any]] = [
@@ -1051,6 +1057,7 @@ _STARTUP_MIGRATIONS: list[tuple[str, Any]] = [
     ("migrate_matrix_chat_to_matrix", _migrate_matrix_chat_to_matrix),
     ("migrate_searxng_url", _migrate_searxng_url),
     ("migrate_live_history_paths", _migrate_live_history_paths),
+    ("migrate_legacy_llm_engines", _migrate_legacy_llm_engines),
 ]
 
 
