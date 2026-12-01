@@ -64,3 +64,12 @@ def test_the_file_is_read_as_paths_without_comments(tmp_path: Path) -> None:
     (src / ".packignore").write_text("  # c\n/a/\n\nb/c\n")
     assert packignore(src) == {"a", "b/c"}
     assert packignore(tmp_path / "none") == set()
+
+
+def test_tool_caches_are_never_packed(tmp_path: Path) -> None:
+    src = make_source(tmp_path, "dev/cached")
+    for cache in (".ruff_cache", ".mypy_cache", ".pytest_cache"):
+        (src / cache).mkdir()
+        (src / cache / "x").write_text("1")
+    archive, _ = pack_extension(src, tmp_path / "repo", bundle_libs=False)
+    assert not any("_cache" in n for n in names_in(archive))

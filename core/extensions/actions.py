@@ -29,8 +29,8 @@ only that: a few things the model may *do*. This is their API.
     each up to 4,000 characters. The list replaces the previous one; an empty ``blocks`` removes
     them all. ``when`` says on which turns it rides: every turn (default), only the ones a person
     starts (``chat``) or only the ones the synth starts itself (``beat``); the Core decides from
-    the turn's routing metadata, never from its text; ``beat_types`` (a list) narrows a ``beat``
-    block to those kinds of beat. ``supersedes`` names a built-in provider
+    the turn's routing metadata, never from its text; ``beat_types`` (a list of names or
+    ``*`` patterns) narrows a ``beat`` block to those kinds of beat. ``supersedes`` names a built-in provider
     whose own text for the same thing is dropped while this block is present. The Core keeps the
     latest and renders it under ``[Heading]``; the extension pushes when its data changes, so a
     prompt never waits for it.
@@ -54,6 +54,7 @@ A field's ``type`` is ``string``, ``integer``, ``number``, ``boolean``, ``object
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 from collections.abc import Callable, Mapping
@@ -213,6 +214,15 @@ def beat_info(message: Any, context_memory: Any) -> tuple[bool, str]:
     return is_beat, beat_type
 
 
+def _beat_matches(beat_type: str, patterns: tuple[str, ...]) -> bool:
+    """Whether ``beat_type`` is one of ``patterns`` (``fnmatch`` wildcards, case-insensitive);
+    no patterns means every beat."""
+    if not patterns:
+        return True
+    name = beat_type.strip().lower()
+    return any(fnmatch.fnmatchcase(name, p.strip().lower()) for p in patterns)
+
+
 def is_beat_turn(message: Any, context_memory: Any) -> bool:
     return beat_info(message, context_memory)[0]
 
@@ -328,7 +338,7 @@ class RemoteActionPlugin:
             for name, block in self.blocks.items()
             if block.text
             and block.when in ("always", "beat" if beat else "chat")
-            and (not beat or not block.beat_types or beat_type in block.beat_types)
+            and (not beat or _beat_matches(beat_type, block.beat_types))
         }
 
     def get_prompt_instructions(self, action_name: str) -> dict[str, Any]:

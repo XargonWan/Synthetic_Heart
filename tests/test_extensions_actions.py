@@ -622,3 +622,11 @@ def test_loose_field_types_and_the_repeatable_flag() -> None:
         "payload.data must be a object",
         "payload.list must be a array",
     ]
+
+
+def test_beat_types_accept_wildcards_and_ignore_case() -> None:
+    from core.extensions.actions import _beat_matches
+
+    assert _beat_matches("Morning_Check", ("morning*",))
+    assert not _beat_matches("dream", ("morning*", "evening"))
+    assert _beat_matches("anything", ())
