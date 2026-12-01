@@ -349,6 +349,8 @@ async def _install_defaults(root: Path) -> str:
         from core.extensions.repo.installer import Installer
 
         installer = Installer(root, skins_dir=default_skins_dir())
+        await asyncio.to_thread(installer.provision_repositories)
+        await asyncio.to_thread(installer.migrate_renamed)
         installed, failed = await asyncio.to_thread(installer.ensure_defaults)
         await asyncio.to_thread(installer.sync_skins)
     except Exception as exc:  # noqa: BLE001 - defaults must never stop start-up

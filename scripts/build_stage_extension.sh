@@ -2,7 +2,7 @@
 # Build the SyntH Stage client from frontend/ into the Stage extension package, which is what
 # the extension serves. The package lives in the official plugins repository:
 #
-#   scripts/build_stage_extension.sh /path/to/synthetic-heart-official-plugins/extensions/synth_stage
+#   scripts/build_stage_extension.sh /path/to/synthetic-heart-raine-plugins/extensions/synth_stage
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dest="${1:?usage: build_stage_extension.sh <the synth_stage extension directory>}"

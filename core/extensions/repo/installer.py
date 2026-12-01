@@ -38,11 +38,14 @@ from core.extensions.manifest import (
 from core.extensions.repo import progress
 from core.extensions.repo.config import (
     OFFICIAL_NAME,
+    RAINE_NAME,
+    RENAMED_EXTENSIONS,
     InstalledRecord,
     RepoStore,
     Repository,
     StateStore,
     now,
+    provisioned_repositories,
 )
 from core.extensions.repo.index import (
     INDEX_NAME,
@@ -136,6 +139,10 @@ def _version(text: str) -> Version | None:
         return Version(text)
     except InvalidVersion:
         return None
+
+
+#: The repositories whose first-start defaults are installed and granted.
+PROVISIONED_NAMES = (OFFICIAL_NAME, RAINE_NAME)
 
 
 class Installer:
@@ -868,6 +875,54 @@ class Installer:
 
     # ------------------------------------------------------------- defaults
 
+    def provision_repositories(self) -> list[str]:
+        """Add the repositories the Core ships with the list (``provisioned_repositories``),
+        each **once**: one the operator removed stays removed. Returns the names added."""
+        state = self.state.load()
+        added: list[str] = []
+        changed = False
+        for repo in provisioned_repositories():
+            if repo.name in state.seeded_repos:
+                continue
+            if self.repos.get(repo.name) is None:
+                self.repos.add(repo)
+                added.append(repo.name)
+            state.seeded_repos.append(repo.name)
+            changed = True
+        if changed:
+            self.state.save(state)
+        return added
+
+    def migrate_renamed(self) -> list[str]:
+        """Follow an extension that changed publisher (``RENAMED_EXTENSIONS``): its files,
+        its data, its grants and its record move to the new id, and it is updated from the
+        repository that carries it now. Nothing happens for what is not installed, or when
+        the new id is already there. Returns the ids moved."""
+        state = self.state.load()
+        moved: list[str] = []
+        for old, new in RENAMED_EXTENSIONS.items():
+            record = state.extensions.get(old)
+            if record is None or new in state.extensions:
+                continue
+            for base in (self.install_dir, self.previous_dir, self.data_dir):
+                source, target = base(old), base(new)
+                if source.exists() and not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(source, target)
+            granted = sorted(self.grants.granted(old))
+            if granted:
+                self.grants.grant(new, *granted)
+            self.grants.revoke_all(old)
+            record.repo = RAINE_NAME if new.startswith(RAINE_NAME + "/") else record.repo
+            state.extensions[new] = state.extensions.pop(old)
+            if old in state.declined:
+                state.declined = [new if d == old else d for d in state.declined]
+            moved.append(new)
+        if moved:
+            self.state.save(state)
+            self.sync_skins()
+        return moved
+
     def ensure_defaults(self) -> tuple[list[str], list[str]]:
         """Install the ``default_install`` extensions once, at the first start.
 
@@ -878,6 +933,7 @@ class Installer:
         state = self.state.load()
         if state.defaults_done:
             return [], []
+        self.provision_repositories()
         candidates, problems = self.available()
         wanted = sorted({c.entry.id for c in candidates if c.entry.default_install})
         installed: list[str] = []
@@ -885,12 +941,15 @@ class Installer:
         # release yet): that is a failure, reported, and the defaults are not done. The
         # next start tries again.
         failed: list[str] = [
-            p for p in problems if p.startswith(f"repository {OFFICIAL_NAME!r}")
+            p
+            for p in problems
+            for name in PROVISIONED_NAMES
+            if p.startswith(f"repository {name!r}")
         ]
         trusted = {
             c.entry.id
             for c in candidates
-            if c.entry.default_install and c.repo.name == OFFICIAL_NAME
+            if c.entry.default_install and c.repo.name in PROVISIONED_NAMES
         }
         for ext_id in wanted:
             if ext_id in state.declined or ext_id in state.extensions:
@@ -899,9 +958,10 @@ class Installer:
                 self.install(ext_id, allow_untrusted=True)
                 installed.append(ext_id)
                 if ext_id in trusted:
-                    # The official repository is SyntH's own: what it ships as a
-                    # default is on and granted what it declares, so the first start
-                    # works. A default another repository merely *flags* is not.
+                    # The official repository and the one provisioned with it are
+                    # SyntH's own: what they ship as a default is on and granted what it
+                    # declares, so the first start works. A default another repository
+                    # merely *flags* is not.
                     self.grant(ext_id)
             except InstallError as exc:
                 failed.append(f"{ext_id}: {exc}")

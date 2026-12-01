@@ -170,3 +170,7 @@ def _no_official_repository_network(monkeypatch: pytest.MonkeyPatch) -> None:
     """The extension runtime's built-in official repository is a GitHub release: no test
     reaches it. Tests that need it say so (tests/test_extensions_repo.py)."""
     monkeypatch.setattr("core.extensions.repo.config.builtin_repositories", lambda: [])
+    # Nor the repository the Core adds at the first start (tests/test_extensions_provisioned.py).
+    monkeypatch.setattr(
+        "core.extensions.repo.installer.provisioned_repositories", lambda: []
+    )

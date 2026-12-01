@@ -204,6 +204,41 @@ def builtin_repositories() -> list[Repository]:
     return [official_repository()]
 
 
+#: Scarlet-Raine's repository: **not** official, but put in the list at the first start (and
+#: removable like any other). It carries the Stage and the Dashboard, which are hers. The
+#: address follows the repository if it is transferred (GitHub redirects).
+RAINE_NAME = "scarlet-raine"
+RAINE_REPO = "XargonWan/synthetic-heart-raine-plugins"
+RAINE_KEY = "D8ZvN64cgtEy8jR0wjyiTJG5nMjxjA92b9LqScPvYWc="
+
+#: Extensions that changed publisher when they moved to another repository: the installed
+#: copy, its data and its grants follow (``Installer.migrate_renamed``).
+RENAMED_EXTENSIONS = {
+    "official/synth_stage": "scarlet-raine/synth_stage",
+    "official/synth_dashboard": "scarlet-raine/synth_dashboard",
+}
+
+
+def raine_repository() -> Repository:
+    """Scarlet-Raine's repository: signed with its own pinned key, trusted (what it offers
+    as a default installs on a first start), stored like one the operator added."""
+    return Repository(
+        name=RAINE_NAME,
+        location=RAINE_REPO,
+        kind="github",
+        branch=os.environ.get("SYNTH_RAINE_CHANNEL", "").strip() or OFFICIAL_CHANNEL,
+        public_key=RAINE_KEY,
+        require_signature=True,
+        trusted=True,
+    )
+
+
+def provisioned_repositories() -> list[Repository]:
+    """Repositories added at the first start. A function, like ``builtin_repositories``, so
+    tests do not reach the network."""
+    return [raine_repository()]
+
+
 @dataclass
 class State:
     extensions: dict[str, InstalledRecord] = field(default_factory=dict)
@@ -215,6 +250,9 @@ class State:
     #: (``core.extensions.legacy``): each runs once, so a component added later still
     #: gets its turn on an installation that migrated the others long ago.
     legacy_migrated: list[str] = field(default_factory=list)
+    #: Repositories added by the Core itself at the first start (``provisioned_repositories``):
+    #: each once, so one the operator removed is not put back.
+    seeded_repos: list[str] = field(default_factory=list)
 
 
 class StateStore:
@@ -245,6 +283,9 @@ class StateStore:
             # Written before the list existed: these were the components then.
             state.legacy_migrated = list(_MIGRATED_BEFORE_THE_LIST)
         state.declined = [d for d in raw.get("declined", []) if isinstance(d, str)]
+        state.seeded_repos = [
+            r for r in raw.get("seeded_repos", []) if isinstance(r, str)
+        ]
         return state
 
     def save(self, state: State) -> None:
@@ -257,6 +298,7 @@ class StateStore:
                 "defaults_done": state.defaults_done,
                 "legacy_migrated": sorted(set(state.legacy_migrated)),
                 "declined": sorted(set(state.declined)),
+                "seeded_repos": sorted(set(state.seeded_repos)),
             },
         )
 

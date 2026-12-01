@@ -1,3 +1,13 @@
+### feat(extensions): Scarlet-Raine's repository, added at the first start, and the Stage and the Dashboard move to it
+
+**Before.** The Stage and the Dashboard, written by Scarlet-Raine, were published from the official repository as `official/synth_stage` and `official/synth_dashboard`.
+
+**Now.** They are in their own repository (`synthetic-heart-raine-plugins`, built, signed with its own key and published exactly like the official one, to be transferred to her). It is **not official** but the Core adds it to the list at the first start (`provisioned_repositories`, once: `State.seeded_repos`), pinned to its key, trusted, and **removable**; what it offers as a default installs and is granted like the official defaults. The extensions are now `scarlet-raine/synth_stage` and `scarlet-raine/synth_dashboard`: an installation that had them follows them (`Installer.migrate_renamed`, `RENAMED_EXTENSIONS`: files, data, permissions and record move, and updates come from her repository).
+
+**Not verified here.** The GitHub repository does not exist yet and nothing was pushed: the release, the signed catalog and the first-start install were only run against local stand-ins (the packer builds and signs both packages; the Stage client's own build needs `pnpm`, which this sandbox lacks).
+
+**Location.** `core/extensions/repo/{config,installer}.py`, `core/extensions/runtime.py`, `tests/test_extensions_provisioned.py`, `tests/conftest.py`, the new repository `synthetic-heart-raine-plugins`.
+
 ### feat(endpoints): the legacy LLM engines' keys and options become endpoints, and the endpoints learn what they did
 
 **Before.** Anthropic, Gemini, OpenAI-style, OpenRouter and xAI each had an in-tree engine (`engines/external_engines/`, 7,249 lines) that read its own settings (`OPENROUTER_API_KEY`, `GEMINI_SEARCH_GROUNDING`, ...), next to the endpoint system that serves the same providers.

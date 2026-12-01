@@ -15,7 +15,7 @@ single source of truth (:pyfile:`core/animation_handler.py`).
 
 .. note::
 
-   Stage is an **extension** (``official/synth_stage``, :doc:`plugin_platform/extension_runtime`):
+   Stage is an **extension** (``scarlet-raine/synth_stage``, :doc:`plugin_platform/extension_runtime`):
    the Core no longer mounts it. The extension serves the built client at ``/stage/``
    and lists it in the WebUI's **More** menu. It is on only when the extension is
    installed, switched on and granted ``web.static`` and ``web.origin`` (Stage keeps the
@@ -27,12 +27,12 @@ single source of truth (:pyfile:`core/animation_handler.py`).
      (``EXTENSIONS_ENABLED``) and the baked-in defaults, Stage included, are installed
      granted on the first start, so it is available out of the box.
    - **Outside Docker**: build the client into the extension package, then install the
-     extension from the repository or run it from ``<plugins repo>/extensions/``:
+     extension from the repository or run it from ``<raine plugins repo>/extensions/``:
 
      .. code-block:: bash
 
         scripts/build_stage_extension.sh   # pnpm install + build, copied to
-                                           # <plugins repo>/extensions/synth_stage/web/
+                                           # <raine plugins repo>/extensions/synth_stage/web/
 
      See `Toolchain`_ for the Node >= 22 / pnpm requirements.
 
@@ -83,7 +83,7 @@ Production deployment
 ---------------------
 
 ``pnpm build`` produces ``frontend/dist/``. ``scripts/build_stage_extension.sh`` copies
-it into ``<plugins repo>/extensions/synth_stage/web/``, which the ``official/synth_stage`` extension
+it into ``<raine plugins repo>/extensions/synth_stage/web/``, which the ``scarlet-raine/synth_stage`` extension
 serves at ``/stage/`` on the Core's origin (no CORS involved) through the extension web
 provision (:pyfile:`core/extensions/webui_web.py`). Visit
 ``https://<host>:<port>/stage/`` to load it. The WebUI's token gate covers it like every
@@ -94,7 +94,7 @@ Docker build
 
 The Dockerfile builds Stage automatically as part of the image build, so no
 manual ``pnpm build`` step is needed for containerized deployments. The Core's image does not
-build the Stage client any more: it is an extension, so the plugins repository builds it
+build the Stage client any more: it is an extension, so Scarlet-Raine's plugins repository builds it
 (``scripts/build_stage_extension.sh``, called by that repository's release build) and
 publishes it with the other extensions. The first start downloads it with the defaults. After
 ``docker compose up -d --build`` and granting the extension, look for ``serving the Stage

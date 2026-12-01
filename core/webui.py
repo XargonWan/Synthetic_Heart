@@ -663,7 +663,7 @@ class SynthWebUIInterface:
                 f"{LOG_PREFIX} VRM directory does not exist, /avatars endpoint NOT mounted"
             )
 
-        # SyntH Stage is an extension (official/synth_stage) that serves its own files at
+        # SyntH Stage is an extension (scarlet-raine/synth_stage) that serves its own files at
         # /stage/ through the extension web provision (core/extensions/webui_web.py).
 
         # Optional CORS for cross-origin Stage clients (e.g. Capacitor apps).

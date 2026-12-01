@@ -236,6 +236,17 @@ Extensions that were Core code
    used it, and search grounding if ``GEMINI_SEARCH_GROUNDING`` was on). The log says "Legacy
    LLM engines are endpoints now". Delete one of those endpoints and restart: it does not come
    back. Only then are the old engines deleted.
+#. **Scarlet-Raine's repository** (``synthetic-heart-raine-plugins``): create the GitHub
+   repository (``XargonWan/synthetic-heart-raine-plugins``, then transfer it), push ``develop``,
+   set the secret ``SYNTH_PUBLISHER_KEY`` (the key in ``~/.config/synth/raine-publisher.key``,
+   base64) and, if the Core is not on ``develop`` yet, the variable ``SYNTH_CORE_REF``; the
+   *publish* workflow must go green and create the release ``latest-develop``. Then, on a fresh
+   SyntH: Plugins > Repositories lists ``scarlet-raine`` (removable), the Stage and the
+   Dashboard come from it on the first start with their permissions granted. On a synth that had
+   them from the official repository: after the update they are the same extensions under the
+   id ``scarlet-raine/...`` (settings, data and permissions kept), updated from that repository.
+   Remove the repository and restart: it does not come back. The official repository must
+   stop offering the Stage and the Dashboard only **after** this works (push it second).
 #. **Skin pictures after the release is rebuilt** (push the Core, then run the plugins
    repository's *publish* workflow): both Riko and Miku have their picture in the Catalog,
    also after uninstalling them. The build log must not say "WARNING: the preview ...".
