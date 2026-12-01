@@ -45,8 +45,13 @@ _SKIP_NAMES = {
     ".venv",
     "tests",
     ".DS_Store",
+    "node_modules",
 }
 _SKIP_SUFFIXES = (".pyc", ".pyo", ".swp", ".orig")
+#: An extension may keep what builds its files next to them (a client's sources, a build
+#: script) and say so here: one path per line, relative to the extension, a folder or a file,
+#: ``#`` for a comment. What is listed is not packed. ``node_modules`` never is.
+PACKIGNORE = ".packignore"
 #: Compiled libraries make a package specific to one platform.
 _NATIVE_SUFFIXES = (".so", ".pyd", ".dylib", ".dll")
 _FIXED_DATE = (2020, 1, 1, 0, 0, 0)
@@ -54,6 +59,19 @@ _FIXED_DATE = (2020, 1, 1, 0, 0, 0)
 
 class PackError(RuntimeError):
     """A package or index could not be built."""
+
+
+def packignore(source: Path) -> set[str]:
+    """The paths the extension's ``.packignore`` keeps out of its package."""
+    try:
+        lines = (source / PACKIGNORE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return set()
+    return {
+        line.strip().strip("/")
+        for line in lines
+        if line.strip() and not line.strip().startswith("#")
+    }
 
 
 def _wanted(path: Path, root: Path) -> bool:
@@ -86,14 +104,21 @@ def pack_extension(
     manifest = load_manifest(source / MANIFEST_FILENAME)
     with tempfile.TemporaryDirectory(prefix="synth-pack-") as scratch:
         tree = Path(scratch) / "tree"
-        shutil.copytree(
-            source,
-            tree,
-            ignore=lambda directory, names: [
-                n for n in names if n in _SKIP_NAMES or n.endswith(_SKIP_SUFFIXES)
-            ],
-            symlinks=False,
-        )
+        listed = packignore(source)
+
+        def ignored(directory: str, names: list[str]) -> list[str]:
+            relative = Path(directory).relative_to(source).as_posix()
+            base = "" if relative == "." else relative + "/"
+            return [
+                n
+                for n in names
+                if n in _SKIP_NAMES
+                or n == PACKIGNORE
+                or n.endswith(_SKIP_SUFFIXES)
+                or base + n in listed
+            ]
+
+        shutil.copytree(source, tree, ignore=ignored, symlinks=False)
         if bundle_libs:
             shutil.rmtree(tree / "lib", ignore_errors=True)
             build_libs(manifest, tree / "lib")
