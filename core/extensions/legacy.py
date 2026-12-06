@@ -187,6 +187,21 @@ COMPONENTS: tuple[Component, ...] = (
         enabled_keys=("PLUGIN_ENABLED__document_skill",),
         default_package=False,
     ),
+    # The weather plugin worked on its defaults. Its report went to an interface id or a path;
+    # the extension takes either in its chat setting. The plugin's switch is named after its
+    # module. An existing synth past its first start gets the extension fetched here.
+    Component(
+        "official/weather",
+        {
+            "WEATHER_FETCH_TIME": "WEATHER_FETCH_TIME",
+            "WEATHER_DAILY_REPORT_ENABLED": "WEATHER_DAILY_REPORT_ENABLED",
+            "WEATHER_DAILY_REPORT_TIME": "WEATHER_DAILY_REPORT_TIME",
+            "WEATHER_DAILY_REPORT_LANGUAGE": "WEATHER_DAILY_REPORT_LANGUAGE",
+            "WEATHER_DAILY_REPORT_INTERFACE": "WEATHER_DAILY_REPORT_TO",
+        },
+        enabled_keys=("PLUGIN_ENABLED__weather_plugin", "PLUGIN_ENABLED__weather"),
+        default_package=False,
+    ),
     Component(
         "official/openai_api",
         {

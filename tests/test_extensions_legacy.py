@@ -364,6 +364,7 @@ class TestMigrate:
                     "official/vox_kitten",
                     "official/auris_vosk",
                     "official/document_skill",
+                    "official/weather",
                 }
             ],
         )
@@ -565,3 +566,22 @@ def test_the_document_skill_is_fetched_for_an_installation_that_had_the_plugin()
         {"PLUGIN_ENABLED__document_skill": "false"},
     )
     assert not off.install  # switched off: not fetched
+
+
+def test_the_weather_is_fetched_with_its_settings_and_its_report_chat() -> None:
+    rows = {
+        "WEATHER_DAILY_REPORT_ENABLED": "true",
+        "WEATHER_DAILY_REPORT_TIME": "06:50",
+        "WEATHER_DAILY_REPORT_INTERFACE": "telegram/31321637",
+    }
+    decision = decide(component("official/weather"), rows)
+    assert decision.install and decision.migrate
+    assert decision.settings == {
+        "WEATHER_DAILY_REPORT_ENABLED": "true",
+        "WEATHER_DAILY_REPORT_TIME": "06:50",
+        # The chat setting takes the interface id or path the plugin was given as it is.
+        "WEATHER_DAILY_REPORT_TO": "telegram/31321637",
+    }
+    for key in ("PLUGIN_ENABLED__weather_plugin", "PLUGIN_ENABLED__weather"):
+        off = decide(component("official/weather"), {key: "false"})
+        assert not off.install  # switched off: not fetched

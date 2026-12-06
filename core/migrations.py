@@ -1034,6 +1034,36 @@ async def _migrate_live_history_paths() -> None:
             log_info(f"[migrations] Live history paths: {old}* -> {new}* ({changed} rows)")
 
 
+async def _migrate_weather_events() -> None:
+    """The weather plugin kept its daily report as a scheduled event of its own. The weather
+    extension keeps its schedule itself, and nothing else would deliver that event (the
+    generic scheduler would send it to the wrong interface), so the rows go."""
+    from core.db import _get_db_type, get_conn_ctx
+
+    db_type = _get_db_type()
+    async with get_conn_ctx() as conn:
+        async with conn.cursor() as cur:
+            try:
+                if not await _table_exists(cur, "scheduled_events", db_type):
+                    return
+                await cur.execute(
+                    "DELETE FROM scheduled_events WHERE created_by = %s",
+                    ("weather_plugin",),
+                )
+            except Exception as exc:
+                log_warning(f"[migrations] Could not remove the weather events: {exc}")
+                return
+            removed = getattr(cur, "rowcount", 0) or 0
+        if removed:
+            try:
+                await conn.commit()
+            except Exception:
+                pass
+            log_info(
+                f"[migrations] Removed {removed} event(s) of the old weather plugin"
+            )
+
+
 async def _migrate_legacy_llm_engines() -> None:
     from core.migrations_llm_engines import migrate_legacy_llm_engines
 
@@ -1058,6 +1088,7 @@ _STARTUP_MIGRATIONS: list[tuple[str, Any]] = [
     ("migrate_searxng_url", _migrate_searxng_url),
     ("migrate_live_history_paths", _migrate_live_history_paths),
     ("migrate_legacy_llm_engines", _migrate_legacy_llm_engines),
+    ("migrate_weather_events", _migrate_weather_events),
 ]
 
 
