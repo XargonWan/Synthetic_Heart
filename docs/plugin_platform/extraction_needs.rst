@@ -44,9 +44,12 @@ setting), ``extensions.list``.
    * - ``pdf_voice`` (*no auto*, Scarlet-Raine)
      - 669
      - ``vox_plugin``, outbound files, interface paths, config
-     - **Ready**: a field of type ``file`` (the outbound sandbox, copied into the extension's data
-       directory) and ``chats.deliver`` (``ctx.chats.send(target, files=..., voice=True)``: an
-       audio file or a spoken message to the chat the operator named). Not ported yet.
+     - **Not worth extracting: redundant, retired** (commit ``f2cee45d``). ``document_skill`` gives
+       the chapters of a PDF or DOCX and the model sends each one as a message with
+       ``send_as_voice`` (the Core makes the speech and delivers it as a voice message), to any
+       chat and with the file sandbox applied. What the plugin did beyond that moved into
+       ``document_skill``: chapters from the PDF's bookmarks, long chapters cut into parts
+       (``max_section_chars``) and ``document_read_on_avatar`` / ``document_stop_reading``.
    * - HTTP voice engine (``plugins/vox_engines/http.py``)
      - 393
      - ``vox_registry``, ``vox_base``

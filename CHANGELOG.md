@@ -12,7 +12,7 @@ The Core asks the blocklist about every sender before a message is queued and an
 
 ### chore(plugins): pdf_voice is retired
 
-`plugins/pdf_voice` (`pdf_to_voice`, `PDFVOICE_*`) is gone (`f2cee45d`). Reading a document aloud is `official/document_skill` (the chapters) plus the model's own `send_message` with `send_as_voice` (the Core makes the speech and sends it as a voice message to any chat). Not carried: splitting on the PDF's bookmarks, chunking by size, playing the clips on the avatar. The `PDFVOICE_*` settings stay in the table, unused.
+`plugins/pdf_voice` (`pdf_to_voice`, `PDFVOICE_*`) is gone (`f2cee45d`). Reading a document aloud is `official/document_skill` (the chapters) plus the model's own `send_message` with `send_as_voice` (the Core makes the speech and sends it as a voice message to any chat). What `pdf_voice` did beyond that moved into `document_skill`: chapters follow the PDF's own bookmarks when it has them (`split`), `max_section_chars` cuts a long chapter into parts, and `document_read_on_avatar` / `document_stop_reading` read a document aloud on the avatar (the extension paces the clips and stops when nobody is watching; it needs `voice.synthesize` and `voice.play`). The `PDFVOICE_*` settings stay in the table, unused.
 
 **Location.** `tests/test_authorship.py`, `docs/plugin_platform/{extraction_needs,removed_code}.rst`, the official `document_skill` guide.
 

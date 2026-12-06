@@ -165,7 +165,12 @@ Interfaces
    default; on an existing synth it appears after the start-up migration (unless the plugin
    was off). Send the synth a PDF and a DOCX with numbered chapters and ask for each chapter's
    text; the answer must carry the chapters, and a path outside what the synth may read must
-   be refused before the extension is called.
+   be refused before the extension is called. With a PDF that has **bookmarks** the chapters
+   are the bookmarks. Ask it to **read a PDF on the avatar** with the stage open: the avatar
+   speaks part after part without overlap, "stop reading" stops it, and with the stage closed
+   it ends by itself. Ask for **one voice message per chapter** in a chat: each arrives as a
+   voice message (the avatar reading needs the grants ``voice.synthesize`` and
+   ``voice.play``; check they were given).
 #. **Weather** (``official/weather``): with a place set for the synth the prompt carries a
    ``[Weather]`` block (check it in the next trace); with no place it carries none. Turn on the
    daily report, set the **chat** to your Telegram path (or just ``telegram``) and the time to

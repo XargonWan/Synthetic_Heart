@@ -59,5 +59,5 @@ repository as it was deployed.
    * - ``f2cee45d``
      - ``plugins/pdf_voice`` (``pdf_to_voice``, ``PDFVOICE_*``) and its tests
      - ``official/document_skill`` plus ``send_as_voice`` (its guide says how to read a
-       document aloud). The ``PDFVOICE_*`` rows stay in ``config`` unused. Not carried:
-       splitting on the PDF's bookmarks, chunking by size, playing on the avatar.
+       document aloud; bookmarks, parts and the avatar reading are in it too). The
+       ``PDFVOICE_*`` rows stay in ``config`` unused.
