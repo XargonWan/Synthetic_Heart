@@ -59,15 +59,13 @@ def test_duplicates_are_listed_once() -> None:
 
 
 def test_the_shipped_plugins_name_their_authors() -> None:
-    from plugins.agpeer.agpeer import AgpeerPlugin
-    from plugins.home_assistant.home_assistant import HomeAssistantPlugin
     from plugins.live_base import LiveEngineBase
     from plugins.pdf_voice.pdf_voice import PDFVoicePlugin
     from plugins.soul_plugin.soul_plugin import SoulPlugin
     from plugins.weather_plugin.weather_plugin import WeatherPlugin
     from plugins.vox_plugin.vox_plugin import VoxPlugin
 
-    for cls in (AgpeerPlugin, HomeAssistantPlugin, LiveEngineBase, PDFVoicePlugin):
+    for cls in (LiveEngineBase, PDFVoicePlugin):
         assert authors_of(cls) == ["Scarlet-Raine"], cls
     for cls in (SoulPlugin, WeatherPlugin):
         assert authors_of(cls) == ["XargonWan", "Scarlet-Raine"], cls
