@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core.audio_info import duration_seconds
 from core.extensions.gateway import extension_slug
 from core.extensions.sandbox import prepare_data_dir
 
@@ -386,15 +387,20 @@ class MediaBridge:
                     os.chown(dest, uid, uid)
                 total += size
                 kind, mime = self._classify(source)
-                staged.items.append(
-                    {
-                        "path": str(dest),
-                        "name": name,
-                        "mime_type": mime,
-                        "kind": kind,
-                        "size": size,
-                    }
-                )
+                item: dict[str, Any] = {
+                    "path": str(dest),
+                    "name": name,
+                    "mime_type": mime,
+                    "kind": kind,
+                    "size": size,
+                }
+                if kind == "audio":
+                    # A voice message needs its length (Telegram shows it before the
+                    # download, Discord and Matrix want it); the Core tells it once.
+                    length = duration_seconds(source)
+                    if length is not None:
+                        item["duration"] = length
+                staged.items.append(item)
         except BaseException:
             staged.cleanup()
             raise

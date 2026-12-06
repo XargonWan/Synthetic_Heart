@@ -379,6 +379,32 @@ class TestStageOutbound:
         assert not any(rig.data.joinpath("outbox").iterdir())
 
     @pytest.mark.asyncio
+    async def test_an_audio_file_carries_its_length_and_nothing_else_does(
+        self, rig: Rig
+    ) -> None:
+        import io
+        import wave
+
+        wav = io.BytesIO()
+        with wave.open(wav, "wb") as clip:
+            clip.setnchannels(1)
+            clip.setsampwidth(2)
+            clip.setframerate(8000)
+            clip.writeframes(b"\x00\x00" * 16000)
+        speech = rig.sandbox_file("say.wav", wav.getvalue())
+        junk = rig.sandbox_file("broken.wav", b"not audio")
+        picture = rig.sandbox_file("pic.png")
+        staged = await rig.bridge.stage_outbound(
+            EXT, [str(speech), str(junk), str(picture)]
+        )
+        try:
+            assert staged.items[0]["duration"] == 2.0
+            assert "duration" not in staged.items[1]  # unreadable: no length, no error
+            assert "duration" not in staged.items[2]
+        finally:
+            staged.cleanup()
+
+    @pytest.mark.asyncio
     async def test_the_cores_sandbox_decides_what_may_leave(self, rig: Rig) -> None:
         ok = rig.sandbox_file("ok.png")
         secret = rig.sandbox_file(".env")
