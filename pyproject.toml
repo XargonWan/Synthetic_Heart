@@ -92,7 +92,6 @@ include = [
     "synth_sdk",
     "plugins",
     "interface",
-    "llm_engines",
     "tests",
     "scripts",
     "automation_tools",
@@ -110,10 +109,6 @@ include = [
     "synth_sdk*",
     "plugins*",
     "interface*",
-    "cortex*",
-    "llm_engines*",
-    "plugins_dev*",
-    "interface_dev*",
     "automation_tools*",
     "tests*",
 ]

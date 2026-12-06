@@ -59,8 +59,6 @@ except Exception as e:
 # Global restart flag
 _restart_requested = False
 _restart_event = None
-# Global flag to preserve dev components state across restarts
-_dev_components_enabled = False
 
 # Set by signal_handler, awaited by the main loop to perform an orderly shutdown.
 # Deliberately NOT handled by raising SystemExit inside the raw OS signal frame:
@@ -82,18 +80,6 @@ def request_restart():
     _restart_requested = True
     if _restart_event:
         _restart_event.set()
-
-
-def set_dev_components_enabled(enabled: bool):
-    """Set whether dev components should be loaded (preserved across restarts)."""
-    global _dev_components_enabled
-    _dev_components_enabled = enabled
-    log_info(f"[main] Dev components {'ENABLED' if enabled else 'DISABLED'} globally")
-
-
-def are_dev_components_enabled() -> bool:
-    """Check if dev components are enabled."""
-    return _dev_components_enabled
 
 
 def cleanup_components():
@@ -410,11 +396,6 @@ if __name__ == "__main__":
             try:
                 log_info("[main] Initializing core components...")
                 from core.core_initializer import core_initializer
-
-                # Restore dev components state if it was enabled before restart
-                if _dev_components_enabled:
-                    log_info("[main] Restoring dev components enabled state...")
-                    core_initializer.enable_dev_components(True)
 
                 await core_initializer.initialize_all()
                 log_info("[main] Core components initialized successfully")

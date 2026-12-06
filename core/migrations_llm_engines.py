@@ -1,7 +1,7 @@
 """The five legacy LLM engines become external endpoints, with their settings.
 
-``engines/external_engines`` (anthropic, gemini_api, openapi, openrouter, xai_grok) is being
-retired: the endpoint system serves the same providers. A synth that was set up the old way
+``engines/external_engines`` (anthropic, gemini_api, openapi, openrouter, xai_grok) was
+removed: the endpoint system serves the same providers. A synth that was set up the old way
 holds the provider's API key (and a few options) in plain ``config`` rows and names the engine
 in its cortex settings (``BASE_CORTEX`` and the like). This creates, for every legacy engine
 that was **configured**, an endpoint **with the engine's own name**, so nothing that names the

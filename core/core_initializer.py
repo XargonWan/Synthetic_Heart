@@ -146,7 +146,7 @@ def derive_plugin_category(
     lowered = [p.lower() for p in parts]
 
     # Location-based rules.
-    if "interface" in lowered or "interface_dev" in lowered:
+    if "interface" in lowered:
         return "Interfaces"
     if "grillo" in lowered:
         return "Grillo"
@@ -216,21 +216,8 @@ class CoreInitializer:
         self.components: Dict[str, ComponentInfo] = {}
         self.initialization_completed = False
 
-        # Runtime flag for dev components (NOT persistent, resets on restart)
-        self._enable_dev_components = False
         self._trainer_listener_registered = False
         self._agentic_runtime_bootstrapped = False
-
-    def enable_dev_components(self, enabled: bool = True):
-        """Enable or disable dev components discovery. NOT persistent across restarts."""
-        self._enable_dev_components = enabled
-        log_info(
-            f"[core_initializer] Dev components {'enabled' if enabled else 'disabled'} (runtime only)"
-        )
-
-    def are_dev_components_enabled(self) -> bool:
-        """Check if dev components are currently enabled."""
-        return self._enable_dev_components
 
     def _evaluate_cortex_health(self, plugin: Any) -> tuple[bool, str]:
         """Return (ok, error_message) for a Cortex engine health check."""
@@ -1115,16 +1102,6 @@ class CoreInitializer:
     async def _initialize_registries(self):
         """Initialize the core registries."""
         try:
-            from core.cortex_registry import register_default_engines
-
-            try:
-                register_default_engines(dev_enabled=self._enable_dev_components)
-                log_debug("[core_initializer] Cortex registry initialized")
-            except Exception as _e:
-                log_warning(
-                    f"[core_initializer] Cortex registry auto-registration failed: {_e}"
-                )
-
             # The interfaces registry is initialized by each interface when it starts
             log_debug("[core_initializer] Registries initialized successfully")
 
@@ -1267,13 +1244,6 @@ class CoreInitializer:
         # (and started) twice. See _instantiate_plugin_once.
         _instances_by_class: dict[Any, Any] = {}
 
-        # If dev components are enabled, also scan dev directories
-        if self._enable_dev_components:
-            search_dirs.extend(["plugins_dev", "interface_dev"])
-            log_info(
-                "[core_initializer] 🔧 Dev components enabled: scanning plugins_dev/ and cortex/*/dev/"
-            )
-
         for base in search_dirs:
             base_path = root_dir / base
             if not base_path.exists():
@@ -1281,13 +1251,6 @@ class CoreInitializer:
 
             for py_file in base_path.rglob("*.py"):
                 if not is_plugin_candidate(py_file, base_path):
-                    continue
-
-                if (
-                    not self._enable_dev_components
-                    and "dev" in py_file.parts
-                    and "cortex" in py_file.parts
-                ):
                     continue
 
                 module_name = ".".join(
@@ -1593,13 +1556,6 @@ class CoreInitializer:
         # Discover interfaces from interface/ directory
         directories_to_scan = ["interface"]
 
-        # If dev components are enabled, also scan interface_dev/
-        if self._enable_dev_components:
-            directories_to_scan.append("interface_dev")
-            log_info(
-                "[core_initializer] 🔧 Dev components enabled: scanning interface_dev/"
-            )
-
         for dir_name in directories_to_scan:
             try:
                 module = importlib.import_module(dir_name)
@@ -1678,11 +1634,7 @@ class CoreInitializer:
         _seen_ids: set[int] = set()
         interface_modules = []
         for name in list(sys.modules.keys()):
-            if not (
-                name.startswith("interface.")
-                or name.startswith("interface_dev.")
-                or name == "core.webui"
-            ):
+            if not (name.startswith("interface.") or name == "core.webui"):
                 continue
             mod = sys.modules.get(name)
             if mod is None:

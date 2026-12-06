@@ -12,7 +12,7 @@ FORBIDDEN_PATTERNS = [
 def scan_forbidden(root_path: str = None) -> list:
     matches = []
     repo_root = Path(__file__).resolve().parent.parent
-    for base in ["plugins", "plugins_dev", "interface", "interface_dev"]:
+    for base in ["plugins", "interface"]:
         root = repo_root / base
         if not root.exists():
             continue
