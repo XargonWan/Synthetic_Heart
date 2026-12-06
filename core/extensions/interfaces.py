@@ -1049,6 +1049,11 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
                 }
                 for a in imported
             ]
+        if imported and args["attachments_are_quoted"] and reply_namespace is not None:
+            # The files are the media of the message this one replies to, handed over so
+            # the model can see what the reply is about: what Iris sees in them is filed
+            # under the quoted message's id, not under this reply's.
+            wrapped.media_source_message_id = reply_namespace.message_id
         if args["is_explicit_trigger"]:
             wrapped.is_explicit_trigger = True
         if forward_origin is not None:
@@ -1262,6 +1267,7 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
                     maximum=1_000_000,
                 ),
                 Param("attachments", "json", required=False, default=None),
+                Param("attachments_are_quoted", "bool", required=False, default=False),
                 Param("wait_reply", "bool", required=False, default=False),
                 Param("history", "json", required=False, default=None),
                 Param(

@@ -174,7 +174,9 @@ and the one call back:
      - A message arrived on the platform. Allowed only on an interface this session
        registered, and only on a path matching the patterns declared in the manifest
        (no pattern declared: the default ``chat[/thread]`` shape). May carry
-       ``attachments`` (see below), ``reply_to`` (``text``, ``sender_name``, ``sender_id``,
+       ``attachments`` (see below; ``attachments_are_quoted`` says they are the media of the
+       message ``reply_to`` points at, so what Iris sees in them is filed under that message),
+       ``reply_to`` (``text``, ``sender_name``, ``sender_id``,
        ``message_id`` and ``media``: the kinds of media the quoted message carries, from
        ``photo``, ``sticker``, ``voice``, ``video_note``, ``video``, ``animation``,
        ``audio``, ``document``, ``attachments``; a quote with no text then tells the model

@@ -161,6 +161,13 @@ Interfaces
    (it is understood as an earlier message, not said now), and send a voice note with the
    caption "transcribe this" (the audio is material, not you speaking). Hidden-origin
    forwards keep the name Telegram shows.
+   **Replies to media**, on both and on Discord: in a group, reply "what is that?" to
+   another person's photo that the synth never saw, mentioning the synth: it describes the
+   photo; reply to a voice note and it answers what was said; reply to a sticker or a PDF.
+   Then quote that same message again later: the quote says what was in it. A reply to a
+   huge file (over 10 MB) is answered without it; a reply to a song or a GIF brings nothing.
+   On the radio extension, ask about the show on air and what was said earlier: the earlier
+   broadcasts come back as memories.
 #. **Document skill** (``official/document_skill``): on a fresh install it is installed by
    default; on an existing synth it appears after the start-up migration (unless the plugin
    was off). Send the synth a PDF and a DOCX with numbered chapters and ask for each chapter's

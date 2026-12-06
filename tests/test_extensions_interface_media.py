@@ -156,6 +156,49 @@ class TestInboundAttachments:
         ]
 
     @pytest.mark.asyncio
+    async def test_the_media_of_the_message_replied_to_is_filed_under_its_id(
+        self, mrig: MediaRig
+    ) -> None:
+        client = await mrig.connect()
+        reply = {
+            "message_id": "m1",
+            "text": "",
+            "sender_name": "Bob",
+            "media": ["photo"],
+        }
+        for quoted in (True, False):
+            await client.call(
+                "interfaces.inbound",
+                **inbound_args(
+                    text="what is that?",
+                    reply_to=reply,
+                    attachments=[
+                        attachment(inbox(mrig, "p.png"), mime_type="image/png")
+                    ],
+                    attachments_are_quoted=quoted,
+                ),
+            )
+        promoted, own = (m["message"] for m in mrig.messaging.enqueued[-2:])
+        assert promoted.media_source_message_id == "m1"
+        assert not hasattr(own, "media_source_message_id")
+
+    @pytest.mark.asyncio
+    async def test_quoted_files_without_a_reply_are_just_files(
+        self, mrig: MediaRig
+    ) -> None:
+        client = await mrig.connect()
+        await client.call(
+            "interfaces.inbound",
+            **inbound_args(
+                text="x",
+                attachments=[attachment(inbox(mrig, "p.png"), mime_type="image/png")],
+                attachments_are_quoted=True,
+            ),
+        )
+        message = mrig.messaging.enqueued[-1]["message"]
+        assert not hasattr(message, "media_source_message_id")
+
+    @pytest.mark.asyncio
     async def test_the_cores_own_extractor_reads_what_we_produce(
         self, mrig: MediaRig
     ) -> None:

@@ -244,6 +244,7 @@ class Interfaces(_Namespace):
         reply_timeout: float = 0.0,
         human_count: int | None = None,
         attachments: list[dict[str, Any]] | None = None,
+        attachments_are_quoted: bool = False,
     ) -> dict[str, Any]:
         """Deliver a message received on the platform. Returns ``{"queued": True}``
         or ``{"handled": "command"}``.
@@ -252,7 +253,9 @@ class Interfaces(_Namespace):
         :meth:`Context.inbox_path`), each ``{"path", "filename", "mime_type"}``. The
         Core checks that every path is really inside your data directory, copies the
         file, and refuses the whole message otherwise. The files are yours to delete
-        as soon as this call returns.
+        as soon as this call returns. ``attachments_are_quoted`` says they are the media
+        of the message ``reply_to`` points at (a reply to a photo: hand over the photo, so
+        the model sees what the reply is about).
 
         ``forwarded_from`` says who first said a forwarded message, for any kind of
         message: ``{"sender_id", "sender_name", "date"}`` (all optional). The Core
@@ -269,6 +272,7 @@ class Interfaces(_Namespace):
             "is_explicit_trigger": is_explicit_trigger,
             "is_voice_input": is_voice_input,
             "backlog": backlog,
+            "attachments_are_quoted": attachments_are_quoted,
             "wait_reply": wait_reply,
             "reply_timeout": reply_timeout,
         }

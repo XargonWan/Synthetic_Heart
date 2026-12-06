@@ -95,9 +95,14 @@ Core feature reached through Telegram objects.
        earlier message, that it is not being said now. Same on the bot and the userbot,
        and on any interface that sets ``forwarded_from``.
    * - Reply-to-media promotion (a reply to a photo carries that photo)
-     - Not ported: the replied photo is not handed to Iris as if the reply carried it. What is
-       carried is the quote: ``reply_to.media`` tells the model the replied message was a photo,
-       a sticker, a voice message... and what Iris saw in it when it was first sent.
+     - Ported (userbot and bot): when a reply has no media of its own, the media of the message it
+       replies to (photo, sticker, voice note, video note, video, file; up to 10 MB) is downloaded
+       and sent with the reply, with ``attachments_are_quoted``, so Iris and the transcription see
+       it and what they see is filed under the quoted message's id. The extension cannot tell
+       whether the reply is meant for the synth (a name call is the Core's to detect), so it
+       always fetches within that limit; the Core drops the message, and the files, if it was not
+       for the synth. Unlike the old interface, a quoted voice note is attached to the reply instead of
+       replacing it. The quote also carries ``reply_to.media``.
    * - Trainer direct messages while the chat sleeps
      - The old module let a trainer's private message through a sleeping chat. The
        Core's queue does not; the rule belongs in the Core if it is wanted.
