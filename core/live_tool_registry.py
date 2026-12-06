@@ -12,7 +12,7 @@ Usage::
 
     manifests = LiveToolRegistry.build_manifests()
     tool_declarations = GeminiToolAdapter.to_declarations(manifests)
-    # pass tool_declarations to LiveSessionManager.start_session(tools=...)
+    # hand tool_declarations to the Live engine when a session starts
 """
 
 from __future__ import annotations

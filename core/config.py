@@ -1048,7 +1048,7 @@ async def set_scope_cortex(scope: str, name: str, model: str | None = None) -> N
 
 # ---------------------------------------------------------------------------
 # Per-path cortex overrides (in-memory, volatile — reset on restart)
-# Used by LiveSessionManager to route a specific interface_path to a live engine
+# Used by the live-call bridge to route a specific interface_path to a live engine
 # without affecting the global BASE_CORTEX or scope overrides.
 # ---------------------------------------------------------------------------
 _path_cortex_overrides: dict[str, str] = {}

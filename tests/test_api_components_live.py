@@ -21,7 +21,7 @@ def test_live_engine_active_flag():
     engine_name = "gemini_live"
     LIVE_REGISTRY.register_engine(
         name=engine_name,
-        module_path="plugins.live_engines.gemini",
+        module_path="tests.fake_live_engine",
         capabilities={"input": True, "output": True, "vad": True, "local": False},
         label="Gemini Live",
     )

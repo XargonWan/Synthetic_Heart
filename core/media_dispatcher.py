@@ -183,33 +183,10 @@ async def _try_iris(file_path: str, mime_type: str | None) -> str | None:
         return None
 
 
-def _lazy_import_live_engines() -> None:
-    """Lazy-import built-in Live engine modules so they self-register.
-
-    Called the first time ``_try_live_fallback`` is invoked and the registry
-    is still empty.  Python's module cache ensures the import only executes
-    once per process.
-    """
-    for mod in ("plugins.live_engines.gemini",):
-        try:
-            __import__(mod)
-            log_debug(f"[media_dispatcher] Lazy-imported live engine: {mod}")
-        except Exception as exc:
-            log_debug(
-                f"[media_dispatcher] Could not lazy-import live engine '{mod}': {exc}"
-            )
-
-
 async def _try_live_fallback(file_path: str, mime_type: str | None) -> str | None:
     """Try the first Live engine that supports file-based transcription."""
     try:
         from core.live_registry import LIVE_REGISTRY  # type: ignore[import]
-
-        # Ensure built-in Live engines are registered before querying.
-        # This handles the case where the engine modules were never imported
-        # (e.g. there is no Live plugin that imports them at startup).
-        if not LIVE_REGISTRY.get_available_engines():
-            _lazy_import_live_engines()
 
         # Prefer engines that explicitly flag input capability.
         engine_name = LIVE_REGISTRY.find_engine_by_capabilities({"input": True})

@@ -106,7 +106,7 @@ class RemoteLiveEngine(LiveEngineBase):
         self.display_name = label or name
         self.input_rate = input_rate
         self.output_rate = output_rate
-        #: Read by ``LiveSessionManager`` to arm the rejoin timer; ``None`` for no limit.
+        #: Read by the live-call bridge to arm the rejoin timer; ``None`` for no limit.
         self.MAX_SESSION_SECONDS: int | None = max_session_seconds or None
         self._session = session
         self._queues: dict[str, asyncio.Queue[Any]] = {}
