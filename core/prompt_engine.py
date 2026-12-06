@@ -1276,9 +1276,8 @@ def _apply_plugin_block_supersedes(
 
     A plugin block may carry the same information a built-in provider injects
     under a different key (Home Assistant supplies the weather and the house's
-    location, while ``weather_plugin`` injects ``weather`` and the time plugin
-    injects ``location``). When the plugin's block is present its value wins and
-    the legacy key is dropped, so the model is never told two different stories;
+    location, while the time plugin injects ``location``). When the plugin's block
+    is present its value wins and the legacy key is dropped, so the model is never told two different stories;
     when the block is absent nothing is touched and the built-in provider keeps
     working exactly as before.
 

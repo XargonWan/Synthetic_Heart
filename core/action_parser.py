@@ -1149,16 +1149,6 @@ def _plugins_for(action_type: str) -> List[Any]:
                 )
                 break
 
-    # Special handling for trigger_weather_report: explicitly check for WeatherPlugin if not found
-    if action_type == "trigger_weather_report" and not plugins:
-        for plugin in loaded_plugins:
-            if plugin.__class__.__name__ == "WeatherPlugin":
-                plugins.append(plugin)
-                log_info(
-                    "[action_parser] ✅ Explicitly added WeatherPlugin for trigger_weather_report"
-                )
-                break
-
     try:
         from core.core_initializer import INTERFACE_REGISTRY, core_initializer
 

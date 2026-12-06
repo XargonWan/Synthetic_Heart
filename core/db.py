@@ -2365,9 +2365,7 @@ async def insert_scheduled_event(
         rrule = recurrence_to_rrule(recurrence_type)
         if source is None:
             source = (
-                "synth"
-                if (created_by or "synth").lower() in ("synth", "weather_plugin")
-                else "user"
+                "synth" if (created_by or "synth").lower() == "synth" else "user"
             )
 
         async with get_conn_ctx() as conn:
@@ -2875,63 +2873,6 @@ async def recompute_all_next_runs() -> int:
     except Exception as e:
         log_error(f"[recompute_all_next_runs] Error: {e}")
         return 0
-
-
-async def delete_scheduled_events_by_created_by(created_by: str) -> int:
-    """Delete all pending (undelivered) scheduled events created by a given owner.
-
-    Used by self-managed schedulers (e.g. the weather plugin) that own their
-    events and need to clear all future occurrences before recreating them.
-
-    Args:
-        created_by: Owner marker stored in ``scheduled_events.created_by``.
-
-    Returns:
-        Number of rows deleted (0 on error or when nothing matched).
-    """
-    await ensure_core_tables()
-
-    is_postgres = _get_db_type() == "postgres"
-    query = (
-        "DELETE FROM scheduled_events WHERE created_by = %s AND delivered = FALSE"
-        if is_postgres
-        else "DELETE FROM scheduled_events WHERE created_by = %s AND delivered = 0"
-    )
-    try:
-        async with get_conn_ctx() as conn:
-            async with conn.cursor() as cur:
-                await safe_db_execute(
-                    cur, query, (created_by,), ensure_fn=ensure_core_tables
-                )
-                deleted = cur.rowcount if cur.rowcount is not None else 0
-                log_info(
-                    f"[delete_scheduled_events_by_created_by] Deleted {deleted} "
-                    f"pending event(s) for created_by={created_by!r}"
-                )
-                return int(deleted)
-    except Exception as e:
-        log_error(f"[delete_scheduled_events_by_created_by] Error: {e}")
-        return 0
-
-
-async def get_due_events_by_created_by(
-    created_by: str, now: datetime | None = None, advance_minutes: int = 3
-) -> list[dict]:
-    """Return due (undelivered) scheduled events owned by a given creator.
-
-    Mirrors :func:`get_due_events` but scopes the result to a single owner so a
-    self-managed scheduler can dispatch only its own events.
-
-    Args:
-        created_by: Owner marker stored in ``scheduled_events.created_by``.
-        now: Current time (UTC). Defaults to current UTC time.
-        advance_minutes: Minutes to look ahead for events (default: 3).
-
-    Returns:
-        List of event dicts ready for dispatch (may be empty).
-    """
-    events = await get_due_events(now=now, advance_minutes=advance_minutes)
-    return [e for e in events if (e.get("created_by") or "") == created_by]
 
 
 def is_valid_datetime_format(date_str: str, time_str: str | None) -> bool:

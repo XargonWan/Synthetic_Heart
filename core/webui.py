@@ -1081,7 +1081,6 @@ class SynthWebUIInterface:
         # Emotion state endpoint (separate from animation_state) — returns current emotion intensities
         self.app.get("/api/emotion_state")(self.get_emotion_state_endpoint)
         self.app.get("/api/locations")(self.get_suggested_locations)
-        self.app.get("/api/weather/current")(self.get_current_weather_endpoint)
 
         # External endpoints (custom AI service connections)
         self.app.get("/api/external-endpoints")(self.list_external_endpoints)
@@ -6214,7 +6213,6 @@ class SynthWebUIInterface:
             "message_chain": "Message handling and outbound action detection rules.",
             "message_send": "Outbound message delivery tuning.",
             "action_safety": "Action execution safety policy settings.",
-            "weather_plugin": "Weather plugin scheduling and delivery settings.",
             "cortex": "Cortex engine selection for base, trainer, agent, Grillo and Rift Vessel scopes.",
             "soul_plugin": "SOUL memory/emotion orchestration: compile, rollup, curator and prompt-injection toggles.",
         }
@@ -14416,49 +14414,6 @@ class SynthWebUIInterface:
             log_error(f"{LOG_PREFIX} Error getting suggested locations: {e}")
             return JSONResponse(
                 {"locations": [], "count": 0, "error": str(e)}, status_code=500
-            )
-
-    async def get_current_weather_endpoint(self):
-        """GET /api/weather/current — return the current weather from WeatherPlugin."""
-        from core.core_initializer import PLUGIN_REGISTRY
-
-        weather_plugin = None
-        try:
-            if isinstance(PLUGIN_REGISTRY, dict):
-                weather_plugin = PLUGIN_REGISTRY.get("weather")
-        except Exception as e:
-            log_error(f"{LOG_PREFIX} Error accessing PLUGIN_REGISTRY: {e}")
-
-        if not weather_plugin:
-            return JSONResponse(
-                {
-                    "status": "error",
-                    "message": "Weather plugin not available",
-                },
-                status_code=503,
-            )
-
-        if not hasattr(weather_plugin, "get_current_weather"):
-            return JSONResponse(
-                {
-                    "status": "error",
-                    "message": "Weather plugin does not support current weather endpoint",
-                },
-                status_code=501,
-            )
-
-        try:
-            result = await weather_plugin.get_current_weather()
-            return JSONResponse(result)
-        except Exception as e:
-            log_error(f"{LOG_PREFIX} Error in get_current_weather_endpoint: {e}")
-            return JSONResponse(
-                {
-                    "status": "error",
-                    "message": "Failed to fetch current weather",
-                    "error": str(e),
-                },
-                status_code=500,
             )
 
     async def clear_uploaded_vrm(self):
