@@ -97,7 +97,7 @@ Plugin Ecosystem
     - ``message_plugin``: Cross-platform message routing
     - ``recent_chats``: Access to conversation history
     - ``time_plugin``: Time and location awareness
-    - ``weather_plugin``: Real-time weather information
+    - ``official/weather`` (extension): real-time weather information
 
 Contextual Memory
 -----------------

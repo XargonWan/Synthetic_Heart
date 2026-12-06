@@ -4,6 +4,12 @@ An extension that is not an interface (a weather report, a web search, a documen
 
 **Location.** `core/extensions/{chats,manifest,runtime}.py`, `synth_sdk/runtime.py` (`ctx.chats`), `tests/test_extensions_chats.py`, `docs/plugin_platform/{extension_runtime,manifest_proposal}.rst`.
 
+### feat(weather): the weather is an extension
+
+`official/weather` puts the weather of the synth's place (`core.info`: the place and the time zone) in every prompt, from wttr.in, keeping the last good reading when the service fails, and can ask the model for a daily update to the chat the operator named in its `chat = true` setting (`WEATHER_DAILY_REPORT_TO`: a path or an interface id; the extension reaches no other chat). It keeps its own clock and the date it last sent in its storage, and sends up to two hours late (after a restart), never later. The in-tree `weather_plugin` is gone (`62c149b6`), with `/api/weather/current` (nothing read it), the Core's special case for it in `action_parser`, the event plugin's "self-managed owners" filter and the two `created_by` helpers in `core/db.py`. An existing synth gets the extension fetched at start-up with its settings (`WEATHER_DAILY_REPORT_INTERFACE` becomes the chat setting), unless the plugin was off, and the plugin's scheduled daily event is deleted (`migrate_weather_events`).
+
+**Location.** plugins repository `extensions/weather`, `defaults.txt`; `core/{migrations,db,webui,action_parser}.py`, `core/extensions/legacy.py`, `plugins/event_plugin/event_plugin.py`, `tests/test_{migrate_weather_events,extensions_legacy,authorship}.py`, `docs/plugin_platform/{extraction_needs,removed_code,manual_checklist}.rst`.
+
 ### feat(document_skill): the document skill is an extension
 
 `official/document_skill` reads a PDF or DOCX and splits it into chapters, as the in-tree plugin did, and is installed by default. The file the model names arrives as a *file input*: the Core checks the path with the outbound sandbox, copies the file into the extension's data directory and removes it afterwards, so the extension has no filesystem access of its own and the operator-chosen file area it was waiting for is not needed. An existing synth fetches it through the start-up migration unless the plugin was switched off. The in-tree plugin and its tests are removed.

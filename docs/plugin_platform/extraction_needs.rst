@@ -13,7 +13,9 @@ extension), ``stats`` (write, and read with ``stats.read``), ``events``, ``log``
 for the model and blocks of text in every prompt), ``recon.contribute``, ``turns`` (ask the Core
 for a turn), ``voice`` (speak, transcribe), ``karada.*`` (frames, presence), ``vessel.*``,
 ``live.*``, ``calls.*``, ``endpoints``, ``web.*`` (static, routes, sockets), ``ui`` slots,
-``media`` (files in and out), ``core.info``, ``extensions.list``.
+``media`` (files in and out), ``core.info`` (also the synth's place and time zone),
+``chats.deliver`` (send a message or ask for a turn in a chat the operator wrote in a ``chat = true``
+setting), ``extensions.list``.
 
 .. list-table::
    :header-rows: 1
@@ -42,9 +44,9 @@ for a turn), ``voice`` (speak, transcribe), ``karada.*`` (frames, presence), ``v
    * - ``pdf_voice`` (*no auto*, Scarlet-Raine)
      - 669
      - ``vox_plugin``, outbound files, interface paths, config
-     - **Missing one API** (the other one, *file inputs*, exists now: a field of type ``file`` is
-       checked with the outbound sandbox and copied into the extension's data directory): delivering an audio file to a chat path or to the
-       avatar (``voice`` can speak; sending a file to an interface path is not an API yet).
+     - **Ready**: a field of type ``file`` (the outbound sandbox, copied into the extension's data
+       directory) and ``chats.deliver`` (``ctx.chats.send(target, files=..., voice=True)``: an
+       audio file or a spoken message to the chat the operator named). Not ported yet.
    * - HTTP voice engine (``plugins/vox_engines/http.py``)
      - 393
      - ``vox_registry``, ``vox_base``
@@ -56,13 +58,13 @@ for a turn), ``voice`` (speak, transcribe), ``karada.*`` (frames, presence), ``v
    * - ``weather_plugin`` (*no auto*)
      - 1,034
      - db, calendar events, ``auto_response``, time zone, the Core's location setting
-     - **Missing**: (1) the synth's location and time zone from ``core.info`` (small); (2) a
-       **proactive turn to a chat on another interface** (the daily report goes to the
-       trainer on Telegram, say): ``turns.request`` only reaches a path of an interface the
-       extension itself registered, so it does **not** cover it. The recurring schedule needs
-       no Core API: the extension keeps its own clock and the date it last sent in ``storage``.
-       Also in the way: the Core still reads the plugin in ``action_parser`` and ``webui``
-       (``/api/weather/current``).
+     - **Ported** and removed (``official/weather``, commit ``62c149b6``). It needed the synth's
+       place and time zone (``core.info``) and a proactive turn to a chat on another interface
+       (``chats.deliver``: the operator writes the chat in a setting, the extension can reach
+       only that one). The daily schedule is its own clock plus the date it last sent in
+       ``storage``, so no recurring-event API was needed. Not carried: ``/api/weather/current``.
+       Open: with Home Assistant also supplying the weather, the model sees both blocks (the
+       ``supersedes`` of Home Assistant only replaces a built-in provider).
    * - ``web_search`` + ``web_search_plugin`` (*auto*; to be **one** extension)
      - 1,839
      - db (``web_search_tasks``), ``cortex_registry`` and ``auto_response`` (the cortex as a text
@@ -127,7 +129,7 @@ Order that costs least
    Assistant's two missing pieces can use them); the
    HTTP voice engine is retired, not ported.
 #. ``web_search`` (one extension) after the cortex-as-text-processor call.
-#. ``weather_plugin`` after a recurring-event API and the location in ``core.info``.
+#. Done: ``weather_plugin`` (needed ``core.info`` and ``chats.deliver``).
 #. ``document_skill`` after an operator-chosen file area; ``blocklist`` after a pre-queue hook;
    ``bio_manager`` after the user-profile API.
 #. ``ai_diary`` and ``emotion_manager`` last: they need the Core to be able to run without them.

@@ -166,6 +166,13 @@ Interfaces
    was off). Send the synth a PDF and a DOCX with numbered chapters and ask for each chapter's
    text; the answer must carry the chapters, and a path outside what the synth may read must
    be refused before the extension is called.
+#. **Weather** (``official/weather``): with a place set for the synth the prompt carries a
+   ``[Weather]`` block (check it in the next trace); with no place it carries none. Turn on the
+   daily report, set the **chat** to your Telegram path (or just ``telegram``) and the time to
+   two minutes ahead: the synth writes to that chat once, not again after a restart the same
+   day. Leave the chat empty: nothing is sent and the log says no destination is set. After the
+   update an old synth shows the extension installed with its old time and chat, and the old
+   daily event is gone from the calendar.
 #. **Voice messages versus audio files**, on Telegram (bot and userbot), Matrix (Element) and
    Discord, in the **official clients**: a spoken reply shows the voice player with its
    **length** (not 0:00, not a file with a play button; Discord shows the waveform too). Ask

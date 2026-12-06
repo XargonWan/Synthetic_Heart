@@ -35,7 +35,7 @@ synth automatically discovers and loads components at startup:
     - ``terminal``: Shell command execution
     - ``ai_diary``: Personal memory system
     - ``event``: Scheduled reminders
-    - ``weather``: Weather information
+    - ``official/weather`` (extension): weather information
     - ``message_plugin``: Cross-platform messaging
 
 **Available Cortex Engines**

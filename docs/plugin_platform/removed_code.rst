@@ -47,3 +47,12 @@ repository as it was deployed.
    * - ``3dfe151f``
      - ``plugins/document_skill`` and its tests
      - ``official/document_skill`` in the official plugins repository.
+   * - ``62c149b6``
+     - ``plugins/weather_plugin`` and its tests (and, after it, the Core's reads of it:
+       ``/api/weather/current``, the ``action_parser`` special case, the event plugin's
+       self-managed owners, ``delete_scheduled_events_by_created_by``,
+       ``get_due_events_by_created_by``)
+     - ``official/weather`` in the official plugins repository. Its scheduled daily event is
+       deleted at start-up (``migrate_weather_events``); the settings move through
+       ``core/extensions/legacy.py``. Not carried: ``/api/weather/current`` (nothing in the WebUI
+       read it).
