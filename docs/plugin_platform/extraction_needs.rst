@@ -56,10 +56,13 @@ for a turn), ``voice`` (speak, transcribe), ``karada.*`` (frames, presence), ``v
    * - ``weather_plugin`` (*no auto*)
      - 1,034
      - db, calendar events, ``auto_response``, time zone, the Core's location setting
-     - **Missing**: (1) an API to schedule a recurring daily event that comes back to the
-       extension (it uses the Core's ``scheduled_events`` table); (2) the synth's location and
-       time zone from ``core.info``; (3) a proactive turn to a chosen interface (``turns`` may
-       cover it).
+     - **Missing**: (1) the synth's location and time zone from ``core.info`` (small); (2) a
+       **proactive turn to a chat on another interface** (the daily report goes to the
+       trainer on Telegram, say): ``turns.request`` only reaches a path of an interface the
+       extension itself registered, so it does **not** cover it. The recurring schedule needs
+       no Core API: the extension keeps its own clock and the date it last sent in ``storage``.
+       Also in the way: the Core still reads the plugin in ``action_parser`` and ``webui``
+       (``/api/weather/current``).
    * - ``web_search`` + ``web_search_plugin`` (*auto*; to be **one** extension)
      - 1,839
      - db (``web_search_tasks``), ``cortex_registry`` and ``auto_response`` (the cortex as a text
@@ -74,8 +77,11 @@ for a turn), ``voice`` (speak, transcribe), ``karada.*`` (frames, presence), ``v
    * - ``document_skill`` (*auto*)
      - 374
      - ``agent_fs_roots``, plugin base
-     - **Missing**: files under the folders the operator allows for the agent. No API gives an
-       extension a sandboxed file area chosen by the operator.
+     - **Ported** (``official/document_skill``, installed by default; a synth past its first
+       start fetches it through the legacy migration unless the plugin was off). It needed no
+       new API: the *file inputs* give it a copy of the file the model names, checked by the
+       Core's outbound sandbox, so the operator-chosen file area is not needed. The in-tree
+       plugin is removed (:doc:`removed_code`).
    * - ``blocklist`` (*no auto*, experimental)
      - 351
      - db

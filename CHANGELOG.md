@@ -1,3 +1,9 @@
+### feat(document_skill): the document skill is an extension
+
+`official/document_skill` reads a PDF or DOCX and splits it into chapters, as the in-tree plugin did, and is installed by default. The file the model names arrives as a *file input*: the Core checks the path with the outbound sandbox, copies the file into the extension's data directory and removes it afterwards, so the extension has no filesystem access of its own and the operator-chosen file area it was waiting for is not needed. An existing synth fetches it through the start-up migration unless the plugin was switched off. The in-tree plugin and its tests are removed.
+
+**Location.** plugins repository `extensions/document_skill`, `defaults.txt`; `core/extensions/legacy.py`, `tests/test_extensions_legacy.py`, `docs/plugin_platform/{extraction_needs,manual_checklist,removed_code}.rst`.
+
 ### feat(media): a spoken reply is a real voice message in Telegram, Matrix and Discord, and an interface can refuse file types
 
 A message sent with `send_as_voice` is a voice message and anything else is a file: an mp3 the model sends stays a file in every chat, and a spoken reply no longer arrives as an audio file (the report: Telegram showed it as one). The Core converts the audio of a voice message to the interface's `voice_format` inside `send_message`, so it holds for a reply the model writes as well as for Vox, and it measures each audio attachment once (`duration`, and a 64-value `waveform`, with ffmpeg; the length by the file header when it can) and gives them to the interface, so no extension needs an audio library. Telegram sets the voice-note attributes (the length was 0:00 without them), Matrix the MSC3245/MSC1767 fields, Discord the voice-message flag with `duration_secs` and `waveform`, falling back to a file when Discord refuses.

@@ -44,3 +44,6 @@ repository as it was deployed.
      - ``register_default_engines`` (engine auto-discovery) and the dev-components switch
        (``enable_dev_components``, ``docs/dev_components.rst``)
      - Nothing: there is nothing left to discover.
+   * - ``3dfe151f``
+     - ``plugins/document_skill`` and its tests
+     - ``official/document_skill`` in the official plugins repository.

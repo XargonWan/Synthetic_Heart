@@ -161,6 +161,11 @@ Interfaces
    (it is understood as an earlier message, not said now), and send a voice note with the
    caption "transcribe this" (the audio is material, not you speaking). Hidden-origin
    forwards keep the name Telegram shows.
+#. **Document skill** (``official/document_skill``): on a fresh install it is installed by
+   default; on an existing synth it appears after the start-up migration (unless the plugin
+   was off). Send the synth a PDF and a DOCX with numbered chapters and ask for each chapter's
+   text; the answer must carry the chapters, and a path outside what the synth may read must
+   be refused before the extension is called.
 #. **Voice messages versus audio files**, on Telegram (bot and userbot), Matrix (Element) and
    Discord, in the **official clients**: a spoken reply shows the voice player with its
    **length** (not 0:00, not a file with a play button; Discord shows the waveform too). Ask
