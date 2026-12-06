@@ -98,9 +98,15 @@ setting), ``extensions.list``.
    * - ``bio_manager`` (*auto*)
      - 1,814
      - db, user utils, bot ward
-     - **Missing**: the Core's user profile and identity (who is this sender); the *Activity*
-       tab it must register is the ``activity`` UI slot, which exists. Its tables go to
-       ``storage``.
+     - Decided: the **Core**, after reading what ties it in. The Core knows its
+       actions by name (``bio_update``, ``bio_full_request`` in ``action_parser``), the prompt
+       engine has a ``participants`` section it renders itself (the sender of the turn marked,
+       bots, short bios, feelings; ``prompt_engine.py``), ``ai_diary`` and the action parser read
+       the same participant list, and ``core/db.py`` creates its table. An extension would need
+       the Core to hand it the turn's participants and the sender's identity and then still
+       render them: the profile of the people the synth talks to is a Core concept, not an add-on.
+       It stays in ``plugins/`` as a Core plugin the operator can switch off (the prompt simply
+       has no participant bios).
    * - ``ai_diary`` (*auto*)
      - 2,405
      - db, config, cortex registry, history, **GRILLO** (``grillo_plugin``)
@@ -137,5 +143,5 @@ Order that costs least
    retired, not ported.
 #. Decided Core: ``web_search`` and ``web_search_plugin`` (no public call to run the cortex).
 #. Done: ``weather_plugin`` (needed ``core.info`` and ``chats.deliver``).
-#. Decided Core: ``blocklist``. ``bio_manager`` after the user-profile API.
+#. Decided Core: ``blocklist`` and ``bio_manager``.
 #. ``ai_diary`` and ``emotion_manager`` last: they need the Core to be able to run without them.

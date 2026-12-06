@@ -10,6 +10,12 @@ Every setting (an extension's `[config.KEY]`, `register_exposed_var(..., safety=
 
 **Location.** `core/{config_manager,variables_engine}.py`, `core/extensions/{manifest,core_ports}.py`, `tests/test_config_safety.py`, `docs/plugin_platform/manifest_proposal.rst`.
 
+### chore(plugins): bio_manager stays Core
+
+The Core knows the bio actions by name (`bio_update`, `bio_full_request`), renders the `participants` section of the prompt itself and shares the participant list with the action parser and `ai_diary`; extracting it would have needed a Core API for the turn's participants and the sender's identity and the Core would still render them. It stays a Core plugin the operator can switch off.
+
+**Location.** `docs/plugin_platform/extraction_needs.rst`.
+
 ### chore(plugins): web search stays Core and the API has no call that runs the model
 
 `web_search` and `web_search_plugin` are Core plugins, not an extension candidate: moving them out needed a public call that runs the cortex as a bare text processor, which any extension could use to reach the model outside the message chain. The platform decision (recorded in `security_analysis.rst`) is that no such call exists. The operator can still switch the plugins off.
