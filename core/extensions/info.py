@@ -1,8 +1,9 @@
 """What the Core says about itself to an extension (capability ``core.info``).
 
 Read-only facts an extension needs to present the SyntH to the outside: its name, what
-it can do as a whole (the union of what its engines provide) and whether it runs in a
-container (which decides a sensible address to listen on). Nothing here is a secret and
+it can do as a whole (the union of what its engines provide), whether it runs in a
+container (which decides a sensible address to listen on), and the place and time zone it
+lives in (the configured ones, as the prompt states them). Nothing here is a secret and
 nothing here lets an extension change anything.
 """
 
@@ -32,6 +33,8 @@ def register_info_api(gateway: Gateway, loader: InfoLoader) -> None:
                 if v
             },
             "in_container": bool(raw.get("in_container")),
+            "location": str(raw.get("location") or "")[:120],
+            "time_zone": str(raw.get("time_zone") or "")[:64],
         }
 
     gateway.register(
@@ -40,6 +43,7 @@ def register_info_api(gateway: Gateway, loader: InfoLoader) -> None:
             CAP_INFO,
             (),
             info,
-            "The SyntH's name, what it can do as a whole, and whether it runs in a container.",
+            "The SyntH's name, what it can do as a whole, whether it runs in a container, and "
+            "where (place name) and in which time zone it lives.",
         )
     )

@@ -586,7 +586,9 @@ class CoreInfo(_Namespace):
     """Facts the Core shares about itself (capability ``core.info``)."""
 
     async def get(self) -> dict[str, Any]:
-        """``{"synth_name", "capabilities": {name: True}, "in_container"}``."""
+        """``{"synth_name", "capabilities": {name: True}, "in_container", "location",
+        "time_zone"}``: ``location`` is the place name the prompt states (``""`` when none is
+        set) and ``time_zone`` an IANA name."""
         return dict(await self._ctx.call("core.info"))
 
 

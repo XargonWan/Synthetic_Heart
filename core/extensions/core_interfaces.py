@@ -297,10 +297,21 @@ def core_info() -> dict[str, Any]:
                 merge(reg.get_engine_meta(engine).get("capabilities", {}))
         except Exception:  # noqa: BLE001
             continue
+    location = ""
+    zone = ""
+    try:
+        from core.time_zone_utils import get_local_location, get_local_timezone
+
+        location = get_local_location()
+        zone = str(get_local_timezone())
+    except Exception:  # noqa: BLE001
+        pass
     return {
         "synth_name": name,
         "capabilities": capabilities,
         "in_container": in_container(),
+        "location": location,
+        "time_zone": zone,
     }
 
 

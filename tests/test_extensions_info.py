@@ -35,6 +35,8 @@ async def env() -> AsyncIterator[tuple[Env, dict[str, Any]]]:
         "synth_name": "Rei",
         "capabilities": {"text": True, "vision": False, "audio": 1},
         "in_container": True,
+        "location": "Dragonja valley",
+        "time_zone": "Europe/Ljubljana",
     }
     register_info_api(gateway, lambda: state)
     e = Env(gateway, grants, ports)
@@ -63,6 +65,8 @@ async def test_returns_name_container_flag_and_only_the_true_capabilities(
         "synth_name": "Rei",
         "capabilities": {"text": True, "audio": True},
         "in_container": True,
+        "location": "Dragonja valley",
+        "time_zone": "Europe/Ljubljana",
     }
 
 
@@ -91,4 +95,6 @@ async def test_a_malformed_loader_result_is_sanitised(
         "synth_name": "",
         "capabilities": {},
         "in_container": False,
+        "location": "",
+        "time_zone": "",
     }

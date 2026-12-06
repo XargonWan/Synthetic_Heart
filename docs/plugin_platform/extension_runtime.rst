@@ -298,10 +298,11 @@ capability it announces in ``interfaces.register(capabilities=[...])``):
        this method only (``ApiMethod.timeout``); the SDK's ``ctx.call(..., _timeout=)``
        and ``ctx.interfaces.inbound`` wait accordingly.
    * - ``core.info`` capability
-     - ``core.info`` answers ``{"synth_name", "capabilities", "in_container"}``: the
-       synth's name, the union of what its engines provide (booleans only), and whether
-       the Core runs in a container (so a server can pick a bind address). SDK:
-       ``await ctx.core.get()``. Read-only.
+     - ``core.info`` answers ``{"synth_name", "capabilities", "in_container", "location",
+       "time_zone"}``: the synth's name, the union of what its engines provide (booleans only),
+       whether the Core runs in a container (so a server can pick a bind address), and the
+       place name and IANA time zone the prompt states (``""`` for a place when none is set,
+       never a bare ``UTC``). SDK: ``await ctx.core.get()``. Read-only.
    * - ``actions.provide`` capability
      - An extension that is not an interface gives the model actions. The manifest lists the
        names (``[provides] actions = [...]``); ``actions.provide`` (``ctx.actions.provide``)
