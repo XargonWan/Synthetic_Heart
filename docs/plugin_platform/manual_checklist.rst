@@ -168,7 +168,11 @@ Interfaces
    be refused before the extension is called. With a PDF that has **bookmarks** the chapters
    are the bookmarks. Ask it to **read a PDF on the avatar** with the stage open: the avatar
    speaks part after part without overlap, "stop reading" stops it, and with the stage closed
-   it ends by itself. Ask for **one voice message per chapter** in a chat: each arrives as a
+   it ends by itself. A reading with several chapters **stops after the first chapter and
+   asks** whether to go on (also after about 6,000 characters inside a long chapter): say yes
+   and it continues from where it stopped. Switch ``DOCUMENT_READ_CONTINUOUS`` on in the
+   extension's settings (it is off, and marked unsafe) and the same request reads on without
+   asking. Ask for **one voice message per chapter** in a chat: each arrives as a
    voice message (the avatar reading needs the grants ``voice.synthesize`` and
    ``voice.play``; check they were given).
 #. **Weather** (``official/weather``): with a place set for the synth the prompt carries a

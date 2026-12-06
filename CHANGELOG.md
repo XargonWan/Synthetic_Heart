@@ -16,6 +16,12 @@ The Core asks the blocklist about every sender before a message is queued and an
 
 **Location.** `core/core_initializer.py`, `tests/test_blocklist_is_core.py`, `docs/plugin_platform/extraction_needs.rst`.
 
+### feat(extensions): every setting of the official and Raine extensions is classified safe or unsafe
+
+All 108 settings of the plugins repositories carry `safety` (60 unsafe: credentials, addresses, paths, destinations, allow/deny lists, switches that make the synth act; 48 safe: places, languages, times, bounded intervals); each repository's tests (and the `template` branch's) refuse a setting without it, and `AGENTS.md` says so. `document_skill`'s `DOCUMENT_READ_CONTINUOUS` (off) and `DOCUMENT_READ_PAUSE_CHARS` are unsafe: a reading on the avatar pauses after each chapter and asks to go on unless the first is switched on.
+
+**Location.** plugins repositories (`extensions/*/synth-extension.toml`, `ext_tests/test_extension_settings_safety.py`, `AGENTS.md`), docs `docs/plugin_platform/manual_checklist.rst`.
+
 ### chore(plugins): pdf_voice is retired
 
 `plugins/pdf_voice` (`pdf_to_voice`, `PDFVOICE_*`) is gone (`f2cee45d`). Reading a document aloud is `official/document_skill` (the chapters) plus the model's own `send_message` with `send_as_voice` (the Core makes the speech and sends it as a voice message to any chat). What `pdf_voice` did beyond that moved into `document_skill`: chapters follow the PDF's own bookmarks when it has them (`split`), `max_section_chars` cuts a long chapter into parts, and `document_read_on_avatar` / `document_stop_reading` read a document aloud on the avatar (the extension paces the clips and stops when nobody is watching; it needs `voice.synthesize` and `voice.play`). The `PDFVOICE_*` settings stay in the table, unused.
