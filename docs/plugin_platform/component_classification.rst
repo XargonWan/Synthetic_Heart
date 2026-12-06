@@ -104,7 +104,7 @@ Classification table
    * - Remaining plugins: ``agent_plugin``, ``agpeer``, ``ai_diary``,
        ``bio_manager``, ``blocklist``, ``debrief``, ``document_skill``,
        ``emotion_manager``, ``facial_expression_plugin``, ``home_assistant``,
-       ``mate_engine``, ``memory_search``, ``message_map``, ``message_plugin``,
+       ``memory_search``, ``message_map``, ``message_plugin``,
        ``pdf_voice``, ``recent_chats``, ``recon``, ``time_plugin``,
        ``tts_lipsync``, ``weather_plugin``, ``web_search``,
        ``web_search_plugin``

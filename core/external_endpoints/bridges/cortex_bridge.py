@@ -656,7 +656,7 @@ class ExternalCortexEngine(AIPluginBase):
         (``message_*``, ``send_file_*``, ``audio_*``, ``send_<iface>_message``)
         alongside the current chat's reply action.  Offering the other
         interfaces' delivery actions in a normal chat turn makes a capable
-        parallel-calling model pick e.g. ``send_mate_message`` to "reply",
+        parallel-calling model pick e.g. ``message_discord_bot`` to "reply",
         silently routing the reply to the wrong channel.  Only the current
         interface's delivery action is kept (``message_<interface>``,
         ``send_file_<interface>``, ``audio_<interface>``,

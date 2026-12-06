@@ -77,7 +77,7 @@ Choices for the maintainers
 #. **Which of the "Uncertain" plugins are Core** (``emotion_manager``,
    ``recon``, ``debrief``, ``ai_diary``, ``memory_search``, ``recent_chats``,
    ``agent_plugin``, ``agpeer``, ``bio_manager``, ``blocklist``,
-   ``message_map``, ``document_skill``, ``mate_engine``, ``home_assistant``,
+   ``message_map``, ``document_skill``, ``home_assistant``,
    ``time_plugin``, ``weather_plugin``, ``web_search``, ``pdf_voice``, the
    engine hosts ``vox_plugin``/``auris_plugin``/``iris_plugin``). **Unknown**
    until the function-level matrix and a per-plugin read are done.

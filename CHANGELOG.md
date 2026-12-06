@@ -10,6 +10,12 @@ Every setting (an extension's `[config.KEY]`, `register_exposed_var(..., safety=
 
 **Location.** `core/{config_manager,variables_engine}.py`, `core/extensions/{manifest,core_ports}.py`, `tests/test_config_safety.py`, `docs/plugin_platform/manifest_proposal.rst`.
 
+### chore(plugins): mate_engine is retired
+
+`plugins/mate_engine` is gone (`53107a87`): `send_mate_message` duplicated the WebUI's `message_integration` action (`source` `mate`), and promoting an upload remains the operator's `POST /api/animations/promote` (guarded by `SYNTH_MATEENGINE_PROMOTE_ENABLED`, off by default). The model can no longer promote an upload itself.
+
+**Location.** `plugins/mate_engine` (deleted), `tests/test_plugin_conformance.py`, `docs/interfaces.rst`, `docs/plugin_platform/{extraction_needs,removed_code,component_classification,open_questions}.rst`.
+
 ### chore(plugins): the blocklist is Core
 
 The Core asks the blocklist about every sender before a message is queued and answers `/block`, `/unblock` and the list from it, so it is not an extension candidate any more: it is a core plugin that cannot be switched off (`CORE_PLUGIN_SHORT_NAMES`), like `message_plugin`.

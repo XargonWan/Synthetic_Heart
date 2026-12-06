@@ -61,3 +61,9 @@ repository as it was deployed.
      - ``official/document_skill`` plus ``send_as_voice`` (its guide says how to read a
        document aloud; bookmarks, parts and the avatar reading are in it too). The
        ``PDFVOICE_*`` rows stay in ``config`` unused.
+   * - ``53107a87``
+     - ``plugins/mate_engine`` (``send_mate_message``, ``promote_upload``) and its tests
+     - Nothing: ``send_mate_message`` did what the WebUI's ``message_integration`` action
+       (``source`` ``mate``) already does, and promoting an upload stays the operator's
+       ``POST /api/animations/promote`` (``SYNTH_MATEENGINE_PROMOTE_ENABLED``); the model can no
+       longer promote an upload by itself.

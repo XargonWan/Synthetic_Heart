@@ -178,12 +178,10 @@ Mate-Engine:
 Plugins
 -------
 
-A convenience plugin, ``plugins/mate_engine.py``, is provided as an optional integration helper. It exposes actions that LLMs can call and implements policy-sensitive behaviour such as promotion of temporary uploads:
+The WebUI itself carries what Mate Engine needs; there is no plugin for it (the in-tree ``mate_engine`` plugin was removed, see :doc:`plugin_platform/removed_code`):
 
-- ``send_mate_message`` – Enqueue a message to the Mate outbox (source="mate").
-- ``promote_upload`` – Promote a temporary upload into a skin (requires ``SYNTH_MATEENGINE_PROMOTE_ENABLED=1`` to permit promotion).
-
-Set ``SYNTH_MATEENGINE_PROMOTE_ENABLED=1`` to enable promotion from uploads into person skins (default: disabled).
+- The model sends a message to the Mate outbox with the ``message_integration`` action (``source`` ``mate``; ``message_mate_engine`` is the legacy alias).
+- Promoting a temporary upload into a skin is the ``POST /api/animations/promote`` endpoint above, an operator action: it needs ``SYNTH_MATEENGINE_PROMOTE_ENABLED=1`` (default: disabled) and is no longer an action the model can call.
 
 **Mate Engine Flags**
 

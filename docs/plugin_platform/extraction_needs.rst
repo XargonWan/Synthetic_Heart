@@ -119,8 +119,10 @@ setting), ``extensions.list``.
    * - ``mate_engine`` (*no auto*, experimental)
      - 141
      - ``core.webui`` (the outbox), animation uploads
-     - **Missing**: web routes of the Core it calls into; it needs the ``web.routes`` of its own
-       and a way to hand it the animation uploads.
+     - **Not worth extracting: redundant, retired** (commit ``53107a87``). ``send_mate_message``
+       is the WebUI's own ``message_integration`` action (``source`` ``mate``), and promoting an
+       upload is the operator's ``POST /api/animations/promote`` (still guarded by
+       ``SYNTH_MATEENGINE_PROMOTE_ENABLED``). The model can no longer promote an upload by itself.
    * - ``recent_chats``, ``message_map``, ``time_plugin``
      - 252, 401, 61
      - db, ``chat_history_cache``
