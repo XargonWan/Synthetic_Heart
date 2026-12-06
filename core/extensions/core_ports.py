@@ -74,6 +74,7 @@ class CoreConfig:
             group="extensions",
             component=f"ext:{extension_id}",
             sensitive=field.sensitive,
+            safety=field.safety,
             allow_env_override=False,
         )
 

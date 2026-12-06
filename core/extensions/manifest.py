@@ -340,6 +340,10 @@ class ConfigField:
     #: The value names a chat the extension may deliver to (``chats.deliver``): the operator
     #: types a destination here, and that is the only place the extension can write to.
     chat: bool = False
+    #: ``safe`` (harmless to change: a place, a language, a time), ``unsafe`` (it can reach the
+    #: system or the outside: a credential, an address, a switch that makes the synth act) or
+    #: ``""`` (not classified, the default). For the day the synth can edit its own settings.
+    safety: str = ""
 
 
 @dataclass(frozen=True)
@@ -1196,6 +1200,7 @@ def _parse_config(data: Mapping[str, Any], c: _Collector) -> tuple[ConfigField, 
                     "required",
                     "default",
                     "chat",
+                    "safety",
                 }
             ),
             path,
@@ -1207,6 +1212,10 @@ def _parse_config(data: Mapping[str, Any], c: _Collector) -> tuple[ConfigField, 
                 f"unknown type {kind!r} (allowed: {', '.join(sorted(CONFIG_TYPES))})",
             )
             kind = "string"
+        safety = c.string(item, "safety", path)
+        if safety not in ("", "safe", "unsafe"):
+            c.add(f"{path}.safety", f"must be 'safe' or 'unsafe', got {safety!r}")
+            safety = ""
         chat = c.boolean(item, "chat", path)
         if chat and kind != "string":
             c.add(f"{path}.chat", "only a string setting can name a chat")
@@ -1229,6 +1238,7 @@ def _parse_config(data: Mapping[str, Any], c: _Collector) -> tuple[ConfigField, 
                 required=c.boolean(item, "required", path),
                 default=default,
                 chat=chat,
+                safety=safety,
             )
         )
     return tuple(fields)

@@ -105,6 +105,19 @@ class ConfigVar:
         return self._get_value()
 
 
+#: How far a setting may be changed without a person looking at it, for the day the synth can
+#: edit its own variables. ``safe``: harmless to change (a place name, a language, a time).
+#: ``unsafe``: it can reach the system or the outside (a credential, an address, a switch that
+#: makes the synth act, a destination). ``""`` (the default): nobody classified it.
+SAFETY_LEVELS = ("safe", "unsafe")
+
+
+def normalize_safety(value: Any) -> str:
+    """``safe``, ``unsafe`` or ``""`` for anything else."""
+    text = str(value or "").strip().lower()
+    return text if text in SAFETY_LEVELS else ""
+
+
 @dataclass
 class ConfigDefinition:
     key: str
@@ -116,6 +129,8 @@ class ConfigDefinition:
     component: str
     advanced: bool = False
     sensitive: bool = False
+    #: ``safe``, ``unsafe`` or ``""`` (not classified): see :data:`SAFETY_LEVELS`.
+    safety: str = ""
     tags: List[str] = field(default_factory=list)
     constraints: Optional[Dict[str, Any]] = None
     getter: Optional[Callable[[], Any]] = None
@@ -217,6 +232,7 @@ class ConfigRegistry:
         component: str = "core",
         advanced: bool = False,
         sensitive: bool = False,
+        safety: str = "",
         tags: Optional[Iterable[str]] = None,
         constraints: Optional[Dict[str, Any]] = None,
         getter: Optional[Callable[[], Any]] = None,
@@ -238,6 +254,7 @@ class ConfigRegistry:
             component=component,
             advanced=advanced,
             sensitive=sensitive,
+            safety=safety,
             tags=tags,
             needs_component_reload=needs_component_reload,
             readonly=readonly,
@@ -289,6 +306,7 @@ class ConfigRegistry:
         component: str = "core",
         advanced: bool = False,
         sensitive: bool = False,
+        safety: str = "",
         tags: Optional[Iterable[str]] = None,
         constraints: Optional[Dict[str, Any]] = None,
         getter: Optional[Callable[[], Any]] = None,
@@ -323,6 +341,7 @@ class ConfigRegistry:
             component=component,
             advanced=advanced,
             sensitive=sensitive,
+            safety=safety,
             tags=tags,
             needs_component_reload=needs_component_reload,
             hidden=hidden,
@@ -548,6 +567,7 @@ class ConfigRegistry:
                     "component": defn.component,
                     "advanced": defn.advanced,
                     "sensitive": defn.sensitive,
+                    "safety": defn.safety,
                     "env_override": defn.env_override,
                     "value_type": self._type_name(defn.value_type),
                     "needs_component_reload": getattr(
@@ -587,6 +607,7 @@ class ConfigRegistry:
         advanced: bool,
         sensitive: bool,
         tags: Optional[Iterable[str]],
+        safety: str = "",
         needs_component_reload: bool = False,
         hidden: bool = False,
         readonly: bool = False,
@@ -627,6 +648,9 @@ class ConfigRegistry:
                 existing.advanced = True
             if sensitive:
                 existing.sensitive = True
+            wanted = normalize_safety(safety)
+            if wanted == "unsafe" or (wanted and not existing.safety):
+                existing.safety = wanted  # a later "unsafe" always wins
             if needs_component_reload:
                 existing.needs_component_reload = True
             if hidden:
@@ -655,6 +679,7 @@ class ConfigRegistry:
             component=component,
             advanced=advanced,
             sensitive=sensitive,
+            safety=normalize_safety(safety),
             tags=list(tags or []),
             constraints=constraints,
             getter=getter,

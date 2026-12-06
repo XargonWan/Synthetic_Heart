@@ -4,6 +4,12 @@ An extension that is not an interface (a weather report, a web search, a documen
 
 **Location.** `core/extensions/{chats,manifest,runtime}.py`, `synth_sdk/runtime.py` (`ctx.chats`), `tests/test_extensions_chats.py`, `docs/plugin_platform/{extension_runtime,manifest_proposal}.rst`.
 
+### feat(config): a setting can say how safe it is to change
+
+Every setting (an extension's `[config.KEY]`, `register_exposed_var(..., safety=...)`, the registry's `get_value`/`get_var`) may carry `safety = "safe" | "unsafe"`, kept on the definition and listed with it. `safe` is harmless to change (a place name, a language, a time); `unsafe` can reach the system or the outside (a credential, an address, a destination, a switch that makes the synth act or lifts a limit); no value means nobody classified it, which is the default. Nothing decides on it yet: it prepares the day the synth can edit its own variables. Registering a key twice keeps the stricter level. The classification of the official and Raine repositories' settings is in their manifests.
+
+**Location.** `core/{config_manager,variables_engine}.py`, `core/extensions/{manifest,core_ports}.py`, `tests/test_config_safety.py`, `docs/plugin_platform/manifest_proposal.rst`.
+
 ### chore(plugins): the blocklist is Core
 
 The Core asks the blocklist about every sender before a message is queued and answers `/block`, `/unblock` and the list from it, so it is not an extension candidate any more: it is a core plugin that cannot be switched off (`CORE_PLUGIN_SHORT_NAMES`), like `message_plugin`.

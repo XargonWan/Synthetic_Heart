@@ -208,7 +208,7 @@ exists:
    optional = true
 
    [permissions]
-   capabilities = ["interfaces.register", "interfaces.inbound", "storage", "config", "stats", "web.static", "web.routes", "web.ws"]
+   capabilities = ["interfaces.register", "interfaces.inbound", "storage", "config", "stats", "web.static", "web.routes", "web.ws", "chats.deliver"]
    network = ["api.example.org:443"]
 
    [python]
@@ -217,6 +217,7 @@ exists:
    [config.API_TOKEN]
    type = "string"
    sensitive = true
+   safety = "unsafe"
    label = "API token"
 
    # A setting the operator fills in with a chat the extension may deliver to
@@ -224,8 +225,27 @@ exists:
    [config.REPORT_TO]
    type = "string"
    chat = true
+   safety = "unsafe"
    label = "Send the report to"
    description = "telegram_bot/12345, or just telegram_bot for its trainer."
+
+Safety of a setting
+-------------------
+
+Every ``[config.KEY]`` may carry ``safety``, for the day the synth can edit its own settings:
+
+* ``"safe"``: harmless to change. A place name, a language, a time of day, an interval within
+  bounds, a label.
+* ``"unsafe"``: it can reach the system or the outside. A credential, an address or an endpoint,
+  a path, a destination (``chat = true``), a switch that makes the synth act on its own (send
+  messages, take calls, read on and on, spend money) or that lifts a limit.
+* absent (the default): nobody classified it. Nothing decides on it yet; the feature to come
+  should treat it like ``unsafe``.
+
+The Core keeps it on the setting (``ConfigDefinition.safety``, listed with the definitions) and
+the same word is accepted by ``register_exposed_var(..., safety=...)``. Registering a key twice
+keeps the stricter level. The official and Raine repositories require every setting to declare
+one.
 
 Implemented in M1
 -----------------

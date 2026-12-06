@@ -90,6 +90,7 @@ class ExposedVarDefinition:
         tags: Optional[Iterable[str]] = None,
         options: Optional[list] = None,
         component: str = "",
+        safety: str = "",
     ):
         self.key = key
         self.label = label
@@ -111,6 +112,8 @@ class ExposedVarDefinition:
         self.tags = set(tags or [])
         self.options = options or []
         self.component = component
+        # ``safe`` / ``unsafe`` / ``""`` (not classified): see config_manager.SAFETY_LEVELS.
+        self.safety = safety
 
     def validate(self, value: Any) -> None:
         # Type check
@@ -205,6 +208,7 @@ class ExposedVariableRegistry:
                 tags=tags,
                 needs_component_reload=definition.needs_component_reload,
                 hidden=definition.hidden,
+                safety=definition.safety,
             )
             log_info(f"[exposed_vars] Registered exposed var {definition.key}")
         except Exception as e:
@@ -263,6 +267,7 @@ def register_exposed_var(
     tags: Optional[Iterable[str]] = None,
     options: Optional[list] = None,
     component: str = "",
+    safety: str = "",
 ) -> ExposedVarDefinition:
     d = ExposedVarDefinition(
         key=key,
@@ -281,6 +286,7 @@ def register_exposed_var(
         tags=tags,
         options=options,
         component=component,
+        safety=safety,
     )
     exposed_vars.register(d)
     return d
