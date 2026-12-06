@@ -363,6 +363,7 @@ class TestMigrate:
                     "official/openai_api",
                     "official/vox_kitten",
                     "official/auris_vosk",
+                    "official/document_skill",
                 }
             ],
         )
@@ -552,3 +553,15 @@ class TestStartup:
         note = await runtime._migrate_legacy(tmp_path)  # noqa: SLF001
         assert "not migrated" in note and "ConnectionError" in note
         assert Installer(tmp_path).state.load().legacy_migrated == []
+
+
+def test_the_document_skill_is_fetched_for_an_installation_that_had_the_plugin() -> (
+    None
+):
+    decision = decide(component("official/document_skill"), {})
+    assert decision.install and decision.migrate
+    off = decide(
+        component("official/document_skill"),
+        {"PLUGIN_ENABLED__document_skill": "false"},
+    )
+    assert not off.install  # switched off: not fetched

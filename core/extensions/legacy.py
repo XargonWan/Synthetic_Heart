@@ -179,6 +179,14 @@ COMPONENTS: tuple[Component, ...] = (
         "official/auris_vosk",
         {"VOSK_LANGUAGE": "VOSK_LANGUAGE", "VOSK_MODEL": "VOSK_MODEL"},
     ),
+    # The document skill had no setting. An existing synth past its first start never gets the
+    # new defaults, so it is fetched here, unless the plugin had been switched off.
+    Component(
+        "official/document_skill",
+        {},
+        enabled_keys=("PLUGIN_ENABLED__document_skill",),
+        default_package=False,
+    ),
     Component(
         "official/openai_api",
         {
