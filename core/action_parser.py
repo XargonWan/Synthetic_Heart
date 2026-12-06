@@ -1443,6 +1443,15 @@ async def _dispatch_send_message(
         payload.pop("media", None)
     if any(d.get("feature") == "send_as_voice" for d in drops):
         payload["send_as_voice"] = False
+    if any(d.get("feature") == "media_type" for d in drops):
+        # Only the files the chat cannot take are left out; the rest is sent.
+        from core.message_registry import split_media
+
+        kept, _ = split_media(payload, iface_name)
+        if kept:
+            payload["media"] = kept
+        else:
+            payload.pop("media", None)
 
     # Normalize text payloads to recover double-escaped sequences
     try:
@@ -1480,6 +1489,19 @@ async def _dispatch_send_message(
         await _maybe_record_grillo_outbound_message("send_message", payload, context)
     except Exception:
         pass
+
+    if (
+        any(d.get("feature") == "media_type" for d in drops)
+        and not str(payload.get("text") or "").strip()
+        and not payload.get("media")
+    ):
+        # The only thing the message carried is a file this chat cannot take: there is
+        # nothing to deliver, and a failure would make the model send it again. It is told why.
+        log_info(
+            f"[action_parser] send_message to '{iface_name}': nothing left to send "
+            "after the files this chat does not take were left out"
+        )
+        return {"ok": True, "delivered": False, "capability_drops": drops}
 
     log_info(f"[action_parser] ✉️ Dispatching send_message to interface '{iface_name}'")
     try:

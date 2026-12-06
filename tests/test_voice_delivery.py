@@ -6,6 +6,7 @@ import io
 import shutil
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -119,3 +120,31 @@ class TestManifest:
     def test_an_unknown_format_is_refused(self) -> None:
         with pytest.raises(ManifestError, match="voice_format"):
             parse_manifest_text(self.BASE + 'voice_format = "wma"\n')
+
+
+class TestMediaExtensions:
+    """``media_extensions``: the attachments an interface's chats take."""
+
+    BASE = TestManifest.BASE
+
+    def test_the_extensions_are_declared(self) -> None:
+        manifest = parse_manifest_text(
+            self.BASE + 'media_extensions = ["pdf", "txt"]\n'
+        )
+        assert manifest.provides.interfaces[0].media_extensions == ("pdf", "txt")
+
+    def test_none_declared_means_any(self) -> None:
+        manifest = parse_manifest_text(self.BASE)
+        assert manifest.provides.interfaces[0].media_extensions == ()
+
+    @pytest.mark.parametrize("bad", ['".pdf"', '"PDF"', '"p/df"', '""'])
+    def test_an_extension_written_wrong_is_refused(self, bad: str) -> None:
+        with pytest.raises(ManifestError, match="media_extensions"):
+            parse_manifest_text(self.BASE + f"media_extensions = [{bad}]\n")
+
+    def test_the_traits_an_extension_registers_carry_them(self) -> None:
+        from core.extensions.interfaces import _traits_for
+
+        manifest = parse_manifest_text(self.BASE + 'media_extensions = ["pdf"]\n')
+        ctx = SimpleNamespace(manifest=manifest)
+        assert _traits_for(ctx, "chatty").media_extensions == ("pdf",)  # type: ignore[arg-type]

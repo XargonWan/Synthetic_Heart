@@ -101,6 +101,9 @@ class InterfaceProvision:
     #: The audio format the interface's chats accept for a spoken message (see
     #: ``core.interface_traits.InterfaceTraits.voice_format``); empty: as the engine made it.
     voice_format: str = ""
+    #: The attachment extensions the interface's chats take (lowercase, no dot); empty: any
+    #: (see ``core.interface_traits.InterfaceTraits.media_extensions``).
+    media_extensions: tuple[str, ...] = ()
     #: Names of the extra actions the interface may offer besides ``send_message``.
     actions: tuple[str, ...] = ()
     #: The one of those actions that is how the interface *speaks* (a radio's "say on
@@ -702,6 +705,7 @@ def _parse_provides(data: Mapping[str, Any], c: _Collector) -> Provides:
                     "reply_only",
                     "speech_as_media",
                     "voice_format",
+                    "media_extensions",
                     "actions",
                     "message_action",
                 }
@@ -732,6 +736,13 @@ def _parse_provides(data: Mapping[str, Any], c: _Collector) -> Provides:
                 f"{path}.voice_format",
                 f"must be one of {', '.join(sorted(VOICE_FORMATS))}, got {voice_format!r}",
             )
+        media_extensions = c.string_list(entry, "media_extensions", path)
+        c.matching(
+            media_extensions,
+            re.compile(r"^[a-z0-9]{1,10}$"),
+            f"{path}.media_extensions",
+            "file extension (lowercase, no dot)",
+        )
         iface_actions = c.string_list(entry, "actions", path)
         c.matching(iface_actions, IDENT_RE, f"{path}.actions", "action name")
         speaking = c.string(entry, "message_action", path)
@@ -754,6 +765,7 @@ def _parse_provides(data: Mapping[str, Any], c: _Collector) -> Provides:
                 reply_only=c.boolean(entry, "reply_only", path),
                 speech_as_media=c.boolean(entry, "speech_as_media", path),
                 voice_format=voice_format,
+                media_extensions=tuple(media_extensions),
                 actions=iface_actions,
                 message_action=speaking,
             )

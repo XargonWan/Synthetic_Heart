@@ -147,6 +147,43 @@ def _interface_supports_feature(interface: Any, feature: str) -> bool:
         return True
 
 
+def _media_paths(payload: Dict[str, Any]) -> List[str]:
+    raw = payload.get("media")
+    if isinstance(raw, str):
+        return [raw] if raw else []
+    if isinstance(raw, (list, tuple)):
+        return [str(item) for item in raw if item]
+    return []
+
+
+def split_media(
+    payload: Dict[str, Any], interface_name: str
+) -> tuple[List[str], List[str]]:
+    """Split the attachments of ``payload`` into what the interface's chats take and the
+    extensions they do not.
+
+    An interface that declares ``media_extensions`` takes only those; one that declares none
+    takes any. A spoken message (``send_as_voice``) is not an attachment and is kept whole.
+    Returns ``(kept paths, rejected extensions)``; the extensions are lowercase, without dot,
+    in the order met, each once.
+    """
+    from core.interface_traits import traits_for
+
+    paths = _media_paths(payload)
+    accepted = traits_for(interface_name).media_extensions
+    if not accepted or payload.get("send_as_voice"):
+        return paths, []
+    kept: List[str] = []
+    rejected: List[str] = []
+    for path in paths:
+        extension = path.rsplit(".", 1)[-1].lower() if "." in path else ""
+        if extension in accepted:
+            kept.append(path)
+        elif extension not in rejected:
+            rejected.append(extension)
+    return kept, rejected
+
+
 def resolve_capability_drops(
     interface: Any, payload: Dict[str, Any], interface_name: str = ""
 ) -> List[Dict[str, str]]:
@@ -169,6 +206,21 @@ def resolve_capability_drops(
         if _interface_supports_feature(interface, feature):
             continue
         drops.append(make_drop(feature, reasons[feature], interface_name))
+    if payload.get("media") and not any(d["feature"] == "media" for d in drops):
+        from core.interface_traits import traits_for
+
+        accepted = traits_for(interface_name).media_extensions
+        for extension in split_media(payload, interface_name)[1]:
+            kind = (
+                f"a .{extension} file" if extension else "a file without an extension"
+            )
+            drops.append(
+                make_drop(
+                    "media_type",
+                    f"{kind} was not sent: this chat only takes " + ", ".join(accepted),
+                    interface_name,
+                )
+            )
     return drops
 
 
@@ -181,4 +233,5 @@ __all__ = [
     "get_send_message_schema",
     "is_message_action",
     "resolve_capability_drops",
+    "split_media",
 ]

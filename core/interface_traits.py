@@ -51,6 +51,12 @@ class InterfaceTraits:
     #: ``ogg_opus``, ``mp3`` or ``m4a``. Empty: the clip is sent as the engine made it.
     #: Applies whenever speech goes to a chat rather than into a live call.
     voice_format: str = ""
+    #: The file extensions (lowercase, no dot) this interface's chats can take as an
+    #: attachment, for example ``("pdf", "txt")``. Empty: any. A file with another extension
+    #: is not sent and the model is told which kinds the chat takes (see
+    #: ``core.message_registry.split_media``). A spoken message is not an attachment and is
+    #: not held to it.
+    media_extensions: tuple[str, ...] = ()
 
 
 DEFAULT = InterfaceTraits()
