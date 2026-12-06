@@ -59,8 +59,10 @@ class ComponentInfo:
 
 
 # Curated set of plugins that must never be disabled at runtime (message chain
-# critical). Kept intentionally minimal; everything else is disable-able.
-CORE_PLUGIN_SHORT_NAMES: frozenset[str] = frozenset({"message_plugin"})
+# critical). Kept intentionally minimal; everything else is disable-able. The blocklist is
+# here because the Core itself asks it about every sender before a message is queued and
+# answers the /block commands from it: it is Core, not an extension.
+CORE_PLUGIN_SHORT_NAMES: frozenset[str] = frozenset({"message_plugin", "blocklist"})
 
 # Curated set of interfaces that must never be disabled at runtime. Every I/O
 # adapter (Matrix, OpenAI API) is safely toggle-able. The

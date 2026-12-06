@@ -4,6 +4,12 @@ An extension that is not an interface (a weather report, a web search, a documen
 
 **Location.** `core/extensions/{chats,manifest,runtime}.py`, `synth_sdk/runtime.py` (`ctx.chats`), `tests/test_extensions_chats.py`, `docs/plugin_platform/{extension_runtime,manifest_proposal}.rst`.
 
+### chore(plugins): the blocklist is Core
+
+The Core asks the blocklist about every sender before a message is queued and answers `/block`, `/unblock` and the list from it, so it is not an extension candidate any more: it is a core plugin that cannot be switched off (`CORE_PLUGIN_SHORT_NAMES`), like `message_plugin`.
+
+**Location.** `core/core_initializer.py`, `tests/test_blocklist_is_core.py`, `docs/plugin_platform/extraction_needs.rst`.
+
 ### chore(plugins): pdf_voice is retired
 
 `plugins/pdf_voice` (`pdf_to_voice`, `PDFVOICE_*`) is gone (`f2cee45d`). Reading a document aloud is `official/document_skill` (the chapters) plus the model's own `send_message` with `send_as_voice` (the Core makes the speech and sends it as a voice message to any chat). Not carried: splitting on the PDF's bookmarks, chunking by size, playing the clips on the avatar. The `PDFVOICE_*` settings stay in the table, unused.

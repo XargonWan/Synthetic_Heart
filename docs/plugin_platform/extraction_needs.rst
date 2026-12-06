@@ -84,11 +84,13 @@ setting), ``extensions.list``.
        new API: the *file inputs* give it a copy of the file the model names, checked by the
        Core's outbound sandbox, so the operator-chosen file area is not needed. The in-tree
        plugin is removed (:doc:`removed_code`).
-   * - ``blocklist`` (*no auto*, experimental)
+   * - ``blocklist``
      - 351
      - db
-     - **Missing**: a hook that lets an extension refuse a message before it is queued (the
-       Core would have to ask it, with a time limit). Its table goes to ``storage``.
+     - Decided: the **Core**. The Core asks it about every sender before a message is queued
+       (``message_queue``), answers ``/block``, ``/unblock`` and the list from it
+       (``command_registry``) and migrates its table; it is a core plugin that cannot be
+       switched off (``CORE_PLUGIN_SHORT_NAMES``).
    * - ``bio_manager`` (*auto*)
      - 1,814
      - db, user utils, bot ward
@@ -129,6 +131,5 @@ Order that costs least
    retired, not ported.
 #. ``web_search`` (one extension) after the cortex-as-text-processor call.
 #. Done: ``weather_plugin`` (needed ``core.info`` and ``chats.deliver``).
-#. ``document_skill`` after an operator-chosen file area; ``blocklist`` after a pre-queue hook;
-   ``bio_manager`` after the user-profile API.
+#. Decided Core: ``blocklist``. ``bio_manager`` after the user-profile API.
 #. ``ai_diary`` and ``emotion_manager`` last: they need the Core to be able to run without them.
