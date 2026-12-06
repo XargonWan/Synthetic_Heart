@@ -68,17 +68,18 @@ setting), ``extensions.list``.
        ``storage``, so no recurring-event API was needed. Not carried: ``/api/weather/current``.
        Open: with Home Assistant also supplying the weather, the model sees both blocks (the
        ``supersedes`` of Home Assistant only replaces a built-in provider).
-   * - ``web_search`` + ``web_search_plugin`` (*auto*; to be **one** extension)
+   * - ``web_search`` + ``web_search_plugin`` (*auto*)
      - 1,839
      - db (``web_search_tasks``), ``cortex_registry`` and ``auto_response`` (the cortex as a text
        processor), interface paths, URL safety, Recon
-     - **Missing**: a call that runs the cortex as an aseptic text processor (no persona, no
-       tools) for the summary. ``web_search_plugin`` is the action the model uses, ``web_search``
-       is the engine and the background orchestrator that Recon triggers
-       (``recon_web_search.py``) and the Vessel's knowledge client reads: one extension, with
-       the Recon contribution (``recon.contribute``) and the delivery turn (``turns``). The task
-       table goes to ``storage``. Rift Vessel's ``knowledge_client`` imports the engine
-       directly: it needs a call to the extension.
+     - Decided: the **Core**, and no API is built for it. Extracting it would have meant a public
+       call that runs the cortex as a bare text processor (no persona, no tools, no safety
+       layer) for the summary: any extension could then use the model outside the message
+       chain, which is the bypass the platform exists to prevent. So the plugins stay in
+       ``plugins/`` as Core plugins (the operator can still switch them off; the Core does not
+       need them to run). ``web_search_plugin`` is the action the model uses, ``web_search`` is
+       the engine and the background orchestrator that Recon triggers and the Vessel's
+       knowledge client reads; SearXNG is a compose service.
    * - ``document_skill`` (*auto*)
      - 374
      - ``agent_fs_roots``, plugin base
@@ -134,7 +135,7 @@ Order that costs least
 #. Done: ``home_assistant`` and ``agpeer``; *file inputs* are built (``document_skill`` and Home
    Assistant's two missing pieces can use them); the HTTP voice engine and ``pdf_voice`` are
    retired, not ported.
-#. ``web_search`` (one extension) after the cortex-as-text-processor call.
+#. Decided Core: ``web_search`` and ``web_search_plugin`` (no public call to run the cortex).
 #. Done: ``weather_plugin`` (needed ``core.info`` and ``chats.deliver``).
 #. Decided Core: ``blocklist``. ``bio_manager`` after the user-profile API.
 #. ``ai_diary`` and ``emotion_manager`` last: they need the Core to be able to run without them.

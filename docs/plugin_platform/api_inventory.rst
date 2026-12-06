@@ -96,7 +96,8 @@ Method names below are **illustrative**.
      - Register actions with a schema; ``security_level`` and
        ``external_effects`` remain declarative but are **validated against the
        manifest permissions** instead of being trusted. Explicit tool API only if
-       the function-level matrix shows the need.
+       the function-level matrix shows the need. **No call runs the model outside a
+       turn** (:doc:`security_analysis`).
    * - ``engines``
      - Four overlapping mechanisms (see :doc:`dependency_analysis`).
      - One engine-registration capability (LLM, Vox, Auris, Iris, Live) in place

@@ -10,6 +10,12 @@ Every setting (an extension's `[config.KEY]`, `register_exposed_var(..., safety=
 
 **Location.** `core/{config_manager,variables_engine}.py`, `core/extensions/{manifest,core_ports}.py`, `tests/test_config_safety.py`, `docs/plugin_platform/manifest_proposal.rst`.
 
+### chore(plugins): web search stays Core and the API has no call that runs the model
+
+`web_search` and `web_search_plugin` are Core plugins, not an extension candidate: moving them out needed a public call that runs the cortex as a bare text processor, which any extension could use to reach the model outside the message chain. The platform decision (recorded in `security_analysis.rst`) is that no such call exists. The operator can still switch the plugins off.
+
+**Location.** `docs/plugin_platform/{extraction_needs,security_analysis,api_inventory}.rst`.
+
 ### chore(plugins): mate_engine is retired
 
 `plugins/mate_engine` is gone (`53107a87`): `send_mate_message` duplicated the WebUI's `message_integration` action (`source` `mate`), and promoting an upload remains the operator's `POST /api/animations/promote` (guarded by `SYNTH_MATEENGINE_PROMOTE_ENABLED`, off by default). The model can no longer promote an upload itself.

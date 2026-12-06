@@ -109,6 +109,15 @@ levels, explicit user confirmation for untrusted repositories, hashes recorded a
 install. **Unknown**: signing scheme and key distribution (see
 :doc:`open_questions`).
 
+No call that runs the model
+---------------------------
+
+**Decision**: the API has no call that runs the cortex outside a turn (no "summarise this text
+with the model", no bare completion). An extension reaches the model only by asking the Core for
+a turn, which goes through the message chain with the persona, the tools and the safety layer; a
+call without them would let any extension use the model, and its keys and quota, unobserved. A
+plugin that needs a bare model call (the web search summary) is Core, not an extension.
+
 Explicitly outside the guarantee
 --------------------------------
 
