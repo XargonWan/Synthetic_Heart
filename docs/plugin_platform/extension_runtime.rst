@@ -174,7 +174,11 @@ and the one call back:
      - A message arrived on the platform. Allowed only on an interface this session
        registered, and only on a path matching the patterns declared in the manifest
        (no pattern declared: the default ``chat[/thread]`` shape). May carry
-       ``attachments`` (see below), ``sender_username`` and ``chat_username`` (the
+       ``attachments`` (see below), ``reply_to`` (``text``, ``sender_name``, ``sender_id``,
+       ``message_id`` and ``media``: the kinds of media the quoted message carries, from
+       ``photo``, ``sticker``, ``voice``, ``video_note``, ``video``, ``animation``,
+       ``audio``, ``document``, ``attachments``; a quote with no text then tells the model
+       the kind and what Iris saw in it, if it described it), ``sender_username`` and ``chat_username`` (the
        Core learns ``@handle`` aliases from them). A ``/command`` is answered from the
        message itself, so ``/sleep``, ``/wake``, ``/status``, ``/interface_path`` and
        ``/logchat`` work on any interface; a configured wake or sleep phrase changes
@@ -593,7 +597,12 @@ avatar directly.
        model answers a few structured questions about the message. With the model's answer
        the Core calls the extension and puts what it returns into the prompt as snippets
        (at most three, 2,000 characters each, five seconds to answer). A key the Core's
-       own recon plugins use cannot be taken, and nothing else can be contributed.
+       own recon plugins use cannot be taken, and nothing else can be contributed. A
+       question may also declare ``recall_session_prefixes`` (each starting with the
+       extension's own name): its memories are then left out of passive recall, and an item
+       ``{"recall": {"query": ..., "limit": ...}}`` in the answer makes the **Core** recall
+       them (SOUL's privacy rules apply, at most five) and put them in the prompt. The
+       extension never reads a memory.
 
 Two small manifest and SDK pieces go with them. ``message_action`` in
 ``[[provides.interfaces]]`` names the interface's own action that is how it *speaks* (a

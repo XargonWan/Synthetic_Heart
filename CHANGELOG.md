@@ -16,6 +16,12 @@ The Core knows the bio actions by name (`bio_update`, `bio_full_request`), rende
 
 **Location.** `docs/plugin_platform/extraction_needs.rst`.
 
+### fix(extensions): what develop added for quoted media and the radio's memories works on the extensions
+
+Merging develop brought two features that lived in code the extensions replaced. `reply_to` of `interfaces.inbound` now takes `media` (the kinds of media the quoted message carries, a fixed set), so a reply to a photo, a sticker or a voice message is quoted with its kind and what Iris saw in it, on any interface extension. A `[[provides.recon]]` question may declare `recall_session_prefixes` (each must start with the extension's own name) and answer with `{"recall": {"query": ...}}`: the Core recalls those memories from SOUL with its privacy rules and puts them in the prompt, and the extension never reads a memory; the radio uses it for its broadcasts. Not carried: Telegram's promotion of a replied photo to the replying message.
+
+**Location.** `core/extensions/{interfaces,manifest,recon}.py`, `core/quoted_message.py`, `tests/test_extensions_{interfaces,turns_voice_recon}.py`, `docs/plugin_platform/{extension_runtime,telegram_extension}.rst`, plugins repository `extensions/{telegram,discord,fluxer,radio_host}`.
+
 ### chore(plugins): web search stays Core and the API has no call that runs the model
 
 `web_search` and `web_search_plugin` are Core plugins, not an extension candidate: moving them out needed a public call that runs the cortex as a bare text processor, which any extension could use to reach the model outside the message chain. The platform decision (recorded in `security_analysis.rst`) is that no such call exists. The operator can still switch the plugins off.

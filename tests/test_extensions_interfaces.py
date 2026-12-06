@@ -378,6 +378,31 @@ class TestInbound:
         )
 
     @pytest.mark.asyncio
+    async def test_a_reply_to_a_photo_tells_the_quote_what_kind_of_media_it_was(
+        self, rig: Rig
+    ) -> None:
+        from core.quoted_message import media_kind, quote_text
+
+        client = await rig.connect()
+        await register(client)
+        await client.call(
+            "interfaces.inbound",
+            **inbound_args(
+                reply_to={
+                    "message_id": "m1",
+                    "text": "",
+                    "sender_name": "Bob",
+                    "media": ["photo", "not-a-kind", 7],
+                }
+            ),
+        )
+        reply = rig.messaging.enqueued[0]["message"].reply_to_message
+        assert reply.photo is True
+        assert not hasattr(reply, "not-a-kind")
+        assert media_kind(reply) == "photo"
+        assert await quote_text(reply, None) == "[photo; its content is not available]"
+
+    @pytest.mark.asyncio
     async def test_a_command_is_answered_without_reaching_the_queue(
         self, rig: Rig
     ) -> None:

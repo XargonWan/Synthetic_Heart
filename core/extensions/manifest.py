@@ -175,6 +175,11 @@ class ReconProvision:
     key: str
     instruction: str
     priority: int = 0
+    #: Session-name prefixes of this extension's own memories (SOUL), left out of passive
+    #: recall and recalled only when the extension asks for them in a contribution
+    #: (``{"recall": {"query": ...}}``). Each must start with the extension's own name: the
+    #: Core refuses a prefix that would reach another component's memories.
+    recall_session_prefixes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -272,6 +277,7 @@ RESERVED_SKIN_NAMES = frozenset({"temp"})
 #: Recon questions one extension may add.
 MAX_RECON = 4
 RECON_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
+RECALL_PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_:.\-]{0,63}$")
 
 
 @dataclass(frozen=True)
@@ -910,7 +916,11 @@ def _parse_recon(
         table = c.table(item, path)
         if table is None or not isinstance(item, Mapping):
             continue
-        c.unknown_keys(item, frozenset({"key", "instruction", "priority"}), path)
+        c.unknown_keys(
+            item,
+            frozenset({"key", "instruction", "priority", "recall_session_prefixes"}),
+            path,
+        )
         key = c.string(item, "key", path, required=True)
         instruction = c.string(item, "instruction", path, required=True)
         priority = item.get("priority", 0)
@@ -925,7 +935,19 @@ def _parse_recon(
         ):
             c.add(f"{path}.priority", "must be an integer from 0 to 10")
             priority = 0
-        found.append(ReconProvision(key, instruction, priority))
+        prefixes = item.get("recall_session_prefixes", [])
+        if not isinstance(prefixes, list) or not all(
+            isinstance(p, str) and RECALL_PREFIX_RE.match(p) for p in prefixes
+        ):
+            c.add(
+                f"{path}.recall_session_prefixes",
+                "must be a list of short names (letters, digits, _ : . -)",
+            )
+            prefixes = []
+        elif len(prefixes) > 4:
+            c.add(f"{path}.recall_session_prefixes", "at most 4 prefixes")
+            prefixes = prefixes[:4]
+        found.append(ReconProvision(key, instruction, priority, tuple(prefixes)))
     keys = [r.key for r in found]
     for dup in sorted({k for k in keys if keys.count(k) > 1}):
         c.add("provides.recon", f"question {dup!r} is declared twice")

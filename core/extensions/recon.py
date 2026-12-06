@@ -33,6 +33,7 @@ CAP_RECON = "recon.contribute"
 CALL_TIMEOUT = 5.0
 MAX_SNIPPETS = 3
 MAX_SNIPPET_CHARS = 2000
+MAX_RECALL = 5
 #: Keys the Core's own recon plugins use; an extension may not shadow them.
 RESERVED_KEYS = frozenset(
     {"language_hint", "tone_hint", "agent_intent", "keywords", "tags"}
@@ -73,6 +74,11 @@ class RemoteRecon:
         self.spec = spec
         self.display_name = f"{session.extension_id}:{spec.key}"
         self.recon_priority = spec.priority
+        # The extension may recall only memories filed under its own name.
+        own = session.extension_id.rsplit("/", 1)[-1].lower()
+        self.recall_prefixes: tuple[str, ...] = tuple(
+            p for p in spec.recall_session_prefixes if p.lower().startswith(own)
+        )
 
     def get_supported_actions(self) -> dict[str, Any]:
         return {}
@@ -122,6 +128,9 @@ class RemoteRecon:
         for item in items[:20]:
             if len(found) >= MAX_SNIPPETS:
                 break
+            if isinstance(item, dict) and isinstance(item.get("recall"), dict):
+                found.extend(await self._recall(item["recall"]))
+                continue
             content = item.get("content") if isinstance(item, dict) else None
             if isinstance(content, str) and content.strip():
                 found.append(
@@ -134,12 +143,60 @@ class RemoteRecon:
                 )
         return found
 
+    async def _recall(self, request: dict[str, Any]) -> list[dict[str, Any]]:
+        """Memories filed under the extension's own session prefixes, for its question.
+
+        The extension asks; the Core recalls, with SOUL's own privacy rules, and puts the
+        memories in the prompt. The extension never sees them.
+        """
+        query = " ".join(str(request.get("query") or "").split())[:500]
+        if len(query) < 5 or not self.recall_prefixes:
+            return []
+        limit = request.get("limit")
+        limit = limit if isinstance(limit, int) and 0 < limit <= MAX_RECALL else 3
+        try:
+            from core.soul.service import SoulService
+
+            service = SoulService.from_registry()
+            if service is None:
+                return []
+            hits = await service.recall(
+                query, session_prefixes=self.recall_prefixes, limit=limit
+            )
+        except Exception:  # noqa: BLE001 - a memory that cannot be read is not worth a turn
+            return []
+        return [
+            {
+                "type": "memory",
+                "content": {
+                    "source": f"{self.spec.key}_memory",
+                    "id": hit.cell.id,
+                    "timestamp": hit.cell.event_timestamp.isoformat(),
+                    "snippet": " ".join(hit.cell.episodic_trace.split())[:400],
+                    "tags": [],
+                },
+                "source": self._session.extension_id,
+                "priority": self.recon_priority,
+            }
+            for hit in hits
+        ]
+
     async def get_recon_contributions(self, **kwargs: Any) -> list[dict[str, Any]]:
         return await self.parse_recon_response(None, **kwargs)
 
 
 def _name(extension_id: str, key: str) -> str:
     return f"ext_recon_{_SAFE_ID.sub('_', extension_id.lower())}_{key}"
+
+
+def _leave_out_of_passive_recall(prefixes: tuple[str, ...]) -> None:
+    """Its memories surface only when the extension's own question asks for them."""
+    try:
+        from core.soul.service import register_on_demand_session_prefixes
+
+        register_on_demand_session_prefixes(*prefixes)
+    except Exception:  # noqa: BLE001 - SOUL absent: nothing to leave out
+        pass
 
 
 def attach_recon(
@@ -162,6 +219,8 @@ def attach_recon(
                     )
                 continue
             plugin = RemoteRecon(session, spec)
+            if plugin.recall_prefixes:
+                _leave_out_of_passive_recall(plugin.recall_prefixes)
             name = _name(session.extension_id, spec.key)
             host.add(name, plugin)
             added.append((name, plugin))

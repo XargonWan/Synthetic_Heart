@@ -430,6 +430,86 @@ class TestRecon:
         del client
 
     @pytest.mark.asyncio
+    async def test_an_extension_recalls_only_memories_filed_under_its_own_name(
+        self, rig: Rig, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+
+        from core.soul import service as soul_service
+
+        asked: list[dict[str, Any]] = []
+
+        class FakeSoul:
+            async def recall(self, query: str, **kwargs: Any) -> list[Any]:
+                asked.append({"query": query, **kwargs})
+                cell = SimpleNamespace(
+                    id="c1",
+                    event_timestamp=datetime(2026, 12, 6, tzinfo=timezone.utc),
+                    episodic_trace="the  morning\nshow went well",
+                )
+                return [SimpleNamespace(cell=cell)]
+
+        monkeypatch.setattr(
+            soul_service.SoulService,
+            "from_registry",
+            classmethod(lambda cls: FakeSoul()),
+        )
+        left_out: list[tuple[str, ...]] = []
+        monkeypatch.setattr(
+            soul_service,
+            "register_on_demand_session_prefixes",
+            lambda *prefixes: left_out.append(prefixes),
+        )
+        question = ReconProvision(
+            "radio_status",
+            "Is it about the radio?",
+            5,
+            ("radio:", "radio_", "telegram_bot_"),  # the last is not the radio's
+        )
+        client = await rig.connect(manifest(recon=(question,)))
+        answering(
+            client,
+            {
+                "recon.contribute": [
+                    {"recall": {"query": "how was the show", "limit": 99}}
+                ]
+            },
+        )
+        (plugin,) = rig.recon.plugins.values()
+        got = await plugin.parse_recon_response({"radio_status": True}, text="x")
+        assert left_out == [("radio:", "radio_")]
+        assert asked == [
+            {
+                "query": "how was the show",
+                "session_prefixes": ("radio:", "radio_"),
+                "limit": 3,
+            }
+        ]
+        assert got[0]["type"] == "memory"
+        assert got[0]["content"]["snippet"] == "the morning show went well"
+        assert got[0]["content"]["source"] == "radio_status_memory"
+
+    @pytest.mark.asyncio
+    async def test_no_prefix_of_its_own_means_nothing_is_recalled(
+        self, rig: Rig, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from core.soul import service as soul_service
+
+        monkeypatch.setattr(
+            soul_service.SoulService,
+            "from_registry",
+            classmethod(lambda cls: pytest.fail("must not recall")),
+        )
+        question = ReconProvision("radio_status", "q?", 5, ("telegram_bot_",))
+        client = await rig.connect(manifest(recon=(question,)))
+        answering(
+            client, {"recon.contribute": [{"recall": {"query": "anything at all"}}]}
+        )
+        (plugin,) = rig.recon.plugins.values()
+        assert await plugin.parse_recon_response({"radio_status": True}, text="x") == []
+
+    @pytest.mark.asyncio
     async def test_the_model_answer_goes_to_the_extension_and_snippets_come_back(
         self, rig: Rig
     ) -> None:
@@ -534,6 +614,10 @@ priority = 5
         "body, expect",
         [
             ('key = "Bad Key"\ninstruction = "q"', "lowercase identifier"),
+            (
+                'key = "k1"\ninstruction = "q"\nrecall_session_prefixes = ["a b"]',
+                "short names",
+            ),
             ('key = "k1"', "instruction"),
             ('key = "k1"\ninstruction = "q"\npriority = 99', "0 to 10"),
             ('key = "k1"\ninstruction = "q"\nextra = 1', "unknown key"),

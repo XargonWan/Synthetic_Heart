@@ -95,7 +95,9 @@ Core feature reached through Telegram objects.
        earlier message, that it is not being said now. Same on the bot and the userbot,
        and on any interface that sets ``forwarded_from``.
    * - Reply-to-media promotion (a reply to a photo carries that photo)
-     - Not ported.
+     - Not ported: the replied photo is not handed to Iris as if the reply carried it. What is
+       carried is the quote: ``reply_to.media`` tells the model the replied message was a photo,
+       a sticker, a voice message... and what Iris saw in it when it was first sent.
    * - Trainer direct messages while the chat sleeps
      - The old module let a trainer's private message through a sleeping chat. The
        Core's queue does not; the rule belongs in the Core if it is wanted.

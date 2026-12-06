@@ -61,6 +61,7 @@ from synth_sdk.rpc import ErrorCode, RpcError
 from core.extensions.gateway import ApiMethod, CallContext, Gateway, Param, Session
 from core.extensions.media import MediaBridge, MediaError
 from core.interface_traits import SEND_MESSAGE, InterfaceTraits
+from core.quoted_message import QUOTED_MEDIA_KINDS
 
 CAP_REGISTER = "interfaces.register"
 CAP_INBOUND = "interfaces.inbound"
@@ -594,6 +595,15 @@ class RemoteInterface:
         return names
 
 
+def _quoted_media(value: Any) -> list[str]:
+    """The media kinds an extension names in ``reply_to.media``, only those the Core knows."""
+    if not isinstance(value, list):
+        return []
+    return sorted(
+        {v for v in value[:16] if isinstance(v, str) and v in QUOTED_MEDIA_KINDS}
+    )
+
+
 def _as_text(value: Any) -> str | None:
     return None if value is None else str(value)[:MAX_NAME]
 
@@ -932,6 +942,9 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
                 text=reply_text or None,
                 caption=None,
                 date=None,
+                # What the quoted message carries besides text (a photo, a sticker...): the
+                # quote builder tells the model its kind and what Iris saw in it.
+                **{kind: True for kind in _quoted_media(reply_to.get("media"))},
                 from_user=SimpleNamespace(
                     id=_as_text(reply_to.get("sender_id")),
                     username=reply_name,
