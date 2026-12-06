@@ -152,16 +152,17 @@ In-repo server (`mcp_servers/synth_langfuse.py`); credentials come from this wor
 
 Keep using the `langfuse` server for metrics, costs, and aggregate queries — this one is for reading payloads.
 
-### gitnexus — code intelligence
+### tencentdb-knowledge — code intelligence
+
+Developer MCP (`.mcp.json`, launcher `scripts/tencentdb_knowledge_mcp.py`; the old GitNexus server is no longer registered). Query-only code graph and repository wiki. The rules, tool names and the "impact before editing" requirement live in `AGENTS.md` §8; the setup is in `docs/developer_memory.rst`.
 
 | Task | Call |
 |------|------|
-| Understand unfamiliar code | `gitnexus_query("concept")` before grepping |
-| Before editing any function | `gitnexus_impact("name", direction="upstream")` |
-| Full callers/callees of a symbol | `gitnexus_context("name")` |
-| Safe rename | `gitnexus_rename(symbol_name="old", new_name="new", dry_run=True)` |
-
-Full reference in the GitNexus section below.
+| Find code by concept | `code_search` / `code_explore` before grepping |
+| Before editing a function or class | `code_impact` (review direct callers; warn on HIGH/CRITICAL) |
+| Callers / callees of a symbol | `code_callers`, `code_callees`, `code_node` |
+| Is the graph usable? | `code_status` (if it is down or stale, say so and fall back to source search and tests) |
+| Repository documentation | `wiki_search`, `wiki_read` (navigation only; the source and tests win when they disagree) |
 
 ### affine — project planning board (https://board.zwiz.town)
 
@@ -178,15 +179,15 @@ Always follow this order — it prevents reading code you don't need:
 3. `cortex_sessions(limit=20)` then `cortex_analyze(N)` — inspect prompt assembly + LLM actions
 4. `traces_recent()` then `trace_full(id)` (synth-langfuse) — when you need the literal prompt/response text, including the system prompt that `cortex_api.log` never records
 5. `get_config()` / `get_emotion_state()` / `get_memories()` — inspect live DB state if relevant
-6. `gitnexus_query("<error keyword or symptom>")` — find the relevant execution flow
-7. `gitnexus_context("<suspect function>")` — full caller/callee map before touching anything
+6. `code_search("<error keyword or symptom>")` (tencentdb-knowledge) — find the relevant execution flow
+7. `code_callers` / `code_callees` on the suspect function — the caller/callee map before touching anything
 8. Read source files last, scoped only to what the above pointed at
 
 ## Token Traps — Never Do These
 
 - Don't explore `.venv/` — enormous (torch, torchaudio etc.), never relevant
 - Don't read `logs/*.wav` — binary audio test fixtures
-- Don't grep across `plugins/` (40 files) — use `gitnexus_query` instead
+- Don't grep across `plugins/` (40 files) — use `code_search` instead
 - Don't read all of `init-db.sql` — grep for the specific `CREATE TABLE <name>`, or consult `docs/wiki/en/content/Database Design.md`
 - Don't read full active `synth.log` — it rotates constantly, use MCP tools
 - Don't run `uv run ty check .` on the whole repo — scope to edited files only
@@ -203,47 +204,8 @@ Always follow this order — it prevents reading code you don't need:
 
 See `AGENTS.md` for durable architecture constraints and component contracts. Use `docs/wiki/en/content/` for architecture orientation, `docs/wiki/knowledge/en/` for generated subsystem detail, and source/tests as final evidence.
 
-<!-- gitnexus:start -->
-# GitNexus — Code Intelligence
+## Code intelligence
 
-This project is indexed by GitNexus as **synthetic_heart** (33402 symbols, 80300 relationships, 1421 execution flows).
+Use the `tencentdb-knowledge` MCP tools described above and in `AGENTS.md` §8. The GitNexus index, its registry (`.gitnexus/`, `.gitnexus-home/`), the `gitnexus_*` tools and the `.claude/skills/gitnexus/` skills no longer exist in this workspace; do not try to run, re-index or cite them.
 
-> Index stale? Run `node .gitnexus/run.cjs analyze --index-only` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? Bootstrap with `npx`, `bunx`, or `pnpm dlx` — e.g. `bunx gitnexus@latest analyze` (npm 11 npx crash; #1939).
-
-## Always Do
-
-- **MUST run impact before editing.** Use `impact({target: "symbolName", direction: "upstream"})` or `node .gitnexus/run.cjs impact "symbolName" --direction upstream --repo .`; report callers, processes, and risk. Never substitute grep for graph analysis.
-- **MUST analyze graph changes before committing.** Use `detect_changes({scope: "all"})` (MCP) or `node .gitnexus/run.cjs detect-changes --scope all --repo .` (CLI fallback). `partial: true` or `truncated: true` is not a clean check — a zero means unseen, not unaffected; re-run it. For regression review: `detect_changes({scope: "compare", base_ref: "main"})` or `node .gitnexus/run.cjs detect-changes --scope compare --base-ref "main" --repo .`.
-- MUST warn on HIGH/CRITICAL `risk` pre-edit; never use `riskSharedAxes` to waive a HIGH/CRITICAL `risk` warning. Compare File/symbol: MCP File omits axes; Graph-RAG expands File.
-- **MUST treat `risk: UNKNOWN` as unresolved, not as low.** An empty caller set is not evidence the symbol is unused — it can also mean the callers are not resolvable by the index (plain-object property access, dynamic dispatch, cross-language calls). `impact` pairs `UNKNOWN` with a `riskNote` saying so. Confirm with a text search before treating the symbol as safe to change or delete; do not proceed on the strength of a zero.
-- **MUST use `query({search_query: "concept"})` for concepts/flows, `context({name: "symbolName"})` for a named symbol, or `impact` for blast radius, on read-only callers, dependencies, imports, or execution flow.** Graph first; text search only for empty/`UNKNOWN`/literals.
-- For security review, `explain({target: "fileOrSymbol"})` lists taint findings (source→sink flows; needs `analyze --pdg`).
-
-## Never Do
-
-- NEVER edit a function, class, or method before MCP/CLI impact analysis.
-- NEVER ignore HIGH or CRITICAL risk warnings from impact analysis, and never read `UNKNOWN` as an all-clear — it means the walk could not answer, which is the one verdict that requires confirming by other means.
-- NEVER rename symbols with find-and-replace — use `rename` which understands the call graph.
-- NEVER commit before MCP/CLI graph change analysis.
-
-## Resources
-
-| Resource | Use for |
-| --- | --- |
-| `gitnexus://repo/synthetic_heart/context` | Codebase overview, check index freshness |
-| `gitnexus://repo/synthetic_heart/clusters` | All functional areas |
-| `gitnexus://repo/synthetic_heart/processes` | All execution flows |
-| `gitnexus://repo/synthetic_heart/process/{name}` | Step-by-step execution trace |
-
-## CLI
-
-| Task | Read this skill file |
-| --- | --- |
-| Understand architecture / "How does X work?" | `.claude/skills/gitnexus-exploring/SKILL.md` |
-| Blast radius / "What breaks if I change X?" | `.claude/skills/gitnexus-impact-analysis/SKILL.md` |
-| Trace bugs / "Why is X failing?" | `.claude/skills/gitnexus-debugging/SKILL.md` |
-| Rename / extract / split / refactor | `.claude/skills/gitnexus-refactoring/SKILL.md` |
-| Tools, resources, schema reference | `.claude/skills/gitnexus-guide/SKILL.md` |
-| Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus-cli/SKILL.md` |
-
-<!-- gitnexus:end -->
+Before finishing a code change: run `code_impact` for each materially changed symbol (when the graph is available), update every direct dependent it reports, and re-check before a requested commit if the tree changed since.
