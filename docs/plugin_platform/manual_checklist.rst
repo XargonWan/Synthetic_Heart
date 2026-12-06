@@ -161,6 +161,14 @@ Interfaces
    (it is understood as an earlier message, not said now), and send a voice note with the
    caption "transcribe this" (the audio is material, not you speaking). Hidden-origin
    forwards keep the name Telegram shows.
+#. **Voice messages versus audio files**, on Telegram (bot and userbot), Matrix (Element) and
+   Discord, in the **official clients**: a spoken reply shows the voice player with its
+   **length** (not 0:00, not a file with a play button; Discord shows the waveform too). Ask
+   the synth to send an **mp3 track** as a file: it stays a file with a name, on all of them.
+   Discord is the least certain (discord.py has no call for it; the extension builds the
+   request): if it shows a file, read ``voice message not accepted`` in the log. On a model
+   that sends a ``.xyz`` to an interface that declares ``media_extensions``, the next prompt
+   carries the "was not sent: this chat only takes ..." drop (no interface declares it yet).
 #. **Fluxer** and the **OpenAI API server** (``/v1/models``, ``/v1/chat/completions``,
    ``/v1/completions``, SSE, the optional bearer key). No Ollama route answers any more.
 #. **Matrix** against a real homeserver: login by password and by token, room and thread

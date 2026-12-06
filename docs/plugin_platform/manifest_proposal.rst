@@ -336,6 +336,14 @@ an interface. An interface now **declares** the answers in its manifest
      - A request/response interface (an HTTP API): the only place a turn may answer is
        the conversation the request came from. The Core rewrites a corrected action that
        points elsewhere back to it.
+   * - ``voice_format``
+     - ``ogg_opus``, ``mp3`` or ``m4a``: the audio the chats take as a **voice message**. A message sent
+       with ``send_as_voice`` has its audio converted to it (``ffmpeg``); a plain audio file (a
+       track) is never converted.
+   * - ``media_extensions``
+     - The file extensions the chats take as attachments (lowercase, no dot). An attachment with
+       another extension is **not sent**; the model is told which was left out and which are
+       taken ("a .xyz file was not sent: this chat only takes pdf, txt"). Empty or absent: any.
    * - ``actions``
      - Names of extra actions the interface may offer besides ``send_message``
        (described at register time).

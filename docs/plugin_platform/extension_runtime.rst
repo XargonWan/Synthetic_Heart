@@ -711,6 +711,27 @@ is open is converted with ffmpeg (``core/voice_delivery.py``) and sent with ``se
 Telegram receives a voice note instead of a ``.wav`` file. Without ffmpeg, or on a clip it cannot
 read, the original is sent.
 
+**Files and voice messages are the Core's; the interface shows them.** What goes out as an
+attachment is the Core's copy (above), so the interface only has to present it the way its
+chat does. A **voice message** is told apart from an **audio file** by one thing: the
+payload's ``send_as_voice``. Only then does the Core convert the audio to the interface's
+``voice_format``, and an mp3 the model sends as a file stays a file. For an audio attachment
+the Core measures the clip once and hands the interface ``duration`` (seconds) and
+``waveform`` (64 values from 0 to 255), so no interface needs its own audio library:
+
+* **Telegram** (bot and userbot): a voice note with the duration, not a document (the userbot
+  sets ``voice_note`` and the audio attribute; without the length clients show 0:00).
+* **Matrix**: ``org.matrix.msc3245.voice`` and ``org.matrix.msc1767.audio`` with the length
+  in milliseconds, and ``info.duration``.
+* **Discord**: the voice-message flag (8192), the attachment's ``duration_secs`` and
+  ``waveform``, no text (the text follows as a message); discord.py has no call for it, so
+  the extension builds the request with the library's own builder. If Discord refuses it,
+  or the clip is not Ogg or has no length, it is sent as an audio file.
+
+An interface that takes only some kinds of file declares ``media_extensions``: the others are
+removed before delivery, and the model reads the reason in the next prompt as a capability
+drop (``media_type``), the same way it is told when an interface cannot send voice.
+
 SDK: ``ctx.protocols.on_request(handler)``, ``handler(protocol, op, endpoint, api_key, args)``.
 Tests: ``tests/test_extension_protocols.py`` (the Core side, both extensions' logic against a
 fake service, and a real Harmony extension process against a fake Harmony service).
