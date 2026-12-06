@@ -22,7 +22,6 @@ from __future__ import annotations
 
 from core import stats_registry
 import asyncio
-import importlib
 import io
 import os
 import re
@@ -461,7 +460,7 @@ class VoxPlugin(AIPluginBase):
     def __init__(self) -> None:
         super().__init__()
         # explicit enabled flag removed; use engine name "disabled" instead
-        self._active_engine_name: str = "http"
+        self._active_engine_name: str = "disabled"
         self._engine_settings: dict[str, Any] = {}
         self._output_dir: Path = Path(default_tts_output_dir())
         self._fallback_to_text: bool = True
@@ -476,9 +475,6 @@ class VoxPlugin(AIPluginBase):
             daemon=True,
             name="lingua-warmup",
         ).start()
-
-        # Import built-in engine modules so they self-register
-        self._import_builtin_engines()
 
         self.refresh_config()
         register_plugin("vox_plugin", self)
@@ -1460,27 +1456,6 @@ class VoxPlugin(AIPluginBase):
             log_error(f"[vox_plugin] Fallback send failed: {exc}")
 
         return {"status": "error", "reason": "tts_failed_fallback_sent"}
-
-    @staticmethod
-    def _import_builtin_engines() -> None:
-        """Import built-in Vox engine modules so they self-register."""
-        # The http engine is always imported (not gated on TTS_ENDPOINTS
-        # anymore) so its config box shows in Engines → Vox even before an
-        # endpoint has been configured.
-        builtins = [
-            "plugins.vox_engines.http",
-        ]
-
-        for mod in builtins:
-            try:
-                module = importlib.import_module(mod)
-                engine_name = mod.rsplit(".", 1)[-1]
-                if engine_name not in VOX_REGISTRY.get_available_engines():
-                    importlib.reload(module)
-            except Exception as exc:
-                log_warning(
-                    f"[vox_plugin] Could not import engine module '{mod}': {exc}"
-                )
 
 
 # ---------------------------------------------------------------------------
