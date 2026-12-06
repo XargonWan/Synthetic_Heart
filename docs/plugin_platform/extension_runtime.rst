@@ -321,6 +321,21 @@ capability it announces in ``interfaces.register(capabilities=[...])``):
        (``always``, ``chat`` for turns a person starts, ``beat`` for the ones the synth starts, narrowed by ``beat_types``: decided from the
        turn's routing markers) and ``supersedes`` (``weather`` or ``location``: the built-in provider's text is dropped while
        the block is there).
+   * - ``chats.deliver`` capability
+     - An extension that is not an interface still has things to say to a person (a weather
+       report, a search result, a document read aloud). It **cannot choose the chat**: the
+       operator does, in a setting of the extension marked ``chat = true`` in its manifest (a
+       full path such as ``telegram_bot/12345``, or a bare interface id, meaning the trainer on
+       it), and a manifest with such a setting must declare the capability and the other way
+       round. The extension names the *setting* (``target``), and the Core reads what the
+       operator wrote there and delivers it the way the model's own ``send_message`` goes
+       (sandbox for files, history, aliases, voice conversion, capability drops): ``chats.send``
+       ``{target, text, files, voice}`` (``files``: at most four paths inside the extension's
+       data directory, which the Core copies) and ``chats.turn`` ``{target, text, context}`` (one
+       background turn whose answer goes to that chat). Both answer ``delivered`` / ``queued``,
+       ``false`` (not an error) when the operator left the setting empty or the interface is not
+       running, and are limited to 20 a minute per extension. SDK: ``ctx.chats.send`` and
+       ``ctx.chats.turn``. Tests: ``tests/test_extensions_chats.py``.
    * - ``time.house_zone`` capability
      - ``timezone.set(zone)`` (``ctx.timezone.set``): an extension that talks to the home itself tells the
        Core the zone the household lives in (an IANA name); the Core's clock follows it with ``TZ`` as the fallback,

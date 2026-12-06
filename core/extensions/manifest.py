@@ -337,6 +337,9 @@ class ConfigField:
     sensitive: bool = False
     required: bool = False
     default: str | int | float | bool | None = None
+    #: The value names a chat the extension may deliver to (``chats.deliver``): the operator
+    #: types a destination here, and that is the only place the extension can write to.
+    chat: bool = False
 
 
 @dataclass(frozen=True)
@@ -1185,7 +1188,15 @@ def _parse_config(data: Mapping[str, Any], c: _Collector) -> tuple[ConfigField, 
         c.unknown_keys(
             item,
             frozenset(
-                {"type", "label", "description", "sensitive", "required", "default"}
+                {
+                    "type",
+                    "label",
+                    "description",
+                    "sensitive",
+                    "required",
+                    "default",
+                    "chat",
+                }
             ),
             path,
         )
@@ -1196,6 +1207,10 @@ def _parse_config(data: Mapping[str, Any], c: _Collector) -> tuple[ConfigField, 
                 f"unknown type {kind!r} (allowed: {', '.join(sorted(CONFIG_TYPES))})",
             )
             kind = "string"
+        chat = c.boolean(item, "chat", path)
+        if chat and kind != "string":
+            c.add(f"{path}.chat", "only a string setting can name a chat")
+            chat = False
         default = item.get("default")
         if default is not None:
             ok = isinstance(default, _PY_TYPES[kind]) and not (
@@ -1213,6 +1228,7 @@ def _parse_config(data: Mapping[str, Any], c: _Collector) -> tuple[ConfigField, 
                 sensitive=c.boolean(item, "sensitive", path),
                 required=c.boolean(item, "required", path),
                 default=default,
+                chat=chat,
             )
         )
     return tuple(fields)
@@ -1241,6 +1257,11 @@ def parse_manifest(data: Mapping[str, Any], *, source: str = "<manifest>") -> Ma
     python_requirements = _parse_python(data, c)
     config = _parse_config(data, c)
     changelog = _parse_changelog(data, c)
+    if any(f.chat for f in config) != ("chats.deliver" in permissions.capabilities):
+        c.add(
+            "permissions.capabilities",
+            "'chats.deliver' goes with a setting that has chat = true, and the other way round",
+        )
 
     version = str(ext.get("version", ""))
     if changelog:

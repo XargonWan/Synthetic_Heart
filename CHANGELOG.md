@@ -1,3 +1,9 @@
+### feat(extensions): an extension can deliver to a chat the operator named (`chats.deliver`)
+
+An extension that is not an interface (a weather report, a web search, a document read aloud) could not tell a person anything: `turns.request` only reaches the extension's own interfaces. The new capability `chats.deliver` gives it `chats.send` (text, files it made, optionally as a voice message) and `chats.turn` (a background turn whose answer goes to the chat), **without letting it choose the chat**: the destination is a setting of the extension marked `chat = true` in its manifest, which the operator fills in with a path (`telegram_bot/12345`) or an interface id (its trainer). The extension names the setting; the Core reads what the operator wrote and delivers through the model's own `send_message`, so the file sandbox, history, aliases and voice conversion all apply. A manifest with a chat setting must declare the capability and the other way round. Rate-limited to 20 a minute per extension.
+
+**Location.** `core/extensions/{chats,manifest,runtime}.py`, `synth_sdk/runtime.py` (`ctx.chats`), `tests/test_extensions_chats.py`, `docs/plugin_platform/{extension_runtime,manifest_proposal}.rst`.
+
 ### feat(document_skill): the document skill is an extension
 
 `official/document_skill` reads a PDF or DOCX and splits it into chapters, as the in-tree plugin did, and is installed by default. The file the model names arrives as a *file input*: the Core checks the path with the outbound sandbox, copies the file into the extension's data directory and removes it afterwards, so the extension has no filesystem access of its own and the operator-chosen file area it was waiting for is not needed. An existing synth fetches it through the start-up migration unless the plugin was switched off. The in-tree plugin and its tests are removed.

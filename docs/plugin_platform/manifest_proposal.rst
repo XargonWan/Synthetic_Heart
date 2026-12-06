@@ -219,6 +219,14 @@ exists:
    sensitive = true
    label = "API token"
 
+   # A setting the operator fills in with a chat the extension may deliver to
+   # (needs the capability "chats.deliver", and the other way round).
+   [config.REPORT_TO]
+   type = "string"
+   chat = true
+   label = "Send the report to"
+   description = "telegram_bot/12345, or just telegram_bot for its trainer."
+
 Implemented in M1
 -----------------
 

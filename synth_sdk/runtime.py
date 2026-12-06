@@ -548,6 +548,40 @@ class Timezone(_Namespace):
         return str((await self._ctx.call("timezone.set", zone=zone))["zone"])
 
 
+class Chats(_Namespace):
+    """Delivering to a chat the operator named (capability ``chats.deliver``).
+
+    ``target`` is the key of one of your settings marked ``chat = true`` in the manifest: the
+    operator types the destination there (a path such as ``telegram_bot/12345``, or an
+    interface id for its trainer), so you can reach those chats and no other."""
+
+    async def send(
+        self,
+        target: str,
+        text: str = "",
+        *,
+        files: list[str] | None = None,
+        voice: bool = False,
+    ) -> bool:
+        """Send a message to that chat. ``files`` are paths inside your own data directory
+        (the Core copies them). ``voice`` sends the audio as a voice message. Returns
+        whether it was delivered: ``False`` when the operator left the setting empty."""
+        result = await self._ctx.call(
+            "chats.send", target=target, text=text, files=files or [], voice=voice
+        )
+        return bool(result["delivered"])
+
+    async def turn(
+        self, target: str, text: str, *, context: dict[str, Any] | None = None
+    ) -> bool:
+        """Ask the model, in the background, to tell that chat what ``text`` asks. Returns
+        whether it was queued: ``False`` when the operator left the setting empty."""
+        result = await self._ctx.call(
+            "chats.turn", target=target, text=text, context=context or {}
+        )
+        return bool(result["queued"])
+
+
 class CoreInfo(_Namespace):
     """Facts the Core shares about itself (capability ``core.info``)."""
 
@@ -1402,6 +1436,7 @@ class Context:
         self.core = CoreInfo(self)
         self.actions = Actions(self)
         self.timezone = Timezone(self)
+        self.chats = Chats(self)
         self.web = Web(self)
         self.endpoints = Endpoints(self)
         self.turns = Turns(self)
