@@ -11,6 +11,7 @@ installed. ``None`` when the length cannot be told: the caller then sends the fi
 
 from __future__ import annotations
 
+import array
 import shutil
 import struct
 import subprocess
@@ -95,3 +96,61 @@ def _probe_seconds(path: Path) -> float | None:
     if done.returncode != 0:
         return None
     return float(done.stdout.decode().strip() or 0) or None
+
+
+WAVEFORM_BARS = 64
+_WAVEFORM_RATE = 8_000  # samples a second the loudness is read at
+_WAVEFORM_MAX_SECONDS = 600
+_WAVEFORM_TIMEOUT_SEC = 30
+
+
+def waveform(path: Path | str, bars: int = WAVEFORM_BARS) -> list[int] | None:
+    """The loudness of the audio file along its length: ``bars`` values from 0 to 255 (the
+    loudest stretch is 255), or ``None`` when the file cannot be read.
+
+    Voice-message players draw it (Discord asks for one with every voice message). It is
+    decoded with ``ffmpeg`` to mono 16-bit samples, so any format it reads works; ``None`` when
+    it is not installed."""
+    tool = shutil.which("ffmpeg")
+    if tool is None or bars < 1:
+        return None
+    try:
+        done = subprocess.run(
+            [
+                tool,
+                "-v",
+                "error",
+                "-t",
+                str(_WAVEFORM_MAX_SECONDS),
+                "-i",
+                str(path),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                str(_WAVEFORM_RATE),
+                "-f",
+                "s16le",
+                "-",
+            ],
+            capture_output=True,
+            timeout=_WAVEFORM_TIMEOUT_SEC,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    samples = array.array("h")
+    if done.returncode != 0 or len(done.stdout) < 2:
+        return None
+    samples.frombytes(done.stdout[: len(done.stdout) // 2 * 2])
+    if not samples:
+        return None
+    size = max(1, len(samples) // bars)
+    peaks = [
+        max(abs(v) for v in samples[i * size : (i + 1) * size] or [0])
+        for i in range(bars)
+    ]
+    loudest = max(peaks)
+    if loudest == 0:
+        return [0] * bars
+    return [round(peak * 255 / loudest) for peak in peaks]

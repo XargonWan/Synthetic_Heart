@@ -399,6 +399,8 @@ class TestStageOutbound:
         )
         try:
             assert staged.items[0]["duration"] == 2.0
+            assert len(staged.items[0]["waveform"]) == 64  # the Core draws it once
+            assert "waveform" not in staged.items[1]
             assert "duration" not in staged.items[1]  # unreadable: no length, no error
             assert "duration" not in staged.items[2]
         finally:

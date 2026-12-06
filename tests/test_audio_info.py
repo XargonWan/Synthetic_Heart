@@ -67,3 +67,37 @@ def test_a_file_that_is_not_what_its_name_says_is_unknown(tmp_path: Path) -> Non
 
 def test_an_empty_clip_has_no_length(tmp_path: Path) -> None:
     assert duration_seconds(make_wav(tmp_path / "e.wav", 0.0)) is None
+
+
+@pytest.mark.skipif(FFMPEG is None, reason="ffmpeg is not installed")
+class TestWaveform:
+    def test_it_follows_the_loudness_along_the_clip(self, tmp_path: Path) -> None:
+        from core.audio_info import waveform
+
+        # One second of silence, then one of a loud tone.
+        rate = 8_000
+        path = tmp_path / "w.wav"
+        with wave.open(str(path), "wb") as clip:
+            clip.setnchannels(1)
+            clip.setsampwidth(2)
+            clip.setframerate(rate)
+            quiet = b"\x00\x00" * rate
+            loud = b"\xff\x3f\x01\xc0" * (rate // 2)
+            clip.writeframes(quiet + loud)
+        bars = waveform(path, 8)
+        assert bars is not None and len(bars) == 8
+        assert max(bars) == 255
+        assert bars[0] == 0 and bars[-1] == 255  # silent first, loud last
+        assert all(0 <= v <= 255 for v in bars)
+
+    def test_silence_is_all_zeros_not_an_error(self, tmp_path: Path) -> None:
+        from core.audio_info import waveform
+
+        assert waveform(make_wav(tmp_path / "s.wav", 1.0), 4) == [0, 0, 0, 0]
+
+    def test_a_file_that_is_not_audio_has_none(self, tmp_path: Path) -> None:
+        from core.audio_info import waveform
+
+        (tmp_path / "x.wav").write_bytes(b"not audio" * 10)
+        assert waveform(tmp_path / "x.wav") is None
+        assert waveform(tmp_path / "missing.ogg") is None

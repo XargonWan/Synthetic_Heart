@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from core.audio_info import duration_seconds
+from core.audio_info import duration_seconds, waveform
 from core.extensions.gateway import extension_slug
 from core.extensions.sandbox import prepare_data_dir
 
@@ -400,6 +400,9 @@ class MediaBridge:
                     length = duration_seconds(source)
                     if length is not None:
                         item["duration"] = length
+                        bars = waveform(source)
+                        if bars:
+                            item["waveform"] = bars
                 staged.items.append(item)
         except BaseException:
             staged.cleanup()
