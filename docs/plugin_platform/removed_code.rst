@@ -28,7 +28,8 @@ repository as it was deployed.
      - ``plugins_dev/`` (``gasmask``, ``reddit_plugin``, ``terminal``, an example) and
        ``interface_dev/`` (``reddit_interface``, ``x_interface``, an example, a minimal
        Minecraft bridge) and ``plugins/terminal_deprecated.py``
-     - Nothing in the Core: experiments live in an extension (``synth-ext`` develop folder).
+     - Nothing: they were experiments and none was ported. To work on one, make it an extension
+       (the template branch of the official plugins repository) starting from the old file.
    * - ``2955a5f6``
      - ``core/live_session_manager.py``, ``plugins/live_engines/gemini.py``, ``engines/live/``
      - ``official/gemini_live`` in the Raine repository and the Core's ``LiveCallBridge``. Not
@@ -39,7 +40,7 @@ repository as it was deployed.
        ``openrouter``, ``xai_grok`` and ``dev/``; ``agent``) and their four test files
      - External endpoints (:doc:`../llm_engines`). Keys and options migrate at start-up
        (``core/migrations_llm_engines.py``).
-   * - the commit after them
+   * - ``71584d37``
      - ``register_default_engines`` (engine auto-discovery) and the dev-components switch
        (``enable_dev_components``, ``docs/dev_components.rst``)
      - Nothing: there is nothing left to discover.
