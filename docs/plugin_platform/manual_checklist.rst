@@ -311,11 +311,10 @@ Publication
 Decisions still open (not tests)
 --------------------------------
 
-#. Legacy ``engines/external_engines/*`` (Anthropic, Gemini, OpenAI-style, OpenRouter, xAI)
-   overlap the endpoint presets and are used by nothing new: retire them, engine by engine.
-#. The in-tree Gemini Live manager (``core/live_session_manager.py``,
-   ``plugins/live_engines/gemini.py``, ``engines/live/``) is uncalled; delete it, in a commit
-   of its own, **after** the Gemini Live run above passes.
+#. The legacy ``engines/external_engines/*`` and the in-tree Gemini Live manager are **deleted**
+   (:doc:`removed_code`). Check one real turn through the endpoint of each provider you use
+   (OpenRouter, Gemini, Anthropic, xAI, an OpenAI-style one), named like the old engine after
+   the start-up migration, and a Gemini Live call through the extension.
 #. The OpenAI-compatible, Gemini, Anthropic and ``custom`` endpoint protocols stay in the
    Core on purpose; the prompt and tool renderers and the cortex bridge are built around
    them.

@@ -26,18 +26,16 @@ needs first. Status as of 2026-11-28.
        reconnection with session resumption and go-away, manual speech detection. The Core's
        ``LiveCallBridge`` holds the call, and ``memory_search`` and ``chat_history_cache``
        already talk to it. **Nothing has been run against the real Gemini Live API**: the
-       engine is tested against a fake connection only. The in-tree manager
-       (``core/live_session_manager.py``, 2,000 lines) is still there, with
-       ``plugins/live_engines/gemini.py`` and ``engines/live/``: nothing calls it any more.
+       engine is tested against a fake connection only. The in-tree manager is gone
+       (:doc:`removed_code`), so a Live call exists **only** through the extension.
      - A run by hand against Gemini with a test key (a call that hears, answers, calls a
-       tool, is interrupted, survives the ten-minute reconnect), then delete the in-tree
-       manager in a commit of its own (see ``CLAUDE.md``: leave the hash where the code
-       was). The settings migration is done (``core/extensions/legacy.py``): the extension is
-       fetched, with ``GEMINI_API_KEY`` and the ``LIVE_*`` options, only when a Live engine was
-       **chosen** (``LIVE_CORTEX``), because the key alone also serves the LLM engines. Not carried over from
-       the old manager: syncing the chat into the model while a call runs (only new
-       messages are forwarded), deferring context while the *interface* is still playing
-       (only while the model is still generating), the avatar's mouth.
+       tool, is interrupted, survives the ten-minute reconnect). The settings migration is done
+       (``core/extensions/legacy.py``): the extension is fetched, with ``GEMINI_API_KEY`` and the
+       ``LIVE_*`` options, only when a Live engine was **chosen** (``LIVE_CORTEX``), because the
+       key alone also serves the LLM engines. Not carried over from the old manager: syncing the
+       chat into the model while a call runs (only new messages are forwarded), deferring
+       context while the *interface* is still playing (only while the model is still
+       generating), the avatar's mouth.
    * - Rift Vessel adapters (M8b)
      - The connector API and the Karada API for extensions exist (``provides.vessels``,
        ``karada.subscribe``/``karada.presence``). Reading RetroXR for the move found what is
@@ -60,12 +58,9 @@ needs first. Status as of 2026-11-28.
      - Split the logical state (animation, expression, audio, presence) from renderer
        data, then rename the payload types once, with a data-free migration.
    * - ``engines/external_engines/*``
-     - Anthropic, Gemini, OpenAI-style, OpenRouter and xAI engines overlap the endpoint
-       presets and are used by Discord.
-     - Audited on 2026-12-01 (:doc:`legacy_engines_audit`). The gaps are closed (Gemini search
-       grounding, request headers; OpenRouter's scope routes are dropped) and the keys and options
-       migrate to endpoints named like the engines at start-up. Left: one real turn per provider,
-       re-aiming four test files, then the deletion in a commit of its own.
+     - **Removed** (:doc:`removed_code`): the endpoint system serves the same providers.
+     - One real turn per provider through the endpoint of the same name, which the start-up
+       migration creates from the old keys (:doc:`legacy_engines_audit`).
    * - OpenAI, Gemini, Anthropic, ``custom`` protocols
      - Deliberately kept in the Core: the prompt and tool renderers and the cortex bridge
        are built around them.

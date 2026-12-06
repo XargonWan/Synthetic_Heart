@@ -1,0 +1,45 @@
+Removed code
+============
+
+Code that left the Core because an extension or the endpoint system replaced it. Each
+deletion is a commit of its own (hash below); to read a file again:
+``git log --diff-filter=D -- <path>`` finds the commit that removed it, and
+``git show <hash>^:<path>`` prints it. All of it is also in the ``develop`` branch of the
+repository as it was deployed.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 14 38 48
+
+   * - Commit
+     - Removed
+     - Replaced by
+   * - ``9f1166e4``
+     - ``plugins/home_assistant``, ``plugins/agpeer`` and ``tests/test_agpeer_plugin.py``
+     - ``scarlet-raine/home_assistant`` and ``scarlet-raine/agpeer`` in the Raine plugins
+       repository. Not carried: ``hass_image_edit`` and the notification picture (they need a
+       file input that reads a file from the Core).
+   * - ``f49f9102``
+     - ``plugins/vox_engines/http.py`` (the HTTP voice engine, ``HTTP_TTS_*``)
+     - The *custom* endpoint (``LegacyHttpTTSAdapter``) for the ``{text, voice_wav}`` payload
+       and ``official/protocol_fish`` for Fish Audio. No migration: the rows
+       ``HTTP_TTS_*`` stay in ``config`` unused.
+   * - ``7e3c44c4``
+     - ``plugins_dev/`` (``gasmask``, ``reddit_plugin``, ``terminal``, an example) and
+       ``interface_dev/`` (``reddit_interface``, ``x_interface``, an example, a minimal
+       Minecraft bridge) and ``plugins/terminal_deprecated.py``
+     - Nothing in the Core: experiments live in an extension (``synth-ext`` develop folder).
+   * - ``2955a5f6``
+     - ``core/live_session_manager.py``, ``plugins/live_engines/gemini.py``, ``engines/live/``
+     - ``official/gemini_live`` in the Raine repository and the Core's ``LiveCallBridge``. Not
+       carried: syncing the chat into the model while a call runs, deferring context while the
+       interface is still playing, the avatar's mouth.
+   * - ``86d6abd8``
+     - ``engines/`` (``external_engines``: ``anthropic``, ``gemini_api``, ``openapi``,
+       ``openrouter``, ``xai_grok`` and ``dev/``; ``agent``) and their four test files
+     - External endpoints (:doc:`../llm_engines`). Keys and options migrate at start-up
+       (``core/migrations_llm_engines.py``).
+   * - the commit after them
+     - ``register_default_engines`` (engine auto-discovery) and the dev-components switch
+       (``enable_dev_components``, ``docs/dev_components.rst``)
+     - Nothing: there is nothing left to discover.

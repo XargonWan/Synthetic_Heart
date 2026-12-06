@@ -59,7 +59,6 @@ getting started.
    chat_instructions
    compose_env_vars
    COMPONENT_DEVELOPMENT_GUIDE
-   dev_components
    api_endpoints
    logging
    statistics
