@@ -89,7 +89,13 @@ async def test_a_malformed_loader_result_is_sanitised(
     env: tuple[Env, dict[str, Any]],
 ) -> None:
     e, state = env
-    state.update(synth_name=None, capabilities="nope", in_container=0)
+    state.update(
+        synth_name=None,
+        capabilities="nope",
+        in_container=0,
+        location=None,
+        time_zone=None,
+    )
     client = await connect(e, CAP_INFO)
     assert await client.call("core.info") == {
         "synth_name": "",
