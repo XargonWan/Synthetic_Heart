@@ -56,3 +56,8 @@ repository as it was deployed.
        deleted at start-up (``migrate_weather_events``); the settings move through
        ``core/extensions/legacy.py``. Not carried: ``/api/weather/current`` (nothing in the WebUI
        read it).
+   * - ``f2cee45d``
+     - ``plugins/pdf_voice`` (``pdf_to_voice``, ``PDFVOICE_*``) and its tests
+     - ``official/document_skill`` plus ``send_as_voice`` (its guide says how to read a
+       document aloud). The ``PDFVOICE_*`` rows stay in ``config`` unused. Not carried:
+       splitting on the PDF's bookmarks, chunking by size, playing on the avatar.

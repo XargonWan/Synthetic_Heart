@@ -124,10 +124,9 @@ setting), ``extensions.list``.
 Order that costs least
 ----------------------
 
-#. Done: ``home_assistant`` and ``agpeer``. Next: *file inputs* for actions and delivery of a
-   file to a path (``pdf_voice``); *file inputs* are built (``document_skill`` and Home
-   Assistant's two missing pieces can use them); the
-   HTTP voice engine is retired, not ported.
+#. Done: ``home_assistant`` and ``agpeer``; *file inputs* are built (``document_skill`` and Home
+   Assistant's two missing pieces can use them); the HTTP voice engine and ``pdf_voice`` are
+   retired, not ported.
 #. ``web_search`` (one extension) after the cortex-as-text-processor call.
 #. Done: ``weather_plugin`` (needed ``core.info`` and ``chats.deliver``).
 #. ``document_skill`` after an operator-chosen file area; ``blocklist`` after a pre-queue hook;

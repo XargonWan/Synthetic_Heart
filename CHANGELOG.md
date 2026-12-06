@@ -4,6 +4,12 @@ An extension that is not an interface (a weather report, a web search, a documen
 
 **Location.** `core/extensions/{chats,manifest,runtime}.py`, `synth_sdk/runtime.py` (`ctx.chats`), `tests/test_extensions_chats.py`, `docs/plugin_platform/{extension_runtime,manifest_proposal}.rst`.
 
+### chore(plugins): pdf_voice is retired
+
+`plugins/pdf_voice` (`pdf_to_voice`, `PDFVOICE_*`) is gone (`f2cee45d`). Reading a document aloud is `official/document_skill` (the chapters) plus the model's own `send_message` with `send_as_voice` (the Core makes the speech and sends it as a voice message to any chat). Not carried: splitting on the PDF's bookmarks, chunking by size, playing the clips on the avatar. The `PDFVOICE_*` settings stay in the table, unused.
+
+**Location.** `tests/test_authorship.py`, `docs/plugin_platform/{extraction_needs,removed_code}.rst`, the official `document_skill` guide.
+
 ### feat(weather): the weather is an extension
 
 `official/weather` puts the weather of the synth's place (`core.info`: the place and the time zone) in every prompt, from wttr.in, keeping the last good reading when the service fails, and can ask the model for a daily update to the chat the operator named in its `chat = true` setting (`WEATHER_DAILY_REPORT_TO`: a path or an interface id; the extension reaches no other chat). It keeps its own clock and the date it last sent in its storage, and sends up to two hours late (after a restart), never later. The in-tree `weather_plugin` is gone (`62c149b6`), with `/api/weather/current` (nothing read it), the Core's special case for it in `action_parser`, the event plugin's "self-managed owners" filter and the two `created_by` helpers in `core/db.py`. An existing synth gets the extension fetched at start-up with its settings (`WEATHER_DAILY_REPORT_INTERFACE` becomes the chat setting), unless the plugin was off, and the plugin's scheduled daily event is deleted (`migrate_weather_events`).

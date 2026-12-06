@@ -60,11 +60,9 @@ def test_duplicates_are_listed_once() -> None:
 
 def test_the_shipped_plugins_name_their_authors() -> None:
     from plugins.live_base import LiveEngineBase
-    from plugins.pdf_voice.pdf_voice import PDFVoicePlugin
     from plugins.soul_plugin.soul_plugin import SoulPlugin
     from plugins.vox_plugin.vox_plugin import VoxPlugin
 
-    for cls in (LiveEngineBase, PDFVoicePlugin):
-        assert authors_of(cls) == ["Scarlet-Raine"], cls
+    assert authors_of(LiveEngineBase) == ["Scarlet-Raine"]
     assert authors_of(SoulPlugin) == ["XargonWan", "Scarlet-Raine"]
     assert authors_of(VoxPlugin) == ["XargonWan"]
