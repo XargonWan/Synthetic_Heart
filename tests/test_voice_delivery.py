@@ -148,3 +148,90 @@ class TestMediaExtensions:
         manifest = parse_manifest_text(self.BASE + 'media_extensions = ["pdf"]\n')
         ctx = SimpleNamespace(manifest=manifest)
         assert _traits_for(ctx, "chatty").media_extensions == ("pdf",)  # type: ignore[arg-type]
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
+class TestVoiceMediaThroughSendMessage:
+    """Audio sent *as a voice message* becomes the chat's voice format; audio sent as a file
+    (a track a person asked for) is left as it is."""
+
+    @pytest.fixture(autouse=True)
+    def declared(self) -> Any:
+        it.clear_declared_traits()
+        it.register_traits("voicechat", it.InterfaceTraits(voice_format="ogg_opus"))
+        yield
+        it.clear_declared_traits()
+
+    class Iface:
+        def __init__(self) -> None:
+            self.sent: list[dict[str, Any]] = []
+            self.existed: list[bool] = []
+
+        def send_message(
+            self, payload: dict[str, Any], original_message: Any = None
+        ) -> bool:
+            self.sent.append(dict(payload))
+            self.existed.append(all(Path(p).exists() for p in payload.get("media", [])))
+            return True
+
+        def send_file(self, payload: Any) -> bool:
+            return True
+
+        def send_voice(self, payload: Any) -> bool:
+            return True
+
+    async def send(
+        self, monkeypatch: Any, tmp_path: Path, payload: dict[str, Any]
+    ) -> Iface:
+        import core.action_parser as ap
+        import core.core_initializer as ci
+
+        iface = self.Iface()
+        monkeypatch.setitem(ci.INTERFACE_REGISTRY, "voicechat", iface)
+        await ap._dispatch_send_message(
+            {
+                "type": "send_message",
+                "payload": {"interface_path": "voicechat/1", **payload},
+            },
+            context={},
+            bot=None,
+            original_message=None,
+        )
+        return iface
+
+    @pytest.mark.asyncio
+    async def test_audio_sent_as_a_voice_message_is_converted_and_cleaned_up(
+        self, monkeypatch: Any, tmp_path: Path
+    ) -> None:
+        clip = wav(tmp_path / "track.wav")
+        iface = await self.send(
+            monkeypatch, tmp_path, {"media": str(clip), "send_as_voice": True}
+        )
+        [sent] = iface.sent
+        assert sent["media"] == [str(tmp_path / "track.ogg")] and iface.existed == [
+            True
+        ]
+        assert not (tmp_path / "track.ogg").exists()  # the temporary copy is gone
+        assert clip.exists()  # the original is never touched
+
+    @pytest.mark.asyncio
+    async def test_audio_sent_as_a_file_is_not_turned_into_a_voice_message(
+        self, monkeypatch: Any, tmp_path: Path
+    ) -> None:
+        track = tmp_path / "song.mp3"
+        track.write_bytes(b"ID3 a track somebody asked for")
+        iface = await self.send(monkeypatch, tmp_path, {"media": [str(track)]})
+        [sent] = iface.sent
+        assert sent["media"] == [str(track)] and not sent.get("send_as_voice")
+        assert list(tmp_path.glob("*.ogg")) == []
+
+    @pytest.mark.asyncio
+    async def test_a_file_that_is_not_audio_is_left_alone_even_in_a_voice_message(
+        self, monkeypatch: Any, tmp_path: Path
+    ) -> None:
+        doc = tmp_path / "notes.pdf"
+        doc.write_bytes(b"%PDF-1.4")
+        iface = await self.send(
+            monkeypatch, tmp_path, {"media": [str(doc)], "send_as_voice": True}
+        )
+        assert iface.sent[0]["media"] == [str(doc)]

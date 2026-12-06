@@ -1503,6 +1503,21 @@ async def _dispatch_send_message(
         )
         return {"ok": True, "delivered": False, "capability_drops": drops}
 
+    # A voice message goes out in the audio format the chat takes as one (an Ogg/Opus
+    # clip for Telegram): the Core owns the file, the interface only sends it. Without the
+    # flag an audio file is a file and is not touched.
+    _voice_temp_files: list = []
+    if payload.get("send_as_voice") and payload.get("media"):
+        try:
+            from core.message_registry import media_paths
+            from core.voice_delivery import prepare_voice_media
+
+            payload["media"], _voice_temp_files = await prepare_voice_media(
+                iface_name, media_paths(payload)
+            )
+        except Exception as e:
+            log_warning(f"[action_parser] voice media conversion failed: {e!r}")
+
     log_info(f"[action_parser] ✉️ Dispatching send_message to interface '{iface_name}'")
     try:
         result = interface.send_message(payload, original_message=original_message)
@@ -1518,6 +1533,9 @@ async def _dispatch_send_message(
             f"{iface_name}: {repr(e)}"
         )
         return {"ok": False, "error": str(e)}
+    finally:
+        for _temp in _voice_temp_files:
+            _temp.unlink(missing_ok=True)
 
 
 async def _handle_plugin_action(

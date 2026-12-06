@@ -147,7 +147,7 @@ def _interface_supports_feature(interface: Any, feature: str) -> bool:
         return True
 
 
-def _media_paths(payload: Dict[str, Any]) -> List[str]:
+def media_paths(payload: Dict[str, Any]) -> List[str]:
     raw = payload.get("media")
     if isinstance(raw, str):
         return [raw] if raw else []
@@ -169,7 +169,7 @@ def split_media(
     """
     from core.interface_traits import traits_for
 
-    paths = _media_paths(payload)
+    paths = media_paths(payload)
     accepted = traits_for(interface_name).media_extensions
     if not accepted or payload.get("send_as_voice"):
         return paths, []
@@ -230,6 +230,7 @@ __all__ = [
     "SEND_MESSAGE_OPTIONAL_FIELDS",
     "SEND_MESSAGE_REQUIRED_FIELDS",
     "get_active_destinations",
+    "media_paths",
     "get_send_message_schema",
     "is_message_action",
     "resolve_capability_drops",

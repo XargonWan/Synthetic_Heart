@@ -15,6 +15,7 @@ original clip is sent as it is, as it was before.
 from __future__ import annotations
 
 import asyncio
+import mimetypes
 import shutil
 import subprocess
 from pathlib import Path
@@ -103,3 +104,30 @@ async def send_speech(
         if converted is not None:
             log_debug(f"[voice_delivery] sent {converted.name} to {interface_path}")
             converted.unlink(missing_ok=True)
+
+
+async def prepare_voice_media(
+    interface_name: str, media: list[str]
+) -> tuple[list[str], list[Path]]:
+    """The attachments of a message sent **as a voice message**, with each audio file in the
+    format the chat takes as one.
+
+    Only an audio file is converted, and only because the message says it is a voice message
+    (``send_as_voice``): the caller asks for this only then, so a track a person asked for
+    (an mp3) is never turned into one. Anything that is not audio, or that cannot be
+    converted, goes as it is. Returns the paths to send and the temporary files made, which
+    the caller removes once the message is delivered.
+    """
+    paths: list[str] = []
+    made: list[Path] = []
+    for raw in media:
+        mime = mimetypes.guess_type(str(raw))[0] or ""
+        converted = (
+            await convert_for(interface_name, Path(raw))
+            if mime.startswith("audio/")
+            else None
+        )
+        if converted is not None:
+            made.append(converted)
+        paths.append(str(converted or raw))
+    return paths, made
