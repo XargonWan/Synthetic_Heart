@@ -39,6 +39,8 @@ from core.extensions.actions import ActionHost, register_action_api
 from core.extensions.chats import ChatsPort, register_chats_api
 from core.extensions.timezone import TimezonePort, register_timezone_api
 from core.extensions.karada import KaradaHost, register_karada_api
+from core.extensions.goals import CoreGoalsPort, register_goals_api
+from core.extensions.vessel_records import CoreRecordStore, register_vessel_records_api
 from core.extensions.vessels import VesselHost, attach_vessels, register_vessel_api
 from core.extensions.voice import VoicePort, register_voice_api
 from core.extensions.web import WebSocketHub, register_web_api
@@ -202,7 +204,9 @@ class ExtensionRuntime:
         if live_host is not None:
             register_live_api(self.gateway, live_host)
         if vessel_host is not None:
-            register_vessel_api(self.gateway)
+            register_vessel_api(self.gateway, vessel_host)
+            register_goals_api(self.gateway, CoreGoalsPort())
+            register_vessel_records_api(self.gateway, CoreRecordStore())
             attach_vessels(self.gateway, vessel_host, warn=self._warn)
         self.supervisor = Supervisor(
             self.launcher,

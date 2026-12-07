@@ -21,12 +21,24 @@ The Vessel calls a connector in two ways, and a remote one has to answer both:
 What the extension sends the Core: ``vessel.perceive`` (an event of its world) and
 ``vessel.state`` (the snapshot). Both are accepted only for a connector the extension
 declared, and perception only while the Vessel has the connector connected.
+
+A world that opens the door from its side (a game client that connects to the synth, as
+RetroXR's mod does) asks the Vessel to let her in: ``vessel.enter`` runs the same path as
+the Vessel's own ``vessel_connect`` (session, perception callback, the call to the
+connector's ``connect``) and returns the session id; ``vessel.leave`` ends it on purpose
+(a goodbye, which writes the recap once). A socket that merely drops is *not* a leave: the
+connector reports ``is_connected: false`` in its snapshot and the Vessel keeps the session
+for its disconnect grace, as it does for any connector. ``vessel.describe_body`` describes
+her body for a world that draws it (model, animations of her skin) and ``vessel.busy``
+reports how long a verb kept the body busy, for the Vessel's pacing statistics. The Core
+also records ``vessel.verb.*`` itself around every action it sends.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import Callable
 from typing import Any, Protocol
 
@@ -45,10 +57,13 @@ TIMEOUTS = {
     "act": 130.0,
     "act_deliberate": 130.0,
     "motor_step": 20.0,
-    "lookup_knowledge": 40.0,
+    "inspect": 20.0,
+    "subject_terms": 10.0,
     "get_embodiment_assets": 60.0,
 }
 DEFAULT_TIMEOUT = 30.0
+#: How many rows of a visit's log one call returns.
+MAX_ACTIVITY_ROWS = 2000
 #: The questions the Vessel may ask a remote connector (``vessel.call``).
 CALLABLE_METHODS = frozenset(
     {
@@ -59,7 +74,8 @@ CALLABLE_METHODS = frozenset(
         "get_embodiment_assets",
         "idle_intention",
         "get_world_state",
-        "lookup_knowledge",
+        "subject_terms",
+        "inspect",
         "motor_step",
         "evaluate_goal_completion",
         "evaluate_goal_completion_from_history",
@@ -85,9 +101,12 @@ STATE_KEYS = frozenset(
         "idle_busy",
         "idle_ready_since",
         "idle_journal",
+        "idle_settled_since",
+        "idle_act_starts",
+        "body",
         "capabilities",
         "world_actions",
-        "knowledge_sources",
+        "world_card",
         "uses_idle_beat",
         "core_verbs",
         "core_verb_descriptions",
@@ -108,6 +127,36 @@ class VesselHost(Protocol):
 
     def unregister(self, name: str) -> None: ...
 
+    async def enter(self, name: str) -> dict[str, Any]:
+        """Let the synth into the world ``name``: ``{"ok", "detail", "session_id"}``."""
+        ...
+
+    async def leave(self, name: str) -> dict[str, Any]:
+        """End the visit to ``name`` on purpose: ``{"ok", "detail"}``."""
+        ...
+
+    async def describe_body(
+        self, wanted_animations: list[str] | None
+    ) -> dict[str, Any]:
+        """Her body as a world draws it (model, the animations asked for, what is missing)."""
+        ...
+
+    async def forget_chat(self, name: str, world: str | None) -> bool:
+        """Clear the chat the Vessel remembers for the world ``name`` (True: something went)."""
+        ...
+
+    async def activity(self, name: str, session_id: str) -> list[dict[str, Any]]:
+        """The rows the Vessel logged for a visit to the world ``name``, oldest first."""
+        ...
+
+    def supersede_beats(self, name: str, world: str | None) -> None:
+        """Drop the autonomous beats of the world ``name`` that are still waiting."""
+        ...
+
+    def settings(self) -> dict[str, Any]:
+        """The Vessel's own tunables (``VESSEL_*``): what any world's connector may follow."""
+        ...
+
 
 def connector_class() -> type:
     """The proxy class. Built here so importing this module needs no Vessel code."""
@@ -123,6 +172,7 @@ def connector_class() -> type:
 
         def __init__(self, session: Session, spec: VesselProvision) -> None:
             self._session, self._spec = session, spec
+            self._spec_network: tuple[str, ...] = session.manifest.permissions.network
             self.display_name = spec.label or spec.name
             self.remembers_chat = spec.remembers_chat
             self.last_error = None
@@ -222,21 +272,41 @@ def connector_class() -> type:
 
         # ----------------------------------------------------------- the body
 
-        async def act(self, action: str, payload: dict[str, Any]) -> Any:
+        async def _act_timed(
+            self, method: str, action: str, payload: dict[str, Any]
+        ) -> Any:
+            """Ask the extension to act and record how it went (``vessel.verb.*``).
+
+            Recorded here, on the Core's side of the call, so the series do not depend on an
+            adapter keeping them and are the same for every world.
+            """
+            from core import stats_registry as stats
+
+            started = time.monotonic()
             try:
-                result = await self._ask("act", {"action": action, "payload": payload})
+                raw = await self._ask(method, {"action": action, "payload": payload})
             except RpcError as exc:
+                stats.incr(
+                    "vessel.verb.timeout"
+                    if exc.code == ErrorCode.TIMEOUT
+                    else "vessel.verb.failed",
+                    verb=action,
+                )
                 return VesselActionResult(ok=False, detail=str(exc))
-            return _action_result(result, VesselActionResult)
+            result = _action_result(raw, VesselActionResult)
+            stats.observe(
+                "vessel.verb.seconds", time.monotonic() - started, verb=action
+            )
+            stats.incr(
+                "vessel.verb.ok" if result.ok else "vessel.verb.failed", verb=action
+            )
+            return result
+
+        async def act(self, action: str, payload: dict[str, Any]) -> Any:
+            return await self._act_timed("act", action, payload)
 
         async def act_deliberate(self, action: str, payload: dict[str, Any]) -> Any:
-            try:
-                result = await self._ask(
-                    "act_deliberate", {"action": action, "payload": payload}
-                )
-            except RpcError as exc:
-                return VesselActionResult(ok=False, detail=str(exc))
-            return _action_result(result, VesselActionResult)
+            return await self._act_timed("act_deliberate", action, payload)
 
         async def get_embodiment_assets(
             self, wanted_animations: list[str] | None = None
@@ -282,6 +352,44 @@ def connector_class() -> type:
                 )
             ]
 
+        def idle_settled_since(self) -> float:
+            value = self._mirrored("idle_settled_since", 0.0)
+            return float(value) if isinstance(value, (int, float)) else 0.0
+
+        def idle_act_starts(self) -> list[float]:
+            return [
+                float(t)
+                for t in self._mirrored("idle_act_starts", [])
+                if isinstance(t, (int, float))
+            ]
+
+        def idle_body_eta(self) -> float | None:
+            """Seconds until her body is done with what it is doing: 0.0 when it is, an
+            estimate from how long the last such verbs took, ``None`` when that is not
+            known. A body "busy" for over a minute is taken as stuck (0.0), so a flag that
+            never clears cannot freeze the beat. The extension reports the facts
+            (``body``: ``settled``, ``busy_since``, ``last_verb``, on the same monotonic
+            clock); the estimate is the Core's, from its own statistics."""
+            body = self._mirrored("body", None)
+            if not isinstance(body, dict) or body.get("settled", True):
+                return 0.0
+            from core import stats_registry as stats
+            from core.vessel_beat import BODY_BUSY_MAX_SEC
+
+            since = body.get("busy_since")
+            now = time.monotonic()
+            busy_for = now - float(since) if isinstance(since, (int, float)) else 0.0
+            if busy_for > BODY_BUSY_MAX_SEC:
+                return 0.0
+            seen = stats.get_stats().timing(
+                "body.busy_seconds",
+                max_age=3600.0,
+                verb=str(body.get("last_verb") or "none"),
+            )
+            if seen["count"] < 3:
+                return None
+            return max(0.0, float(seen["p50"]) - busy_for)
+
         def set_explore_budget(self, seconds: float) -> None:
             try:
                 asyncio.get_running_loop().create_task(
@@ -312,12 +420,31 @@ def connector_class() -> type:
         def get_world_actions(self) -> dict[str, dict[str, Any]]:
             return dict(self._mirrored("world_actions", {}))
 
-        def get_knowledge_sources(self) -> list[dict[str, Any]]:
-            return [dict(s) for s in self._mirrored("knowledge_sources", [])]
+        def describe_world(self) -> Any:
+            """The card the extension pushed (``None`` until it has: nothing to consult)."""
+            return self._mirrored("world_card", None)
 
-        def get_knowledge_wiki_sources(self) -> list[Any]:
-            # The extension looks things up itself (``lookup_knowledge``).
-            return []
+        @property
+        def knowledge_hosts(self) -> set[str]:
+            """The hosts the extension's manifest declares (``permissions.network``), the only
+            ones the Vessel reaches for it when it consults the wikis the card names."""
+            return {
+                item.rsplit(":", 1)[0].lower()
+                for item in self._spec_network
+                if item.endswith(":443")
+            }
+
+        async def subject_terms(self, subject: Any) -> list[str]:
+            result = await self._answer(
+                "subject_terms", {"subject": _subject_dict(subject)}, []
+            )
+            return [str(t) for t in result or [] if str(t).strip()]
+
+        async def inspect(self, subject: Any) -> dict[str, Any] | None:
+            result = await self._answer(
+                "inspect", {"subject": _subject_dict(subject)}, None
+            )
+            return dict(result) if isinstance(result, dict) else None
 
         def get_progression_stage(self) -> dict[str, Any] | None:
             value = self._mirrored("progression_stage", None)
@@ -326,14 +453,6 @@ def connector_class() -> type:
         def get_progression_context(self) -> list[str] | None:
             value = self._mirrored("progression_context", None)
             return [str(v) for v in value] if isinstance(value, list) else None
-
-        async def lookup_knowledge(
-            self, query: str, limit: int = 3, **kwargs: Any
-        ) -> list[dict[str, Any]]:
-            result = await self._answer(
-                "lookup_knowledge", {"query": query, "limit": limit}, []
-            )
-            return [dict(r) for r in result or [] if isinstance(r, dict)]
 
         # ----------------------------------------------------- goals and quests
 
@@ -422,6 +541,11 @@ def connector_class() -> type:
     return RemoteVesselConnector
 
 
+def _subject_dict(subject: Any) -> dict[str, Any]:
+    to_dict = getattr(subject, "to_dict", None)
+    return dict(to_dict()) if callable(to_dict) else dict(subject)
+
+
 def _action_result(raw: Any, cls: Any) -> Any:
     if isinstance(raw, dict):
         return cls(
@@ -436,8 +560,8 @@ def _owned(session: Session) -> dict[str, Any]:
     return session.state.setdefault("vessels", {})
 
 
-def register_vessel_api(gateway: Gateway) -> None:
-    """Register ``vessel.perceive`` and ``vessel.state`` on the gateway."""
+def register_vessel_api(gateway: Gateway, host: VesselHost | None = None) -> None:
+    """Register the ``vessel.*`` methods on the gateway (``host`` serves enter/leave/body)."""
 
     def connector(ctx: CallContext, name: str) -> Any:
         found = _owned(ctx.session).get(name)
@@ -473,6 +597,146 @@ def register_vessel_api(gateway: Gateway) -> None:
         remote.apply_state(snapshot)
         return {"keys": sorted(k for k in snapshot if k in STATE_KEYS)}
 
+    def need_host() -> VesselHost:
+        if host is None:
+            raise RpcError(ErrorCode.UNAVAILABLE, "the Vessel is not running")
+        return host
+
+    async def enter(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        connector(ctx, args["name"])
+        result = await need_host().enter(args["name"])
+        gateway.record(
+            ctx.extension_id, "vessel", "enter", f"{args['name']} ok={result.get('ok')}"
+        )
+        return result
+
+    async def leave(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        connector(ctx, args["name"])
+        return await need_host().leave(args["name"])
+
+    async def describe_body(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        connector(ctx, args["name"])
+        wanted = args.get("wanted_animations")
+        names: list[str] | None = (
+            [str(n)[:80] for n in wanted[:200]] if isinstance(wanted, list) else None
+        )
+        return await need_host().describe_body(names)
+
+    async def forget_chat(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        remote = connector(ctx, args["name"])
+        cleared = await need_host().forget_chat(
+            args["name"], remote.get_world_identity()
+        )
+        return {"cleared": bool(cleared)}
+
+    async def activity(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        connector(ctx, args["name"])
+        rows = await need_host().activity(args["name"], args["session_id"])
+        return {"rows": rows[:MAX_ACTIVITY_ROWS]}
+
+    async def settings(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        connector(ctx, args["name"])
+        return {"values": need_host().settings()}
+
+    async def supersede_beats(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        remote = connector(ctx, args["name"])
+        need_host().supersede_beats(args["name"], remote.get_world_identity())
+        return {"superseded": True}
+
+    async def busy(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        connector(ctx, args["name"])
+        from core import stats_registry as stats
+
+        stats.observe("body.busy_seconds", float(args["seconds"]), verb=args["verb"])
+        return {"recorded": True}
+
+    gateway.register(
+        ApiMethod(
+            "vessel.enter",
+            CAP_VESSEL,
+            (Param("name", "str", max_length=40),),
+            enter,
+            "Let the synth into the world of a connector you declared (a client that "
+            "connected to her): the Vessel opens the session and returns its id.",
+        )
+    )
+    gateway.register(
+        ApiMethod(
+            "vessel.forget_chat",
+            CAP_VESSEL,
+            (Param("name", "str", max_length=40),),
+            forget_chat,
+            "Clear the chat the Vessel remembers for your world (the player asked her to "
+            "forget it).",
+        )
+    )
+    gateway.register(
+        ApiMethod(
+            "vessel.activity",
+            CAP_VESSEL,
+            (
+                Param("name", "str", max_length=40),
+                Param("session_id", "str", max_length=128),
+            ),
+            activity,
+            "What she did and what happened in one visit to your world (the Vessel's log of it, "
+            "oldest first: event type, summary, structured metadata).",
+        )
+    )
+    gateway.register(
+        ApiMethod(
+            "vessel.settings",
+            CAP_VESSEL,
+            (Param("name", "str", max_length=40),),
+            settings,
+            "The Vessel's own settings (VESSEL_*: self-preservation, bases, quests...) that "
+            "any world's connector may follow, as the operator set them. Read only.",
+        )
+    )
+    gateway.register(
+        ApiMethod(
+            "vessel.supersede_beats",
+            CAP_VESSEL,
+            (Param("name", "str", max_length=40),),
+            supersede_beats,
+            "Drop the autonomous beats of your world that are still waiting: they were built "
+            "against a world that has moved on (a goal was just set).",
+        )
+    )
+    gateway.register(
+        ApiMethod(
+            "vessel.leave",
+            CAP_VESSEL,
+            (Param("name", "str", max_length=40),),
+            leave,
+            "End the visit to your world on purpose; the recap is written once.",
+        )
+    )
+    gateway.register(
+        ApiMethod(
+            "vessel.describe_body",
+            CAP_VESSEL,
+            (
+                Param("name", "str", max_length=40),
+                Param("wanted_animations", "json", required=False),
+            ),
+            describe_body,
+            "Her body as a world draws it: model, the animations of her skin you ask for.",
+        )
+    )
+    gateway.register(
+        ApiMethod(
+            "vessel.busy",
+            CAP_VESSEL,
+            (
+                Param("name", "str", max_length=40),
+                Param("seconds", "float", minimum=0, maximum=3600),
+                Param("verb", "str", max_length=40),
+            ),
+            busy,
+            "Report how long a verb kept her body busy (the Vessel's pacing statistics).",
+        )
+    )
     gateway.register(
         ApiMethod(
             "vessel.perceive",
@@ -570,3 +834,97 @@ class CoreVesselHost:
 
     def unregister(self, name: str) -> None:
         self._registry().unregister_connector(name)
+
+    @staticmethod
+    def _plugin() -> Any:
+        from core.core_initializer import PLUGIN_REGISTRY
+
+        plugin = PLUGIN_REGISTRY.get("vessel_plugin")
+        if plugin is None:
+            raise RpcError(
+                ErrorCode.UNAVAILABLE, "the Rift Vessel plugin is not running"
+            )
+        return plugin
+
+    @staticmethod
+    def _outcome(result: Any) -> dict[str, Any]:
+        data = dict(getattr(result, "data", None) or {})
+        return {
+            "ok": bool(getattr(result, "ok", False)),
+            "detail": getattr(result, "detail", None),
+            "session_id": data.get("session_id"),
+        }
+
+    async def enter(self, name: str) -> dict[str, Any]:
+        return self._outcome(await self._plugin().connect_world(connector_name=name))
+
+    async def leave(self, name: str) -> dict[str, Any]:
+        return self._outcome(await self._plugin().disconnect_world(connector_name=name))
+
+    async def describe_body(
+        self, wanted_animations: list[str] | None
+    ) -> dict[str, Any]:
+        from plugins.rift_vessel.embodiment_assets import describe_assets
+
+        body = await describe_assets(wanted_animations)
+        name = self._persona_name()
+        if isinstance(body, dict) and name:
+            # So the world can label her lines with it (absent: the world says "SyntH").
+            body["name"] = name
+        return body
+
+    @staticmethod
+    def _persona_name() -> str:
+        try:
+            from core.persona_manager import get_persona_manager
+
+            manager = get_persona_manager()
+            persona = manager.get_current_persona() if manager else None
+            return str(getattr(persona, "name", "") or "").strip()
+        except Exception:  # noqa: BLE001 - a body without a name is still a body
+            return ""
+
+    async def activity(self, name: str, session_id: str) -> list[dict[str, Any]]:
+        from core.vessel_diary_compactor import load_activity_rows
+
+        rows = await load_activity_rows(session_id, name)
+        return [
+            {
+                "event_type": row.get("event_type"),
+                "summary": row.get("summary"),
+                "metadata": row.get("metadata"),
+                "created_at": str(row.get("created_at") or ""),
+            }
+            for row in rows
+        ]
+
+    def settings(self) -> dict[str, Any]:
+        from core.config_manager import config_registry
+
+        values: dict[str, Any] = {}
+        for item in config_registry.export_definitions():
+            key = str(item.get("key") or "")
+            if (
+                key.startswith("VESSEL_")
+                and item.get("component") == "vessel_plugin"
+                and not item.get("sensitive")
+            ):
+                values[key] = item.get("value")
+        return values
+
+    def supersede_beats(self, name: str, world: str | None) -> None:
+        from core.interface_path_utils import build_interface_path
+        from core.message_queue import _supersede_pending_vessel_beats
+        from interface.vessel_interface import _slugify_world_token
+
+        _supersede_pending_vessel_beats(
+            build_interface_path("vessel", name, _slugify_world_token(world))
+        )
+
+    async def forget_chat(self, name: str, world: str | None) -> bool:
+        from core.core_initializer import INTERFACE_REGISTRY
+
+        iface = INTERFACE_REGISTRY.get("vessel")
+        if iface is None or not hasattr(iface, "forget_chat"):
+            return False
+        return bool(await iface.forget_chat(name, world))

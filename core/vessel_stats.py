@@ -1,7 +1,7 @@
-"""The Rift Vessel's section of the Logs > Stats page: where the time of the RetroXR idle beat goes.
+"""The Rift Vessel's section of the Logs > Stats page: where the time of the idle beat goes.
 
 The Vessel interface registers it when it starts and removes it when it stops (``register``/``unregister``), so with
-the Vessel off the page has no trace of it. The series are recorded by the interface and the RetroXR connector
+the Vessel off the page has no trace of it. The series are recorded by the interface and the world's connector (the Core records its verbs)
 (``beat.*``, ``body.busy_seconds``, ``vessel.verb.*``); the sentences about what the pacing is doing now are made here
 from the same ``beat.pacing`` info the scheduler publishes.
 """
@@ -61,7 +61,7 @@ def _seconds(value: Any) -> str:
 def pacing_note(pacing: Optional[Dict[str, Any]]) -> str:
     """The sentence about what the idle beat is doing now (empty when no beat has been timed)."""
     if not pacing:
-        return "No idle beat has been timed yet (no RetroXR session in this run)."
+        return "No idle beat has been timed yet (no session of a world that uses it in this run)."
     return (
         f"Now: {pacing.get('mode')} – {pacing.get('reason') or ''}. "
         f"Waits {_seconds(pacing.get('interval'))} after she and her body are done "
@@ -186,7 +186,7 @@ def build_vessel_section(view: StatsView) -> List[Dict[str, Any]]:
 def register() -> None:
     """Offer the Vessel's section to the Stats page (the Vessel interface calls this when it starts)."""
     stats_registry.register_section(
-        SOURCE, "RetroXR vessel", build_vessel_section, order=50
+        SOURCE, "Rift Vessel", build_vessel_section, order=50
     )
 
 

@@ -32,9 +32,15 @@ generic power-ratio reflex.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Callable, Dict, Optional
 
-from core.logging_utils import log_debug
+_logger = logging.getLogger("synth.combat")
+
+
+def log_debug(message: str) -> None:
+    _logger.debug(message)
+
 
 # A combat strategy: given the structural entity dict and the body's telemetry
 # (``WorldState.extra``), return a reflex plan dict or ``None`` to fall through

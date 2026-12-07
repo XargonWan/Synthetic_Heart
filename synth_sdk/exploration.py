@@ -32,15 +32,46 @@ ends with a result of its own.
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import random
 import time
 from dataclasses import dataclass, field, replace
-from typing import Any, Awaitable, Callable, Dict, List, Sequence
-
-from core.logging_utils import log_debug, log_info, log_warning
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Sequence
 
 LOG_PREFIX = "[explore]"
+
+_logger = logging.getLogger("synth.exploration")
+
+#: Where the messages go. The default is the standard library's logger; the Core points it at
+#: its own log (:func:`use_logger`), an extension at ``ctx.log``.
+_sinks: Dict[str, Callable[[str], Any]] = {
+    "debug": _logger.debug,
+    "info": _logger.info,
+    "warning": _logger.warning,
+}
+
+
+def use_logger(
+    debug: Callable[[str], Any],
+    info: Callable[[str], Any],
+    warning: Callable[[str], Any],
+) -> None:
+    """Send this module's log lines to the caller's logger."""
+    _sinks.update(debug=debug, info=info, warning=warning)
+
+
+def log_debug(message: str) -> None:
+    _sinks["debug"](message)
+
+
+def log_info(message: str) -> None:
+    _sinks["info"](message)
+
+
+def log_warning(message: str) -> None:
+    _sinks["warning"](message)
+
 
 #: A position: (x, y, z). Planar distances use x and z.
 Vec = tuple[float, float, float]
@@ -57,7 +88,11 @@ def as_vec(value: Any) -> Vec | None:
     """A ``{x, y, z}`` dict, a 2/3-sequence or a ``Vec`` as a ``Vec``; ``None`` when it is not a position."""
     try:
         if isinstance(value, dict):
-            return (float(value["x"]), float(value.get("y", 0.0) or 0.0), float(value["z"]))
+            return (
+                float(value["x"]),
+                float(value.get("y", 0.0) or 0.0),
+                float(value["z"]),
+            )
         if isinstance(value, (list, tuple)) and len(value) >= 3:
             return (float(value[0]), float(value[1]), float(value[2]))
         if isinstance(value, (list, tuple)) and len(value) == 2:
@@ -214,17 +249,27 @@ class Tuning:
     blind_count: int = 12
     blind_near: float = 4.0
     blind_far: float = 12.0
-    blind_seen_radius: float = 3.0  # a made-up place this close to somewhere she has been counts as seen
+    blind_seen_radius: float = (
+        3.0  # a made-up place this close to somewhere she has been counts as seen
+    )
 
 
 class ExplorationPolicy:
     """Pure: given what the adapter says, which place next. ``rng`` is injectable."""
 
-    def __init__(self, tuning: Tuning | None = None, rng: random.Random | None = None) -> None:
+    def __init__(
+        self, tuning: Tuning | None = None, rng: random.Random | None = None
+    ) -> None:
         self.t = tuning or Tuning()
         self.rng = rng or random.Random()
 
-    def usable(self, pos: Vec, cands: Sequence[Candidate], hazards: Sequence[Hazard], memory: ExplorationMemory) -> List[Candidate]:
+    def usable(
+        self,
+        pos: Vec,
+        cands: Sequence[Candidate],
+        hazards: Sequence[Hazard],
+        memory: ExplorationMemory,
+    ) -> List[Candidate]:
         out: List[Candidate] = []
         for c in cands:
             if c.kind == "poi" and c.name and c.name in memory.inspected:
@@ -233,12 +278,17 @@ class ExplorationPolicy:
                 continue
             if memory.is_failed(c.pos):
                 continue
-            if any(flat_dist(c.pos, h.pos) < h.radius + self.t.hazard_margin for h in hazards):
+            if any(
+                flat_dist(c.pos, h.pos) < h.radius + self.t.hazard_margin
+                for h in hazards
+            ):
                 continue
             out.append(c)
         return out
 
-    def score(self, c: Candidate, pos: Vec, heading: float | None, memory: ExplorationMemory) -> float:
+    def score(
+        self, c: Candidate, pos: Vec, heading: float | None, memory: ExplorationMemory
+    ) -> float:
         t = self.t
         s = 0.0
         if not c.seen:
@@ -252,10 +302,18 @@ class ExplorationPolicy:
             s -= t.revisit_penalty
         return s
 
-    def choose(self, cands: Sequence[Candidate], pos: Vec, heading: float | None, memory: ExplorationMemory) -> Candidate | None:
+    def choose(
+        self,
+        cands: Sequence[Candidate],
+        pos: Vec,
+        heading: float | None,
+        memory: ExplorationMemory,
+    ) -> Candidate | None:
         if not cands:
             return None
-        ranked = sorted(cands, key=lambda c: self.score(c, pos, heading, memory), reverse=True)
+        ranked = sorted(
+            cands, key=lambda c: self.score(c, pos, heading, memory), reverse=True
+        )
         top = ranked[: self.t.top_n]
         if len(top) >= 4 and self.rng.random() < self.t.wild_chance:
             return self.rng.choice(top[2:])
@@ -264,7 +322,9 @@ class ExplorationPolicy:
         weights = [math.exp((s - best) / max(self.t.temperature, 1e-6)) for s in scores]
         return self.rng.choices(top, weights=weights, k=1)[0]
 
-    def blind_candidates(self, pos: Vec, heading: float | None, memory: ExplorationMemory) -> List[Candidate]:
+    def blind_candidates(
+        self, pos: Vec, heading: float | None, memory: ExplorationMemory
+    ) -> List[Candidate]:
         """Places round the body when the adapter cannot say what is reachable. A walk that fails marks the place."""
         t = self.t
         n = max(4, t.blind_count)
@@ -274,11 +334,18 @@ class ExplorationPolicy:
             a = base + math.tau * k / n + self.rng.uniform(-0.15, 0.15)
             d = self.rng.uniform(t.blind_near, t.blind_far)
             p = (pos[0] + math.cos(a) * d, pos[1], pos[2] + math.sin(a) * d)
-            out.append(Candidate(pos=p, cost=d, seen=memory.visited_near(p, t.blind_seen_radius)))
+            out.append(
+                Candidate(
+                    pos=p, cost=d, seen=memory.visited_near(p, t.blind_seen_radius)
+                )
+            )
         return out
 
     def pause_seconds(self, remaining: float) -> float:
-        return max(0.0, min(self.rng.uniform(self.t.pause_min, self.t.pause_max), remaining - 1.0))
+        return max(
+            0.0,
+            min(self.rng.uniform(self.t.pause_min, self.t.pause_max), remaining - 1.0),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -343,7 +410,9 @@ def format_explore_result(result: ExploreResult) -> str:
     }.get(result.stopped_because, "")
     if why:
         parts.append(why)
-    parts.append("Nobody asked you to do this: it was yours. What do you want to do now?")
+    parts.append(
+        "Nobody asked you to do this: it was yours. What do you want to do now?"
+    )
     return " ".join(parts)
 
 
@@ -356,7 +425,8 @@ def explore_schema(extra_description: str = "") -> Dict[str, Any]:
             "is in the way, keeps clear of anything dangerous and stops now and then to look. It goes on for about "
             "as long as it takes to think of what to do next (roughly a minute). You are NOT asked anything "
             "meanwhile: you are told afterwards, as a new event, what you came across. Use it when you would like to "
-            "see what is here instead of staying where you are." + (" " + extra_description if extra_description else "")
+            "see what is here instead of staying where you are."
+            + (" " + extra_description if extra_description else "")
         ),
         "required_fields": [],
         "optional_fields": [],
@@ -369,7 +439,9 @@ def explore_schema(extra_description: str = "") -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def explore_budget(next_interval_s: float, turn_latency_s: float, lo: float = 20.0, hi: float = 180.0) -> float:
+def explore_budget(
+    next_interval_s: float, turn_latency_s: float, lo: float = 20.0, hi: float = 180.0
+) -> float:
     """Seconds a walk lasts: until the next prompt would have been asked, plus the turn that answers it."""
     return float(max(lo, min(hi, float(next_interval_s) + float(turn_latency_s))))
 
@@ -385,7 +457,11 @@ class LatencyMeter:
     def observe(self, seconds: float) -> None:
         if seconds <= 0 or seconds > 900:
             return
-        self._value = seconds if self.samples == 0 else (1 - self._weight) * self._value + self._weight * seconds
+        self._value = (
+            seconds
+            if self.samples == 0
+            else (1 - self._weight) * self._value + self._weight * seconds
+        )
         self.samples += 1
 
     def value(self) -> float:
@@ -474,7 +550,7 @@ class ExplorationRun:
             discovered=list(self.new_names),
             stopped_because=why,
             coverage=self._coverage,
-            detail=detail or (self.cancelled if why == "interrupted" else ""),
+            detail=detail or (self.cancelled if why == "interrupted" else "") or "",
         )
         log_info(
             f"{LOG_PREFIX} [{self.world}] done: {why} after {res.seconds:.0f}s of {self.budget_s:.0f}s, "
@@ -490,10 +566,14 @@ class ExplorationRun:
             # Know where she is before going anywhere: one short look from the start, the first time only.
             probe = await host.explore_probe(memory.recent(12), 24)
             if probe is None:
-                return self._result(started, "error", "the body could not say where it is")
+                return self._result(
+                    started, "error", "the body could not say where it is"
+                )
             if not memory.viewpoints:
                 memory.add_viewpoint(probe.position)
-                self._note_saw(await host.explore_look(min(2.5, max(0.5, self.budget_s / 6.0))))
+                self._note_saw(
+                    await host.explore_look(min(2.5, max(0.5, self.budget_s / 6.0)))
+                )
             while True:
                 if self.cancelled:
                     return self._result(started, "interrupted")
@@ -504,15 +584,28 @@ class ExplorationRun:
                 if probe is None:
                     return self._result(started, "error", "the body stopped answering")
                 pos = probe.position
-                threat = next((h for h in probe.hazards if h.kind == "threat" and flat_dist(pos, h.pos) < h.radius), None)
+                threat = next(
+                    (
+                        h
+                        for h in probe.hazards
+                        if h.kind == "threat" and flat_dist(pos, h.pos) < h.radius
+                    ),
+                    None,
+                )
                 if threat is not None:
                     return self._result(started, "threat")
                 blind = probe.candidates is None
-                cands = list(probe.candidates or []) if not blind else policy.blind_candidates(pos, probe.heading, memory)
+                cands = (
+                    list(probe.candidates or [])
+                    if not blind
+                    else policy.blind_candidates(pos, probe.heading, memory)
+                )
                 cands += [replace(p, kind="poi") for p in probe.pois if p.name]
                 if not blind:
                     seen = [c for c in (probe.candidates or [])]
-                    self._coverage = (sum(1 for c in seen if c.seen) / len(seen)) if seen else None
+                    self._coverage = (
+                        (sum(1 for c in seen if c.seen) / len(seen)) if seen else None
+                    )
                 usable = policy.usable(pos, cands, probe.hazards, memory)
                 if not usable:
                     return self._result(started, "blocked" if fails else "nothing_left")
@@ -533,13 +626,17 @@ class ExplorationRun:
                 if not walk.ok and walk.moved < 0.3:
                     memory.fail(choice.pos)
                     fails += 1
-                    log_debug(f"{LOG_PREFIX} [{self.world}] leg failed ({walk.detail}); {fails} in a row")
+                    log_debug(
+                        f"{LOG_PREFIX} [{self.world}] leg failed ({walk.detail}); {fails} in a row"
+                    )
                     if fails >= self.MAX_FAILS:
                         return self._result(started, "blocked")
                     continue
                 fails = 0
                 if not walk.ok:
-                    memory.fail(choice.pos, 0.8)  # got part of the way: do not ask for the same spot again
+                    memory.fail(
+                        choice.pos, 0.8
+                    )  # got part of the way: do not ask for the same spot again
                 # Arrived (or near enough): study the thing, look round for a few seconds.
                 remaining = self.budget_s - (self.clock() - started)
                 if choice.kind == "poi" and choice.name:
@@ -551,7 +648,9 @@ class ExplorationRun:
                             log_debug(f"{LOG_PREFIX} study failed: {exc}")
                     memory.inspected.add(choice.name)
                     if memory.discover(choice.name, choice.area):
-                        self.new_names.append({"name": choice.name, "area": choice.area})
+                        self.new_names.append(
+                            {"name": choice.name, "area": choice.area}
+                        )
                 pause = policy.pause_seconds(remaining)
                 if pause > 0.2:
                     self._note_saw(await host.explore_look(pause))
@@ -587,7 +686,12 @@ class ExplorerMixin:
     def _explore_state(self) -> Dict[str, Any]:
         st = self.__dict__.get("_explore_st")
         if st is None:
-            st = {"task": None, "run": None, "memory": ExplorationMemory(), "policy": ExplorationPolicy(self.EXPLORE_TUNING)}
+            st = {
+                "task": None,
+                "run": None,
+                "memory": ExplorationMemory(),
+                "policy": ExplorationPolicy(self.EXPLORE_TUNING),
+            }
             self.__dict__["_explore_st"] = st
         return st
 
@@ -607,7 +711,9 @@ class ExplorerMixin:
     def deliberate_action_in_flight(self) -> bool:
         """A walk is a deliberate act that outlasts the verb that began it: a fast motor layer must not take the legs
         back meanwhile (Minecraft's ``motor_step`` re-issues a ``goto`` every few seconds and would replace each leg)."""
-        return self.idle_busy() or bool(getattr(super(), "deliberate_action_in_flight", False))
+        return self.idle_busy() or bool(
+            getattr(super(), "deliberate_action_in_flight", False)
+        )
 
     def explore_memory(self) -> ExplorationMemory:
         return self._explore_state()["memory"]
@@ -619,10 +725,14 @@ class ExplorerMixin:
 
     # -- the adapter's side (override) --
 
-    async def explore_probe(self, viewpoints: Sequence[Vec], max_candidates: int) -> Probe | None:  # pragma: no cover
+    async def explore_probe(
+        self, viewpoints: Sequence[Vec], max_candidates: int
+    ) -> Probe | None:  # pragma: no cover
         raise NotImplementedError
 
-    async def explore_walk(self, pos: Vec, timeout: float) -> WalkResult:  # pragma: no cover
+    async def explore_walk(
+        self, pos: Vec, timeout: float
+    ) -> WalkResult:  # pragma: no cover
         raise NotImplementedError
 
     async def explore_look(self, seconds: float) -> LookResult:  # pragma: no cover
@@ -659,10 +769,19 @@ class ExplorerMixin:
         if self.idle_busy():
             self.cancel_explore("replaced by a new walk", silent=True)
         budget = self.explore_budget_s
-        run = ExplorationRun(self, st["memory"], st["policy"], budget, clock=self.explore_clock, world=self.EXPLORE_WORLD)
+        run = ExplorationRun(
+            self,
+            st["memory"],
+            st["policy"],
+            budget,
+            clock=self.explore_clock,
+            world=self.EXPLORE_WORLD,
+        )
         st["run"] = run
         st["task"] = asyncio.ensure_future(self._explore_main(run))
-        log_info(f"{LOG_PREFIX} [{self.EXPLORE_WORLD}] walk starts: about {budget:.0f}s")
+        log_info(
+            f"{LOG_PREFIX} [{self.EXPLORE_WORLD}] walk starts: about {budget:.0f}s"
+        )
         return {
             "ok": True,
             "detail": f"going for a walk of about {budget:.0f} seconds: you will be told what you come across",
@@ -679,34 +798,46 @@ class ExplorerMixin:
         else:
             names = ", ".join(d["name"] for d in result.discovered[:4])
             self.explore_journal(
-                f"went for a walk of {result.seconds:.0f}s, {result.legs} stops" + (f"; came across {names}" if names else "")
+                f"went for a walk of {result.seconds:.0f}s, {result.legs} stops"
+                + (f"; came across {names}" if names else "")
             )
         if run.silent:
-            log_debug(f"{LOG_PREFIX} [{self.EXPLORE_WORLD}] silent end ({result.stopped_because}): no event")
+            log_debug(
+                f"{LOG_PREFIX} [{self.EXPLORE_WORLD}] silent end ({result.stopped_because}): no event"
+            )
             return
         await self._explore_emit(result)
 
-    async def _explore_emit(self, result: ExploreResult) -> None:
-        callback = getattr(self, "_on_event", None)
-        if callback is None:
-            log_warning(f"{LOG_PREFIX} [{self.EXPLORE_WORLD}] the walk ended with nobody to tell")
-            return
-        from plugins.rift_vessel.vessel_base import PerceptionEvent
+    if (
+        TYPE_CHECKING
+    ):  # the host provides it (nothing is defined at run time: its own must win)
 
-        event = PerceptionEvent(
-            environment=self.EXPLORE_WORLD,
-            event_type="explore_done",
-            summary=format_explore_result(result),
-            actor=None,
-            salience=0.9,
-            data=result.to_dict(),
-        )
+        async def _explore_deliver(self, event: Dict[str, Any]) -> bool: ...
+
+    async def _explore_emit(self, result: ExploreResult) -> None:
+        """Tell the world's owner how the walk ended: ONE ``explore_done`` event. How an event
+        is handed over is the host's (``_explore_deliver``): the Core's connector base turns
+        it into a perception event, an extension's connector emits it). The mixin has no default
+        for it, so that the host's own (further along the class bases) is the one used."""
+        event: Dict[str, Any] = {
+            "environment": self.EXPLORE_WORLD,
+            "event_type": "explore_done",
+            "summary": format_explore_result(result),
+            "actor": None,
+            "salience": 0.9,
+            "data": result.to_dict(),
+        }
         try:
-            out = callback(event)
-            if asyncio.iscoroutine(out):
-                await out
+            delivered = await self._explore_deliver(event)
         except Exception as exc:
-            log_warning(f"{LOG_PREFIX} [{self.EXPLORE_WORLD}] could not deliver the result: {exc}")
+            log_warning(
+                f"{LOG_PREFIX} [{self.EXPLORE_WORLD}] could not deliver the result: {exc}"
+            )
+            return
+        if delivered is False:
+            log_warning(
+                f"{LOG_PREFIX} [{self.EXPLORE_WORLD}] the walk ended with nobody to tell"
+            )
 
 
 __all__ = [

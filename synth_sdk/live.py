@@ -33,13 +33,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-#: ``await emit(params)`` sends one ``live.event`` to the Core.
-Emit = Callable[[dict[str, Any]], Awaitable[Any]]
+#: ``await emit(method, params)`` sends one report (``live.transcript``, ``live.error``...)
+#: to the Core.
+Emit = Callable[[str, dict[str, Any]], Awaitable[Any]]
 
 #: Audio below this many milliseconds is held back and sent with the next chunk, so a model
 #: that streams tiny chunks does not flood the protocol (it allows about 100 events a second).
 COALESCE_MS = 100
-#: One ``live.event`` carries at most this many bytes of PCM.
+#: One ``live.output_audio`` carries at most this many bytes of PCM.
 MAX_CHUNK = 200_000
 
 
@@ -58,10 +59,10 @@ class LiveSession:
     _held: bytearray = field(default_factory=bytearray, repr=False)
     _rate: int = 24000
 
-    async def _send(self, **params: Any) -> None:
+    async def _send(self, method: str, **params: Any) -> None:
         if self._emit is None:
             return
-        await self._emit({"session_id": self.session_id, **params})
+        await self._emit(method, {"session_id": self.session_id, **params})
 
     async def audio(self, pcm: bytes, rate: int = 24000) -> None:
         """The model speaks: 16-bit mono PCM at ``rate``. Chunks are coalesced to about
@@ -83,7 +84,7 @@ class LiveSession:
             part = part[: len(part) - len(part) % 2]
             if part:
                 await self._send(
-                    type="audio",
+                    "live.output_audio",
                     pcm=base64.b64encode(part).decode("ascii"),
                     rate=self._rate,
                 )
@@ -94,34 +95,34 @@ class LiveSession:
         """What was said: ``side`` is ``"input"`` for the caller, ``"output"`` for the model."""
         if text.strip():
             await self.flush_audio()
-            await self._send(type="transcript", text=text, side=side, final=final)
+            await self._send("live.transcript", text=text, side=side, final=final)
 
     async def tool_call(self, call_id: str, name: str, args: dict[str, Any]) -> None:
         """The model asks for an action. The result comes back to
         :meth:`LiveEngine.tool_result`."""
         await self.flush_audio()
-        await self._send(type="tool_call", call_id=call_id, name=name, args=args)
+        await self._send("live.tool_call", call_id=call_id, name=name, args=args)
 
     async def turn_complete(self) -> None:
         """The model finished answering."""
         await self.flush_audio()
-        await self._send(type="turn_complete")
+        await self._send("live.turn_complete")
 
     async def interrupted(self) -> None:
         """The caller spoke over the model: the Core drops what is queued to play."""
         self._held.clear()
-        await self._send(type="interrupted")
+        await self._send("live.interrupted")
 
     async def state(self, state: str, resume_handle: str = "") -> None:
         """``"connected"``, ``"reconnecting"`` or ``"closed"``; a ``resume_handle`` lets the
         Core open the next session where this one stopped."""
         await self.flush_audio()
-        await self._send(type="state", state=state, resume_handle=resume_handle)
+        await self._send("live.session_state", state=state, resume_handle=resume_handle)
 
     async def error(self, detail: str) -> None:
         """Something went wrong. The Core gives the call up after a few in a row."""
         await self.flush_audio()
-        await self._send(type="error", detail=detail[:500])
+        await self._send("live.error", detail=detail[:500])
 
 
 class LiveEngine:

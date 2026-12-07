@@ -9,7 +9,7 @@ The method names are the ones the Core's connector contract uses, so a connector
 the Core moves here almost unchanged. Two groups:
 
 * **Coroutines the Core awaits**: ``connect``, ``disconnect``, ``act``, ``motor_step``, the
-  goal and quest lookups, ``lookup_knowledge``, ``get_world_state``, ``get_embodiment_assets``.
+  goal and quest lookups, ``inspect``, ``subject_terms``, ``get_world_state``, ``get_embodiment_assets``.
 * **Plain answers the Core reads without waiting**: ``is_connected``, ``idle_busy``,
   ``describe_surroundings``, ``get_world_actions`` and the like. The Core cannot wait for
   those, so :meth:`snapshot` collects them and the SDK pushes the snapshot to the Core
@@ -57,6 +57,14 @@ class VesselConnector:
     def __init__(self) -> None:
         self._changed: Callable[[], None] | None = None
         self._deliberate_in_flight = 0
+        #: Set by the SDK before ``connect`` runs: reports an event to the Vessel.
+        self._emit: Emit | None = None
+
+    async def _explore_deliver(self, event: dict[str, Any]) -> bool:
+        """The hand-over a walk (:mod:`synth_sdk.exploration`) uses to tell how it ended."""
+        if self._emit is None:
+            return False
+        return bool(await self._emit(event))
 
     # ------------------------------------------------------------- lifecycle
 
@@ -106,10 +114,16 @@ class VesselConnector:
     async def motor_step(self, goal: dict[str, Any] | None) -> dict[str, Any]:
         return {"acted": False, "reason": "no_motorics"}
 
-    async def lookup_knowledge(
-        self, query: str, limit: int = 3
-    ) -> list[dict[str, Any]]:
+    async def subject_terms(self, subject: dict[str, Any]) -> list[str]:
+        """The titles to search for ``subject`` (``{"name", "kind", "id", "origin"}``) when its
+        name is not one: how your world spells a thing in its wiki. Optional."""
         return []
+
+    async def inspect(self, subject: dict[str, Any]) -> dict[str, Any] | None:
+        """What the game itself says about ``subject`` right now (``{"title", "text"}``), or
+        ``None``. Used when the world card lists a ``world`` source: real values, and the only
+        source for what no wiki knows (a mod). Optional."""
+        return None
 
     async def evaluate_goal_completion(
         self, *args: Any, **kwargs: Any
@@ -172,14 +186,34 @@ class VesselConnector:
     def idle_journal(self) -> list[tuple[float, str]]:
         return []
 
+    def idle_settled_since(self) -> float:
+        """When her body was last done with what it was doing (``time.monotonic()``;
+        0.0: not known)."""
+        return 0.0
+
+    def idle_act_starts(self) -> list[float]:
+        """When each verb she chose began (``time.monotonic()``), newest last: the idle
+        beat times its first verb from them."""
+        return []
+
+    def body_state(self) -> dict[str, Any] | None:
+        """What her body is doing, for the idle beat: ``{"settled": bool, "busy_since":
+        monotonic or None, "last_verb": str}``. ``None``: a world that does not say (the
+        beat never waits for a body it cannot see)."""
+        return None
+
     def describe_capabilities(self) -> dict[str, Any]:
         return {}
 
     def get_world_actions(self) -> dict[str, dict[str, Any]]:
         return {}
 
-    def get_knowledge_sources(self) -> list[dict[str, Any]]:
-        return []
+    def describe_world(self) -> dict[str, Any] | None:
+        """The card of your world: what the Vessel consults. ``{"game", "version", "kinds",
+        "sources": [{"type": "world" | "notes" | "mediawiki" | "web_search", ...}], "style"}``.
+        The Vessel does the consulting (order, cache, distilling, network); you say what the world
+        is and where its truth is. See ``docs/plugin_platform/vessel_knowledge_design.rst``."""
+        return None
 
     def snapshot(self) -> dict[str, Any]:
         """What the Core answers without asking you. Override to add or drop keys."""
@@ -194,9 +228,12 @@ class VesselConnector:
             "idle_busy": self.idle_busy(),
             "idle_ready_since": self.idle_ready_since(),
             "idle_journal": [list(item) for item in self.idle_journal()],
+            "idle_settled_since": self.idle_settled_since(),
+            "idle_act_starts": list(self.idle_act_starts()),
+            "body": self.body_state(),
             "capabilities": self.describe_capabilities(),
             "world_actions": self.get_world_actions(),
-            "knowledge_sources": self.get_knowledge_sources(),
+            "world_card": self.describe_world(),
             "uses_idle_beat": bool(self.uses_idle_beat),
             "core_verbs": None if self.core_verbs is None else sorted(self.core_verbs),
             "core_verb_descriptions": dict(self.core_verb_descriptions),

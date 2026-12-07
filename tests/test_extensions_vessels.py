@@ -10,8 +10,10 @@ callback only while it is connected. SDK side: a real extension process serving 
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -58,6 +60,11 @@ class FakeHost:
         self.connectors: dict[str, Any] = {}
         self.meta: dict[str, tuple[str, dict[str, bool]]] = {}
         self._taken = taken or set()
+        self.entered: list[str] = []
+        self.left: list[str] = []
+        self.forgotten: list[tuple[str, str | None]] = []
+        self.logged: list[tuple[str, str]] = []
+        self.superseded: list[tuple[str, str | None]] = []
 
     def taken(self, name: str) -> bool:
         return name in self._taken
@@ -70,6 +77,40 @@ class FakeHost:
 
     def unregister(self, name: str) -> None:
         self.connectors.pop(name, None)
+
+    async def enter(self, name: str) -> dict[str, Any]:
+        self.entered.append(name)
+        return {"ok": True, "detail": "connected", "session_id": "sess-1"}
+
+    async def leave(self, name: str) -> dict[str, Any]:
+        self.left.append(name)
+        return {"ok": True, "detail": "disconnected"}
+
+    async def describe_body(
+        self, wanted_animations: list[str] | None
+    ) -> dict[str, Any]:
+        return {"skin": "riko", "animations": wanted_animations or []}
+
+    async def forget_chat(self, name: str, world: str | None) -> bool:
+        self.forgotten.append((name, world))
+        return True
+
+    async def activity(self, name: str, session_id: str) -> list[dict[str, Any]]:
+        self.logged.append((name, session_id))
+        return [
+            {
+                "event_type": "craft",
+                "summary": "crafted",
+                "metadata": {"item": "stick"},
+                "created_at": "",
+            }
+        ]
+
+    def supersede_beats(self, name: str, world: str | None) -> None:
+        self.superseded.append((name, world))
+
+    def settings(self) -> dict[str, Any]:
+        return {"VESSEL_SP_LOW_HEALTH": 6.0, "VESSEL_BASE_ENABLED": True}
 
 
 class Rig:
@@ -107,8 +148,8 @@ async def rig() -> AsyncIterator[Rig]:
     ports, grants = memory_ports(), MemoryGrantStore()
     gateway = Gateway(grants=grants)
     register_core_api(gateway, ports)
-    register_vessel_api(gateway)
     host = FakeHost()
+    register_vessel_api(gateway, host)
     the = Rig(Env(gateway, grants, ports), host)
     attach_vessels(gateway, host, warn=the.warnings.append)
     try:
@@ -230,7 +271,7 @@ class TestConnector:
         assert remote.describe_surroundings() is None
         assert remote.idle_busy() is False
         assert remote.get_world_actions() == {}
-        assert remote.get_knowledge_wiki_sources() == []
+        assert remote.describe_world() is None  # no card: nothing to consult
         assert remote.get_progression_stage() is None
 
     @pytest.mark.asyncio
@@ -374,6 +415,195 @@ class TestFromTheExtension:
             "vessel.state",
             name="tinyworld",
             state={"surroundings": "x" * 70_000},
+        )
+
+
+class TestWhatTheWorldKnows:
+    """A connector in an extension says what its world is (a card); the Vessel consults."""
+
+    @pytest.mark.asyncio
+    async def test_the_card_travels_in_the_snapshot_and_the_hosts_are_the_manifests(
+        self, rig: Rig
+    ) -> None:
+        networked = Manifest(
+            id="dev/world",
+            name="world",
+            version="1.0.0",
+            core_api=">=0.1",
+            permissions=Permissions(
+                capabilities=(CAP_VESSEL,),
+                network=("wiki.example:443", "*.uesp.net:443", "insecure.example:80"),
+            ),
+            provides=Provides(vessels=(WORLD,)),
+        )
+        client = await rig.connect(networked)
+        card = {"game": "Tiny", "sources": [{"type": "world"}]}
+        await client.call("vessel.state", name="tinyworld", state={"world_card": card})
+        remote = rig.connector()
+        assert remote.describe_world() == card
+        assert remote.knowledge_hosts == {"wiki.example", "*.uesp.net"}, "https only"
+
+    @pytest.mark.asyncio
+    async def test_the_vessel_asks_the_game_and_the_titles_through_the_extension(
+        self, rig: Rig
+    ) -> None:
+        client = await rig.connect(manifest(WORLD))
+        rig.reply(
+            client,
+            {
+                "inspect": {"title": "Torch", "text": "Gives light."},
+                "subject_terms": ["Torch (item)"],
+            },
+        )
+        remote = rig.connector()
+        subject = SimpleNamespace(to_dict=lambda: {"name": "torch", "kind": "item"})
+        assert await remote.inspect(subject) == {
+            "title": "Torch",
+            "text": "Gives light.",
+        }
+        assert await remote.subject_terms(subject) == ["Torch (item)"]
+        assert rig.asked == [
+            ("inspect", {"subject": {"name": "torch", "kind": "item"}}),
+            ("subject_terms", {"subject": {"name": "torch", "kind": "item"}}),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_game_that_does_not_answer_is_no_answer(self, rig: Rig) -> None:
+        client = await rig.connect(manifest(WORLD))
+        rig.reply(client, {"inspect": RpcError(ErrorCode.INTERNAL_ERROR, "gone")})
+        remote = rig.connector()
+        assert await remote.inspect({"name": "torch"}) is None
+        assert await remote.subject_terms({"name": "torch"}) == []
+
+
+class TestWorldsThatOpenTheDoor:
+    @pytest.mark.asyncio
+    async def test_a_world_lets_her_in_and_out_through_the_vessel(
+        self, rig: Rig
+    ) -> None:
+        client = await rig.connect(manifest(WORLD))
+        entered = await client.call("vessel.enter", name="tinyworld")
+        assert entered == {"ok": True, "detail": "connected", "session_id": "sess-1"}
+        assert (await client.call("vessel.leave", name="tinyworld"))["ok"] is True
+        assert rig.host.entered == ["tinyworld"] and rig.host.left == ["tinyworld"]
+
+    @pytest.mark.asyncio
+    async def test_only_a_connector_the_extension_declared_can_be_entered(
+        self, rig: Rig
+    ) -> None:
+        client = await rig.connect(manifest(WORLD))
+        await client.expect(
+            ErrorCode.PERMISSION_DENIED, "vessel.enter", name="minecraft"
+        )
+        await client.expect(
+            ErrorCode.PERMISSION_DENIED, "vessel.leave", name="minecraft"
+        )
+        assert rig.host.entered == []
+
+    @pytest.mark.asyncio
+    async def test_her_body_is_described_for_the_animations_asked(
+        self, rig: Rig
+    ) -> None:
+        client = await rig.connect(manifest(WORLD))
+        body = await client.call(
+            "vessel.describe_body", name="tinyworld", wanted_animations=["idle", "walk"]
+        )
+        assert body == {"skin": "riko", "animations": ["idle", "walk"]}
+
+    @pytest.mark.asyncio
+    async def test_the_player_can_have_the_remembered_chat_cleared(
+        self, rig: Rig
+    ) -> None:
+        client = await rig.connect(manifest(WORLD))
+        await client.call(
+            "vessel.state", name="tinyworld", state={"world_identity": "vessel/tiny"}
+        )
+        got = await client.call("vessel.forget_chat", name="tinyworld")
+        assert got == {"cleared": True}
+        assert rig.host.forgotten == [("tinyworld", "vessel/tiny")]
+        await client.expect(
+            ErrorCode.PERMISSION_DENIED, "vessel.forget_chat", name="minecraft"
+        )
+
+    @pytest.mark.asyncio
+    async def test_the_body_facts_reach_the_idle_beat(self, rig: Rig) -> None:
+        from core import stats_registry as stats
+
+        client = await rig.connect(manifest(WORLD))
+        remote = rig.connector()
+        assert (
+            remote.idle_body_eta() == 0.0
+        )  # a world that says nothing is never waited for
+        now = time.monotonic()
+        await client.call(
+            "vessel.state",
+            name="tinyworld",
+            state={
+                "idle_settled_since": now - 5,
+                "idle_act_starts": [now - 9, now - 2],
+                "body": {"settled": False, "busy_since": now - 1, "last_verb": "nap"},
+            },
+        )
+        assert remote.idle_settled_since() == now - 5
+        assert remote.idle_act_starts() == [now - 9, now - 2]
+        assert remote.idle_body_eta() is None  # busy, and no history of such verbs yet
+        for _ in range(3):
+            stats.observe("body.busy_seconds", 6.0, verb="nap")
+        eta = remote.idle_body_eta()
+        assert eta is not None and 4.0 < eta <= 5.0
+        await client.call(
+            "vessel.state",
+            name="tinyworld",
+            state={"body": {"settled": True, "busy_since": None, "last_verb": "nap"}},
+        )
+        assert remote.idle_body_eta() == 0.0
+        # a flag that never clears cannot freeze the beat
+        await client.call(
+            "vessel.state",
+            name="tinyworld",
+            state={
+                "body": {"settled": False, "busy_since": now - 600, "last_verb": "nap"}
+            },
+        )
+        assert remote.idle_body_eta() == 0.0
+
+    @pytest.mark.asyncio
+    async def test_busy_seconds_land_in_the_pacing_statistics(self, rig: Rig) -> None:
+        from core import stats_registry as stats
+
+        client = await rig.connect(manifest(WORLD))
+        await client.call(
+            "vessel.busy", name="tinyworld", seconds=2.5, verb="probe_move"
+        )
+        seen = stats.get_stats().timing(
+            "body.busy_seconds", max_age=60.0, verb="probe_move"
+        )
+        assert seen["count"] >= 1 and seen["last"] == 2.5
+
+    @pytest.mark.asyncio
+    async def test_the_core_records_how_every_action_went(self, rig: Rig) -> None:
+        from core import stats_registry as stats
+
+        client = await rig.connect(manifest(WORLD))
+        rig.reply(
+            client,
+            {
+                "act": {"ok": True},
+                "act_deliberate": {"ok": False, "detail": "blocked"},
+            },
+        )
+        remote = rig.connector()
+        before_ok = stats.get_stats().count("vessel.verb.ok", verb="probe_verb")
+        before_bad = stats.get_stats().count("vessel.verb.failed", verb="probe_verb")
+        await remote.act("probe_verb", {})
+        await remote.act_deliberate("probe_verb", {})
+        assert (
+            stats.get_stats().count("vessel.verb.ok", verb="probe_verb")
+            == before_ok + 1
+        )
+        assert (
+            stats.get_stats().count("vessel.verb.failed", verb="probe_verb")
+            == before_bad + 1
         )
 
 

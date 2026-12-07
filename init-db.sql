@@ -228,9 +228,8 @@ CREATE TABLE IF NOT EXISTS vessel_quests (
     INDEX idx_vessel_quests_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Minecraft Goals: Synth's self-authored, free-text in-world objectives for the
--- Minecraft Vessel (world-specific; owned by the Minecraft goal store,
--- plugins/rift_vessel/minecraft/goals.py). There is NO catalogue of predefined
+-- Goals: Synth's self-authored, free-text in-world objectives (owned by
+-- the Goals component). There is NO catalogue of predefined
 -- objectives: `description` is whatever Synth decided to do, in its own words,
 -- and `note` is its own progress reflection. One active goal at a time; Synth
 -- judges its own progress. Never a bare `timestamp` column.
