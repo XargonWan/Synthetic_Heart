@@ -327,8 +327,8 @@ class TestLateMessages:
         await register(client)
         when = "2026-01-02T03:04:05+00:00"
         result = await client.call(
-            "interfaces.inbound",
-            **inbound_args(text="/help", timestamp=when, backlog=True),
+            "interfaces.backlog",
+            **inbound_args(text="/help", timestamp=when),
         )
         assert result == {"stored": True}
         assert extras.messaging.enqueued == [] and extras.messaging.commands == []
@@ -450,9 +450,7 @@ class TestWaitForReply:
     ) -> None:
         client = await self._ready(extras)
         extras.messaging.answer = "forty-two"
-        got = await client.call(
-            "interfaces.inbound", **inbound_args(wait_reply=True, reply_timeout=30)
-        )
+        got = await client.call("interfaces.request", **inbound_args(reply_timeout=30))
         assert got == {"queued": True, "reply": "forty-two", "pending": False}
         waited = extras.messaging.waited[0]
         assert waited["timeout"] == 30 and waited["context_memory"] is None
@@ -468,9 +466,7 @@ class TestWaitForReply:
     ) -> None:
         client = await self._ready(extras)
         extras.messaging.answer = asyncio.TimeoutError()
-        got = await client.call(
-            "interfaces.inbound", **inbound_args(wait_reply=True, reply_timeout=1)
-        )
+        got = await client.call("interfaces.request", **inbound_args(reply_timeout=1))
         assert got["timed_out"] is True and got["reply"] is None
         assert extras.messaging.processing[-1] == ("chat/room1", False)
 
@@ -479,16 +475,14 @@ class TestWaitForReply:
         client = await self._ready(extras)
         extras.messaging.answer = None
         extras.messaging.in_flight.add("chat/room1")
-        got = await client.call("interfaces.inbound", **inbound_args(wait_reply=True))
+        got = await client.call("interfaces.request", **inbound_args())
         assert got == {"queued": True, "reply": None, "pending": True}
 
     @pytest.mark.asyncio
     async def test_a_command_is_answered_in_the_response(self, extras: Extras) -> None:
         client = await self._ready(extras)
         extras.messaging.command_reply = "pong"
-        got = await client.call(
-            "interfaces.inbound", **inbound_args(text="/ping", wait_reply=True)
-        )
+        got = await client.call("interfaces.request", **inbound_args(text="/ping"))
         assert got == {"handled": "command", "reply": "pong", "pending": False}
 
     @pytest.mark.asyncio
@@ -498,9 +492,8 @@ class TestWaitForReply:
         client = await self._ready(extras)
         extras.messaging.answer = "ok"
         await client.call(
-            "interfaces.inbound",
+            "interfaces.request",
             **inbound_args(
-                wait_reply=True,
                 text="and now?",
                 history=[
                     {"role": "user", "text": "first"},
@@ -534,8 +527,8 @@ class TestWaitForReply:
         client = await self._ready(extras)
         await client.expect(
             ErrorCode.INVALID_PARAMS,
-            "interfaces.inbound",
-            **inbound_args(wait_reply=True, history=bad),
+            "interfaces.request",
+            **inbound_args(history=bad),
         )
         assert extras.messaging.waited == []
 
@@ -544,15 +537,40 @@ class TestWaitForReply:
         client = await self._ready(extras)
         await client.expect(
             ErrorCode.INVALID_PARAMS,
-            "interfaces.inbound",
-            **inbound_args(wait_reply=True, reply_timeout=100000),
+            "interfaces.request",
+            **inbound_args(reply_timeout=100000),
         )
 
     @pytest.mark.asyncio
-    async def test_without_wait_reply_the_message_is_only_queued(
-        self, extras: Extras
-    ) -> None:
+    async def test_a_plain_inbound_message_is_only_queued(self, extras: Extras) -> None:
         client = await self._ready(extras)
         got = await client.call("interfaces.inbound", **inbound_args())
         assert got == {"queued": True}
         assert extras.messaging.waited == []
+
+
+class TestEachWayInIsItsOwnCall:
+    """A message comes in as a delivery, a late filing or a request: three calls, and the
+    ones that do not take a thing refuse it instead of ignoring it."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("method", "extra"),
+        [
+            ("interfaces.backlog", {"attachments": []}),
+            ("interfaces.backlog", {"is_voice_input": True}),
+            ("interfaces.backlog", {"skip_mention_check": True}),
+            ("interfaces.request", {"skip_mention_check": True}),
+            ("interfaces.inbound", {"reply_timeout": 5}),
+            ("interfaces.inbound", {"history": []}),
+            ("interfaces.inbound", {"wait_reply": True}),
+            ("interfaces.inbound", {"backlog": True}),
+        ],
+    )
+    async def test_a_parameter_of_another_call_is_refused(
+        self, extras: Extras, method: str, extra: dict[str, Any]
+    ) -> None:
+        client = await extras.connect()
+        await register(client)
+        await client.expect(ErrorCode.INVALID_PARAMS, method, **inbound_args(**extra))
+        assert extras.messaging.enqueued == [] and extras.messaging.recorded == []

@@ -14,7 +14,7 @@ External endpoints
 ------------------
 
 An endpoint is a database row describing any HTTP service, created from the WebUI wizard with
-the JSON presets in ``providers/`` or by an extension (``endpoints.ensure``, see
+the JSON presets in ``providers/`` or by an extension (``endpoints.add``, see
 :doc:`plugin_platform/extension_runtime`). A protocol adapter
 (``core/external_endpoints/adapters``) speaks to it, a bridge
 (``core/external_endpoints/bridges``) wraps it, and the registry
@@ -37,10 +37,10 @@ Zen
 Zen is an ordinary endpoint. The Zen LLM Engine is a separate container
 (``synth-zen-llm-engine`` in ``docker-compose.yml``) that exposes a browser-driven chat UI as an
 OpenAI-style API, and the ``official/zen`` extension registers it
-(``endpoints.ensure``): on a fresh install it creates ``zen-llm-engine`` with the settings Zen
+(``endpoints.add``): on a fresh install it creates ``zen-llm-engine`` with the settings Zen
 needs (a 300 s timeout and a ``downstream_char_budget`` of 24000, because Zen splits larger
-prompts), never behind an operator who configured other endpoints, and only filling in what an
-existing endpoint lacks. The Core seeds, names and tunes nothing for Zen, and the SyntH
+prompts), never behind an operator who configured other endpoints (``endpoints.has_cortex``), and only
+filling in what an existing endpoint lacks (``endpoints.fill``). The Core seeds, names and tunes nothing for Zen, and the SyntH
 repository contains no driver code for it.
 
 Agentic runtime

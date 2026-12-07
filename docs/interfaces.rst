@@ -198,7 +198,7 @@ The **OpenAI-compatible API** (``official/openai_api``) exposes Synthetic Heart 
 
 - Serves ``/v1/models``, ``/v1/models/{id}``, ``/v1/chat/completions`` and ``/v1/completions``; with ``"stream": true`` the answer is standard server-sent events ending in ``data: [DONE]``.
 - Exposes the synth as one model named after it, whose ``capabilities`` are the union of what its engines provide.
-- Turns each request into a turn of the synth message chain (``interfaces.inbound`` with ``wait_reply``), letting the currently loaded Cortex engine drive the reply. A turn the agent lane runs detached answers the waiting request when its text is delivered.
+- Turns each request into a turn of the synth message chain (``interfaces.request``), letting the currently loaded Cortex engine drive the reply. A turn the agent lane runs detached answers the waiting request when its text is delivered.
 
 **Configuration** (the extension's settings in the WebUI)
 

@@ -12,7 +12,7 @@ where that key is sent:
 * never one that **holds an API key**: the extension cannot read, set or keep a key, and
   cannot repoint a keyed endpoint;
 * an existing endpoint only gets settings it **lacks** (``extra_config`` keys the operator
-  set are left alone) and, on request, a new base URL.
+  set are left alone) or, with a call of its own, a new base URL.
 """
 
 from __future__ import annotations
@@ -111,8 +111,43 @@ def _subsystems(raw: dict[str, Any]) -> dict[str, bool]:
     return dict(raw)
 
 
+def _protocol(ctx: CallContext, protocol: str) -> str:
+    own = {p.name for p in ctx.manifest.provides.protocols}
+    if protocol not in PROTOCOLS and protocol not in own:
+        raise RpcError(
+            ErrorCode.INVALID_PARAMS,
+            f"protocol {protocol!r} is neither {', '.join(PROTOCOLS)} nor one this "
+            "extension provides (provides.protocols)",
+        )
+    return protocol
+
+
+def _not_keyed(found: EndpointInfo) -> None:
+    if found.has_key:
+        raise RpcError(
+            ErrorCode.PERMISSION_DENIED,
+            f"endpoint {found.name!r} holds an API key: it is the operator's, not yours",
+        )
+
+
 def register_endpoint_api(gateway: Gateway, port: EndpointPort) -> None:
-    """Register ``endpoints.get`` and ``endpoints.ensure`` on the gateway."""
+    """Register the ``endpoints.*`` calls on the gateway.
+
+    One call, one operation: ``get`` and ``has_cortex`` read, ``add`` creates,
+    ``fill`` adds the settings an endpoint lacks, ``repoint`` changes its address. An
+    extension that wants "create it, or complete it" asks ``get`` first and picks the
+    call; what to do when the operator already has a model is its own decision, taken
+    from ``has_cortex``."""
+
+    async def existing(ctx: CallContext, name: str) -> EndpointInfo:
+        _declared(ctx, name)
+        found = await port.get(name)
+        if found is None:
+            raise RpcError(
+                ErrorCode.INVALID_PARAMS, f"endpoint {name!r} does not exist"
+            )
+        _not_keyed(found)
+        return found
 
     async def get(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
         _declared(ctx, args["name"])
@@ -126,73 +161,68 @@ def register_endpoint_api(gateway: Gateway, port: EndpointPort) -> None:
             "has_key": found.has_key,
         }
 
-    async def ensure(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+    async def has_cortex(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        return {"has_cortex": await port.count_cortex() > 0}
+
+    async def add(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
         name = args["name"]
         _declared(ctx, name)
-        protocol = args["protocol"]
-        own = {p.name for p in ctx.manifest.provides.protocols}
-        if protocol not in PROTOCOLS and protocol not in own:
-            raise RpcError(
-                ErrorCode.INVALID_PARAMS,
-                f"protocol {protocol!r} is neither {', '.join(PROTOCOLS)} nor one this "
-                "extension provides (provides.protocols)",
-            )
+        protocol = _protocol(ctx, args["protocol"])
         base_url = _url(args["base_url"])
         extra = _extra(args["extra_config"])
         subsystems = _subsystems(args["subsystem_map"])
-        found = await port.get(name)
-        if found is None:
-            if args["only_if_no_cortex"] and await port.count_cortex() > 0:
-                return {
-                    "created": False,
-                    "skipped": "a cortex endpoint is already configured",
-                }
-            created = await port.add(
-                name,
-                args["display_label"] or name,
-                base_url,
-                protocol,
-                extra,
-                subsystems,
-            )
-            return {"created": True, "id": created}
-        if found.has_key:
+        if await port.get(name) is not None:
             raise RpcError(
-                ErrorCode.PERMISSION_DENIED,
-                f"endpoint {name!r} holds an API key: it is the operator's, not yours",
+                ErrorCode.INVALID_PARAMS,
+                f"endpoint {name!r} already exists: use endpoints.fill or "
+                "endpoints.repoint",
             )
-        missing = {k: v for k, v in extra.items() if k not in found.extra_config}
-        new_url = (
-            base_url if args["update_base_url"] and base_url != found.base_url else None
+        created = await port.add(
+            name, args["display_label"] or name, base_url, protocol, extra, subsystems
         )
-        if missing or new_url is not None:
-            await port.update(
-                found.id,
-                base_url=new_url,
-                extra_config={**found.extra_config, **missing} if missing else None,
-            )
-        return {
-            "created": False,
-            "id": found.id,
-            "added": sorted(missing),
-            "base_url_changed": new_url is not None,
-        }
+        return {"id": created}
 
+    async def fill(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        found = await existing(ctx, args["name"])
+        extra = _extra(args["extra_config"])
+        missing = {k: v for k, v in extra.items() if k not in found.extra_config}
+        if missing:
+            await port.update(found.id, extra_config={**found.extra_config, **missing})
+        return {"added": sorted(missing)}
+
+    async def repoint(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        found = await existing(ctx, args["name"])
+        base_url = _url(args["base_url"])
+        if base_url == found.base_url:
+            return {"changed": False}
+        await port.update(found.id, base_url=base_url)
+        return {"changed": True}
+
+    name_param = Param("name", "str", max_length=63, pattern=NAME_RE)
     gateway.register(
         ApiMethod(
             "endpoints.get",
             CAP_ENDPOINTS,
-            (Param("name", "str", max_length=63, pattern=NAME_RE),),
+            (name_param,),
             get,
             "Whether a declared endpoint exists, and its base URL.",
         )
     )
     gateway.register(
         ApiMethod(
-            "endpoints.ensure",
+            "endpoints.has_cortex",
+            CAP_ENDPOINTS,
+            (),
+            has_cortex,
+            "Whether the operator has an enabled endpoint that serves the cortex.",
+        )
+    )
+    gateway.register(
+        ApiMethod(
+            "endpoints.add",
             CAP_ENDPOINTS,
             (
-                Param("name", "str", max_length=63, pattern=NAME_RE),
+                name_param,
                 Param("base_url", "str", max_length=512),
                 Param(
                     "display_label", "str", required=False, default="", max_length=120
@@ -206,10 +236,26 @@ def register_endpoint_api(gateway: Gateway, port: EndpointPort) -> None:
                 ),
                 Param("extra_config", "object", required=False, default={}),
                 Param("subsystem_map", "object", required=False, default={}),
-                Param("only_if_no_cortex", "bool", required=False, default=False),
-                Param("update_base_url", "bool", required=False, default=False),
             ),
-            ensure,
-            "Create a declared endpoint, or fill in what an existing one lacks.",
+            add,
+            "Create a declared endpoint that does not exist yet.",
+        )
+    )
+    gateway.register(
+        ApiMethod(
+            "endpoints.fill",
+            CAP_ENDPOINTS,
+            (name_param, Param("extra_config", "object")),
+            fill,
+            "Add the settings a declared endpoint lacks; the ones it has stay as they are.",
+        )
+    )
+    gateway.register(
+        ApiMethod(
+            "endpoints.repoint",
+            CAP_ENDPOINTS,
+            (name_param, Param("base_url", "str", max_length=512)),
+            repoint,
+            "Change the base URL of a declared endpoint (to heal a known-stale address).",
         )
     )

@@ -157,7 +157,7 @@ class TestAnnouncing:
         env, _host = provider_env
         client = await env.connect(live_manifest(), grant=CAPS)
         await client.expect(
-            ErrorCode.INVALID_PARAMS, "live.event", session_id="s", type="turn_complete"
+            ErrorCode.INVALID_PARAMS, "live.turn_complete", session_id="s"
         )
 
     @pytest.mark.asyncio
@@ -230,30 +230,23 @@ class TestSession:
         client, engine = await announce(env, host)
         answering(client, {"live.open": {"ok": True}, "live.close": {}})
         await engine.open_session("s1")
+        await client.call("live.session_state", session_id="s1", state="connected")
         await client.call(
-            "live.event", session_id="s1", type="state", state="connected"
+            "live.output_audio", session_id="s1", pcm=b64(PCM), rate=24000
         )
         await client.call(
-            "live.event", session_id="s1", type="audio", pcm=b64(PCM), rate=24000
+            "live.transcript", session_id="s1", text=" ciao ", side="input"
         )
         await client.call(
-            "live.event",
+            "live.tool_call",
             session_id="s1",
-            type="transcript",
-            text=" ciao ",
-            side="input",
-        )
-        await client.call(
-            "live.event",
-            session_id="s1",
-            type="tool_call",
             call_id="c1",
             name="say",
             args={"text": "hi"},
         )
-        await client.call("live.event", session_id="s1", type="interrupted")
-        await client.call("live.event", session_id="s1", type="turn_complete")
-        await client.call("live.event", session_id="s1", type="error", detail="boom")
+        await client.call("live.interrupted", session_id="s1")
+        await client.call("live.turn_complete", session_id="s1")
+        await client.call("live.error", session_id="s1", detail="boom")
         collected: list[LiveEvent] = []
 
         async def read() -> None:
@@ -294,7 +287,7 @@ class TestSession:
         answering(client, {"live.open": {"ok": True}, "live.close": {}})
         await engine.open_session("s1")
         await engine.close_session("s1")
-        result = await client.call("live.event", session_id="s1", type="turn_complete")
+        result = await client.call("live.turn_complete", session_id="s1")
         assert result == {"accepted": False}
 
     @pytest.mark.asyncio
@@ -305,17 +298,16 @@ class TestSession:
         client, engine = await announce(env, host)
         answering(client, {"live.open": {"ok": True}})
         await engine.open_session("s1")
-        for params in (
-            {"type": "audio", "pcm": "!!not base64!!"},
-            {"type": "audio", "pcm": b64(b"\x01")},  # half a sample
-            {"type": "audio", "pcm": ""},
-            {"type": "transcript", "text": "  "},
-            {"type": "tool_call", "call_id": "", "name": ""},
-            {"type": "state", "state": "exploded"},
-            {"type": "nonsense"},
+        for method, params in (
+            ("live.output_audio", {"pcm": "!!not base64!!"}),
+            ("live.output_audio", {"pcm": b64(b"\x01")}),  # half a sample
+            ("live.output_audio", {"pcm": ""}),
+            ("live.transcript", {"text": "  "}),
+            ("live.tool_call", {"call_id": "", "name": ""}),
+            ("live.session_state", {"state": "exploded"}),
         ):
             await client.expect(
-                ErrorCode.INVALID_PARAMS, "live.event", session_id="s1", **params
+                ErrorCode.INVALID_PARAMS, method, session_id="s1", **params
             )
 
     @pytest.mark.asyncio
@@ -373,9 +365,8 @@ class TestSession:
         await engine.open_session("s1")
         await client.expect(
             ErrorCode.INVALID_PARAMS,
-            "live.event",
+            "live.output_audio",
             session_id="s1",
-            type="audio",
             pcm=b64(b"\x00\x00" * (MAX_AUDIO_BYTES // 2 + 1)),
         )
 
@@ -508,32 +499,33 @@ class TestSdk:
     async def test_small_audio_chunks_are_coalesced_and_ordered(self) -> None:
         sent: list[dict[str, Any]] = []
 
-        async def emit(params: dict[str, Any]) -> None:
-            sent.append(params)
+        async def emit(method: str, params: dict[str, Any]) -> None:
+            sent.append({"method": method, **params})
 
         session = LiveSession("s1", _emit=emit)
         tiny = b"\x01\x00" * 120  # 5 ms at 24 kHz
         for _ in range(30):  # 150 ms in total
             await session.audio(tiny, 24000)
         await session.transcript("hello")
-        pcm_events = [e for e in sent if e["type"] == "audio"]
+        pcm_events = [e for e in sent if e["method"] == "live.output_audio"]
         # 100 ms went out as one event when it filled; the rest before the transcript.
         assert len(pcm_events) == 2
         total = sum(len(base64.b64decode(e["pcm"])) for e in pcm_events)
         assert total == len(tiny) * 30
-        assert sent[-1]["type"] == "transcript" and sent[-2]["type"] == "audio"
+        assert sent[-1]["method"] == "live.transcript"
+        assert sent[-2]["method"] == "live.output_audio"
 
     @pytest.mark.asyncio
     async def test_interrupting_drops_the_audio_still_held(self) -> None:
-        sent: list[dict[str, Any]] = []
+        sent: list[str] = []
 
-        async def emit(params: dict[str, Any]) -> None:
-            sent.append(params)
+        async def emit(method: str, params: dict[str, Any]) -> None:
+            sent.append(method)
 
         session = LiveSession("s1", _emit=emit)
         await session.audio(b"\x01\x00" * 100, 24000)
         await session.interrupted()
-        assert [e["type"] for e in sent] == ["interrupted"]
+        assert sent == ["live.interrupted"]
 
 
 class WireCtx:
@@ -1108,9 +1100,7 @@ class TestCallsInLiveMode:
         self, live_rig: LiveRig
     ) -> None:
         client = await live_rig.connect()
-        result = await client.call(
-            "calls.open", path="chat/42", user_id="42", announce=False
-        )
+        result = await client.call("calls.open", path="chat/42", user_id="42")
         assert result["mode"] == "live"
         assert live_rig.live.get(result["call_id"]) is not None
         assert result["call_id"] in live_rig.engine.opened
@@ -1120,11 +1110,9 @@ class TestCallsInLiveMode:
         self, live_rig: LiveRig
     ) -> None:
         client = await live_rig.connect()
-        call_id = (
-            await client.call(
-                "calls.open", path="chat/42", user_id="42", announce=False
-            )
-        )["call_id"]
+        call_id = (await client.call("calls.open", path="chat/42", user_id="42"))[
+            "call_id"
+        ]
         raw = b"\x01\x00" * 4800  # 100 ms at 48 kHz mono
         await client.call(
             "calls.audio",
@@ -1144,11 +1132,9 @@ class TestCallsInLiveMode:
     ) -> None:
         client = await live_rig.connect()
         seen = answering(client, {"call.stream": {}, "call.flush": {}})
-        call_id = (
-            await client.call(
-                "calls.open", path="chat/42", user_id="42", announce=False
-            )
-        )["call_id"]
+        call_id = (await client.call("calls.open", path="chat/42", user_id="42"))[
+            "call_id"
+        ]
         live_rig.engine.emit(LiveEventType.AUDIO, audio=PCM, metadata={"rate": 24000})
         live_rig.engine.emit(LiveEventType.INTERRUPTED)
         await settle()
@@ -1163,9 +1149,7 @@ class TestCallsInLiveMode:
         self, live_rig: LiveRig
     ) -> None:
         client = await live_rig.connect(stream=False)
-        result = await client.call(
-            "calls.open", path="chat/42", user_id="42", announce=False
-        )
+        result = await client.call("calls.open", path="chat/42", user_id="42")
         assert result["mode"] == "classic" and live_rig.live.active() == []
         await client.call(
             "calls.audio", call_id=result["call_id"], pcm=b64(PCM), rate=16000
@@ -1178,9 +1162,7 @@ class TestCallsInLiveMode:
     ) -> None:
         live_rig.enabled = False
         client = await live_rig.connect()
-        result = await client.call(
-            "calls.open", path="chat/42", user_id="42", announce=False
-        )
+        result = await client.call("calls.open", path="chat/42", user_id="42")
         assert result["mode"] == "classic" and live_rig.engine.opened == {}
 
     @pytest.mark.asyncio
@@ -1189,9 +1171,7 @@ class TestCallsInLiveMode:
     ) -> None:
         live_rig.engine.fail_open = True
         client = await live_rig.connect()
-        result = await client.call(
-            "calls.open", path="chat/42", user_id="42", announce=False
-        )
+        result = await client.call("calls.open", path="chat/42", user_id="42")
         assert result["mode"] == "classic"
         assert live_rig.manager.get_session(result["call_id"]) is not None
 
@@ -1200,12 +1180,8 @@ class TestCallsInLiveMode:
         self, live_rig: LiveRig
     ) -> None:
         client = await live_rig.connect()
-        first = await client.call(
-            "calls.open", path="chat/42", user_id="42", announce=False
-        )
-        second = await client.call(
-            "calls.open", path="chat/42", user_id="42", announce=False
-        )
+        first = await client.call("calls.open", path="chat/42", user_id="42")
+        second = await client.call("calls.open", path="chat/42", user_id="42")
         assert first["call_id"] == second["call_id"] and second["mode"] == "live"
         assert len(live_rig.engine.opened) == 1
 
@@ -1215,11 +1191,9 @@ class TestCallsInLiveMode:
     ) -> None:
         client = await live_rig.connect()
         answering(client, {"call.ended": {}})
-        call_id = (
-            await client.call(
-                "calls.open", path="chat/42", user_id="42", announce=False
-            )
-        )["call_id"]
+        call_id = (await client.call("calls.open", path="chat/42", user_id="42"))[
+            "call_id"
+        ]
         live_rig.engine.emit(
             LiveEventType.TRANSCRIPT, text="hi", metadata={"side": "input"}
         )
@@ -1238,11 +1212,9 @@ class TestCallsInLiveMode:
     ) -> None:
         client = await live_rig.connect()
         answering(client, {"call.ended": {}})
-        call_id = (
-            await client.call(
-                "calls.open", path="chat/42", user_id="42", announce=False
-            )
-        )["call_id"]
+        call_id = (await client.call("calls.open", path="chat/42", user_id="42"))[
+            "call_id"
+        ]
         await live_rig.manager.end_call(call_id)
         assert live_rig.engine.closed == [call_id]
 
@@ -1252,11 +1224,9 @@ class TestCallsInLiveMode:
     ) -> None:
         client = await live_rig.connect()
         seen = answering(client, {"call.ended": {}})
-        call_id = (
-            await client.call(
-                "calls.open", path="chat/42", user_id="42", announce=False
-            )
-        )["call_id"]
+        call_id = (await client.call("calls.open", path="chat/42", user_id="42"))[
+            "call_id"
+        ]
         live_rig.engine.events.put_nowait(None)
         await settle()
         assert live_rig.manager.get_session(call_id) is None
@@ -1267,11 +1237,9 @@ class TestCallsInLiveMode:
         self, live_rig: LiveRig
     ) -> None:
         client = await live_rig.connect()
-        call_id = (
-            await client.call(
-                "calls.open", path="chat/42", user_id="42", announce=False
-            )
-        )["call_id"]
+        call_id = (await client.call("calls.open", path="chat/42", user_id="42"))[
+            "call_id"
+        ]
         await client.peer.close()
         await live_rig.env.tasks[0]
         await settle()
@@ -1283,11 +1251,9 @@ class TestCallsInLiveMode:
         self, live_rig: LiveRig
     ) -> None:
         client = await live_rig.connect()
-        call_id = (
-            await client.call(
-                "calls.open", path="chat/42", user_id="42", announce=False
-            )
-        )["call_id"]
+        call_id = (await client.call("calls.open", path="chat/42", user_id="42"))[
+            "call_id"
+        ]
         session = live_rig.manager.get_session(call_id)
         provider = live_rig.manager.get_provider("chat")
         assert provider is not None and session is not None

@@ -216,9 +216,7 @@ class TestOpening:
     @pytest.mark.asyncio
     async def test_open_starts_a_session_the_core_owns(self, rig: Rig) -> None:
         client = await rig.connect()
-        result = await client.call(
-            "calls.open", path="chat/42", user_id="42", announce=False
-        )
+        result = await client.call("calls.open", path="chat/42", user_id="42")
         assert (
             result["kind"] == "audio"
             and result["video"] is None
@@ -286,7 +284,7 @@ class TestOpening:
     ) -> None:
         client = await rig.connect(video=True)
         result = await client.call(
-            "calls.open", path="chat/1", user_id="1", kind="video", announce=False
+            "calls.open", path="chat/1", user_id="1", kind="video"
         )
         assert result["kind"] == "video" and result["video"] == {
             "fps": 10,
@@ -296,7 +294,7 @@ class TestOpening:
         assert rig.video.begun == [result["call_id"]]
         rig.video.feed = None
         second = await client.call(
-            "calls.open", path="chat/2", user_id="2", kind="video", announce=False
+            "calls.open", path="chat/2", user_id="2", kind="video"
         )
         assert (
             second["kind"] == "audio"
@@ -336,7 +334,7 @@ class TestOpening:
         client = await rig.connect(video=True)
         rig.settings["settings"] = SimpleNamespace(fps=12, width=1920, height=1080)
         result = await client.call(
-            "calls.open", path="chat/1", user_id="1", kind="video", announce=False
+            "calls.open", path="chat/1", user_id="1", kind="video"
         )
         assert result["kind"] == "audio" and result["video"] is None
 
@@ -344,7 +342,7 @@ class TestOpening:
     async def test_an_audio_only_provider_never_gets_video(self, rig: Rig) -> None:
         client = await rig.connect(video=False)
         result = await client.call(
-            "calls.open", path="chat/1", user_id="1", kind="video", announce=False
+            "calls.open", path="chat/1", user_id="1", kind="video"
         )
         assert result["kind"] == "audio" and rig.video.begun == []
 
@@ -352,9 +350,7 @@ class TestOpening:
 class TestAudio:
     async def _open(self, rig: Rig) -> tuple[Client, str]:
         client = await rig.connect()
-        opened = await client.call(
-            "calls.open", path="chat/42", user_id="42", announce=False
-        )
+        opened = await client.call("calls.open", path="chat/42", user_id="42")
         return client, opened["call_id"]
 
     @pytest.mark.asyncio
@@ -438,9 +434,7 @@ class TestSpeechAndTurns:
         self, rig: Rig, tmp_path: Path
     ) -> None:
         client = await rig.connect()
-        opened = await client.call(
-            "calls.open", path="chat/42", user_id="42", announce=False
-        )
+        opened = await client.call("calls.open", path="chat/42", user_id="42")
         session = rig.manager.get_session(opened["call_id"])
         assert session is not None
         voice = tmp_path / "reply.wav"
@@ -469,9 +463,7 @@ class TestSpeechAndTurns:
     @pytest.mark.asyncio
     async def test_what_the_caller_said_becomes_a_call_turn(self, rig: Rig) -> None:
         client = await rig.connect()
-        opened = await client.call(
-            "calls.open", path="chat/42", user_id="42", announce=False
-        )
+        opened = await client.call("calls.open", path="chat/42", user_id="42")
         session = rig.manager.get_session(opened["call_id"])
         assert session is not None
         provider = rig.manager.get_provider("chat")
@@ -495,9 +487,7 @@ class TestSpeechAndTurns:
         from synth_sdk.rpc import RpcError
 
         client = await rig.connect()
-        opened = await client.call(
-            "calls.open", path="chat/42", user_id="42", announce=False
-        )
+        opened = await client.call("calls.open", path="chat/42", user_id="42")
         session = rig.manager.get_session(opened["call_id"])
         assert session is not None
         answering(client, {"call.play": RpcError(ErrorCode.INTERNAL_ERROR, "boom")})
@@ -513,7 +503,7 @@ class TestVideoFrames:
     async def _open(self, rig: Rig) -> tuple[Client, str]:
         client = await rig.connect(video=True)
         opened = await client.call(
-            "calls.open", path="chat/1", user_id="1", kind="video", announce=False
+            "calls.open", path="chat/1", user_id="1", kind="video"
         )
         return client, opened["call_id"]
 
@@ -565,9 +555,7 @@ class TestEnding:
     @pytest.mark.asyncio
     async def test_end_closes_the_session_and_stops_the_camera(self, rig: Rig) -> None:
         client = await rig.connect()
-        opened = await client.call(
-            "calls.open", path="chat/42", user_id="42", announce=False
-        )
+        opened = await client.call("calls.open", path="chat/42", user_id="42")
         seen = answering(client, {"call.ended": {}})
         assert await client.call("calls.end", call_id=opened["call_id"]) == {
             "ended": True
@@ -583,9 +571,7 @@ class TestEnding:
     @pytest.mark.asyncio
     async def test_the_core_ending_a_call_tells_the_extension(self, rig: Rig) -> None:
         client = await rig.connect()
-        opened = await client.call(
-            "calls.open", path="chat/42", user_id="42", announce=False
-        )
+        opened = await client.call("calls.open", path="chat/42", user_id="42")
         seen = answering(client, {"call.ended": {}})
         await rig.manager.end_call(opened["call_id"])
         await asyncio.sleep(0.05)
@@ -600,9 +586,7 @@ class TestEnding:
         self, rig: Rig
     ) -> None:
         client = await rig.connect()
-        opened = await client.call(
-            "calls.open", path="chat/42", user_id="42", announce=False
-        )
+        opened = await client.call("calls.open", path="chat/42", user_id="42")
         await client.peer.close()
         await asyncio.sleep(0.1)
         assert rig.video.ended == [opened["call_id"]]  # the camera stops too

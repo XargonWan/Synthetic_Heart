@@ -1,7 +1,7 @@
 """Interfaces as extensions: registration, inbound and outbound messages (M3).
 
 An interface extension talks to a chat platform. It reaches the Core through
-three RPC methods, and the Core reaches it through one:
+RPC methods (one operation each), and the Core reaches it through one:
 
 * ``interfaces.register`` / ``interfaces.unregister``: the extension announces an
   interface id **it declared in its manifest**. The Core then creates a
@@ -14,6 +14,11 @@ three RPC methods, and the Core reaches it through one:
   chat history, tracks the path, answers ``/commands`` and puts everything else
   on ``message_queue``. The extension never sees the history or the queue, and
   there is no other way to feed the message chain.
+* ``interfaces.backlog``: a message that arrived while the interface was away. It is
+  filed in the chat history under its own time and nothing else happens (no command,
+  no turn, no media).
+* ``interfaces.request``: the message of a request/response interface (an HTTP API).
+  The turn runs and its text comes back in the answer.
 * ``interface.send_message`` (Core to extension): the Core asks the extension to
   deliver a reply.
 
@@ -90,7 +95,7 @@ MAX_TEXT = 20_000
 MAX_NAME = 200
 SEND_TIMEOUT = 30.0
 MAX_AVATAR_BYTES = 700_000
-#: The longest ``wait_reply`` holds a call open, in seconds.
+#: The longest ``interfaces.request`` holds a call open, in seconds.
 MAX_REPLY_WAIT = 900.0
 RESOLVE_TIMEOUT = 3.0
 
@@ -877,14 +882,21 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
         await host.unregister(args["interface_id"], remote)
         return {"unregistered": True}
 
-    async def inbound(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+    async def _deliver(
+        ctx: CallContext, args: dict[str, Any], method: str
+    ) -> dict[str, Any]:
+        """What the three ways a message comes in share: check it, import its media,
+        record it. ``interfaces.inbound`` queues it (or runs a command),
+        ``interfaces.backlog`` stops after recording it, ``interfaces.request`` waits for
+        the turn's answer. Each of them is a call of its own: the wire never carries a
+        mode, only this function does."""
+        backlog = method == "interfaces.backlog"
+        wait = method == "interfaces.request"
         interface_id = args["interface_id"]
         remote = _owned(ctx.session).get(interface_id)
         if remote is None:
             stats.rejected += 1
-            gateway.record(
-                ctx.extension_id, "interfaces.inbound", "denied", interface_id
-            )
+            gateway.record(ctx.extension_id, method, "denied", interface_id)
             raise RpcError(
                 ErrorCode.PERMISSION_DENIED,
                 f"{interface_id!r} is not an interface you registered",
@@ -894,9 +906,7 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
         name = parse_interface_path(path)[0]
         if problem or name != interface_id:
             stats.rejected += 1
-            gateway.record(
-                ctx.extension_id, "interfaces.inbound", "invalid_params", str(path)[:80]
-            )
+            gateway.record(ctx.extension_id, method, "invalid_params", str(path)[:80])
             raise RpcError(
                 ErrorCode.INVALID_PARAMS,
                 f"path {problem}"
@@ -905,9 +915,7 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
             )
         if not match_path(path, remote.spec.patterns):
             stats.rejected += 1
-            gateway.record(
-                ctx.extension_id, "interfaces.inbound", "invalid_params", "pattern"
-            )
+            gateway.record(ctx.extension_id, method, "invalid_params", "pattern")
             raise RpcError(
                 ErrorCode.INVALID_PARAMS,
                 "path does not match a pattern declared in the manifest",
@@ -979,7 +987,22 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
             )
 
         sent_at = _parse_timestamp(args["timestamp"])
-        attachments_in = None if args["backlog"] else args["attachments"]
+        own_in = None if backlog else args["attachments"]
+        # The media of the message this one replies to travel inside ``reply_to``, as
+        # that message's own data: a reply to a photo hands over the photo so the model
+        # sees what the reply is about. A message has its own media or the quoted
+        # one, never both.
+        quoted_in = (
+            reply_to.get("attachments")
+            if isinstance(reply_to, dict) and not backlog
+            else None
+        )
+        if own_in and quoted_in:
+            raise RpcError(
+                ErrorCode.INVALID_PARAMS,
+                "a message carries its own attachments or those of reply_to, not both",
+            )
+        attachments_in = own_in or quoted_in
         imported: list[dict[str, Any]] = []
         if attachments_in:
             if media is None:
@@ -998,7 +1021,7 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
                 stats.rejected += 1
                 gateway.record(
                     ctx.extension_id,
-                    "interfaces.inbound",
+                    method,
                     "invalid_params",
                     f"attachment: {exc.reason}",
                 )
@@ -1049,7 +1072,7 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
                 }
                 for a in imported
             ]
-        if imported and args["attachments_are_quoted"] and reply_namespace is not None:
+        if imported and quoted_in and reply_namespace is not None:
             # The files are the media of the message this one replies to, handed over so
             # the model can see what the reply is about: what Iris sees in them is filed
             # under the quoted message's id, not under this reply's.
@@ -1078,12 +1101,11 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
         stats.inbound += 1
         stats.last_inbound = time.time()
 
-        if args["backlog"]:
+        if backlog:
             # History delivered late: it belongs in the chat history under its own
             # time and nowhere else (no command, no turn).
             return {"stored": True}
 
-        wait = bool(args["wait_reply"])
         if text.startswith("/"):
             reply = await messaging.command(
                 text, sender_id, interface_id, {"bot": remote, "wrapped": wrapped}
@@ -1105,6 +1127,33 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
             )
             return {"queued": True}
         return await _turn_and_wait(remote, wrapped, args, path, chat_id, text)
+
+    async def inbound(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        return await _deliver(
+            ctx,
+            {**args, "history": None, "reply_timeout": 0.0},
+            "interfaces.inbound",
+        )
+
+    async def backlog_message(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        return await _deliver(
+            ctx,
+            {
+                **args,
+                "skip_mention_check": False,
+                "is_explicit_trigger": False,
+                "is_voice_input": False,
+                "attachments": None,
+                "history": None,
+                "reply_timeout": 0.0,
+            },
+            "interfaces.backlog",
+        )
+
+    async def request(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+        return await _deliver(
+            ctx, {**args, "skip_mention_check": False}, "interfaces.request"
+        )
 
     async def _turn_and_wait(
         remote: RemoteInterface,
@@ -1174,6 +1223,41 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
     )
 
     ident = Param("interface_id", max_length=64, pattern=_ID_RE)
+    #: What any message that comes in says about itself.
+    message_params = (
+        ident,
+        Param("path", max_length=512),
+        Param("text", max_length=MAX_TEXT),
+        Param("sender_id", max_length=MAX_NAME),
+        Param("sender_name", max_length=MAX_NAME),
+        optional("sender_full_name", max_length=MAX_NAME),
+        optional("message_id", max_length=MAX_NAME),
+        optional("chat_id", max_length=MAX_NAME),
+        optional("thread_id", max_length=MAX_NAME),
+        Param(
+            "chat_type", required=False, default="private", choices=("private", "group")
+        ),
+        optional("chat_title", max_length=MAX_NAME),
+        optional("sender_username", max_length=MAX_NAME),
+        optional("chat_username", max_length=MAX_NAME),
+        Param("reply_to", "object", required=False, default=None, max_length=8),
+        Param("forwarded_from", "object", required=False, default=None, max_length=8),
+        optional("timestamp", max_length=40),
+        Param(
+            "human_count",
+            "int",
+            required=False,
+            default=None,
+            minimum=0,
+            maximum=1_000_000,
+        ),
+    )
+    #: What a live message adds: how it reached the synth and what it carries.
+    spoken_params = (
+        Param("is_explicit_trigger", "bool", required=False, default=False),
+        Param("is_voice_input", "bool", required=False, default=False),
+        Param("attachments", "json", required=False, default=None),
+    )
     for method in (
         ApiMethod(
             "interfaces.register",
@@ -1227,48 +1311,27 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
             "interfaces.inbound",
             CAP_INBOUND,
             (
-                ident,
-                Param("path", max_length=512),
-                Param("text", max_length=MAX_TEXT),
-                Param("sender_id", max_length=MAX_NAME),
-                Param("sender_name", max_length=MAX_NAME),
-                optional("sender_full_name", max_length=MAX_NAME),
-                optional("message_id", max_length=MAX_NAME),
-                optional("chat_id", max_length=MAX_NAME),
-                optional("thread_id", max_length=MAX_NAME),
-                Param(
-                    "chat_type",
-                    required=False,
-                    default="private",
-                    choices=("private", "group"),
-                ),
-                optional("chat_title", max_length=MAX_NAME),
-                optional("sender_username", max_length=MAX_NAME),
-                optional("chat_username", max_length=MAX_NAME),
-                Param("reply_to", "object", required=False, default=None, max_length=8),
-                Param(
-                    "forwarded_from",
-                    "object",
-                    required=False,
-                    default=None,
-                    max_length=8,
-                ),
+                *message_params,
                 Param("skip_mention_check", "bool", required=False, default=False),
-                Param("is_explicit_trigger", "bool", required=False, default=False),
-                Param("is_voice_input", "bool", required=False, default=False),
-                optional("timestamp", max_length=40),
-                Param("backlog", "bool", required=False, default=False),
-                Param(
-                    "human_count",
-                    "int",
-                    required=False,
-                    default=None,
-                    minimum=0,
-                    maximum=1_000_000,
-                ),
-                Param("attachments", "json", required=False, default=None),
-                Param("attachments_are_quoted", "bool", required=False, default=False),
-                Param("wait_reply", "bool", required=False, default=False),
+                *spoken_params,
+            ),
+            inbound,
+            "Deliver a message received on the platform to the Core.",
+        ),
+        ApiMethod(
+            "interfaces.backlog",
+            CAP_INBOUND,
+            message_params,
+            backlog_message,
+            "File a message that arrived while the interface was away, in the chat history "
+            "only: no command runs and no turn starts.",
+        ),
+        ApiMethod(
+            "interfaces.request",
+            CAP_INBOUND,
+            (
+                *message_params,
+                *spoken_params,
                 Param("history", "json", required=False, default=None),
                 Param(
                     "reply_timeout",
@@ -1279,8 +1342,9 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
                     maximum=MAX_REPLY_WAIT,
                 ),
             ),
-            inbound,
-            "Deliver a message received on the platform to the Core.",
+            request,
+            "Deliver a message of a request/response interface and wait for the text of "
+            "the turn's answer.",
             timeout=MAX_REPLY_WAIT + 30.0,
         ),
     ):

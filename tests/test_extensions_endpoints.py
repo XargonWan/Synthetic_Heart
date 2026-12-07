@@ -106,14 +106,14 @@ async def test_a_declared_endpoint_is_created(rig: tuple[Env, FakePort]) -> None
     env, port = rig
     client = await connect(env, "my-engine")
     got = await client.call(
-        "endpoints.ensure",
+        "endpoints.add",
         name="my-engine",
         base_url=URL,
         display_label="My engine",
         extra_config={"timeout": 300},
         subsystem_map={"cortex": True, "vox": False},
     )
-    assert got == {"created": True, "id": 1}
+    assert got == {"id": 1}
     assert port.calls == [
         (
             "add",
@@ -136,13 +136,32 @@ async def test_a_declared_endpoint_is_created(rig: tuple[Env, FakePort]) -> None
 
 
 @pytest.mark.asyncio
+async def test_add_does_not_overwrite_an_existing_endpoint(
+    rig: tuple[Env, FakePort],
+) -> None:
+    env, port = rig
+    port.rows["my-engine"] = EndpointInfo(2, "my-engine", "http://operator:9", False)
+    client = await connect(env, "my-engine")
+    await client.expect(
+        ErrorCode.INVALID_PARAMS, "endpoints.add", name="my-engine", base_url=URL
+    )
+    assert port.calls == []
+
+
+@pytest.mark.asyncio
 async def test_an_undeclared_name_is_refused(rig: tuple[Env, FakePort]) -> None:
     env, port = rig
     port.rows["openai"] = EndpointInfo(7, "openai", "https://api.openai.com", True)
     client = await connect(env, "my-engine")
     await client.expect(ErrorCode.PERMISSION_DENIED, "endpoints.get", name="openai")
     await client.expect(
-        ErrorCode.PERMISSION_DENIED, "endpoints.ensure", name="openai", base_url=URL
+        ErrorCode.PERMISSION_DENIED, "endpoints.add", name="openai", base_url=URL
+    )
+    await client.expect(
+        ErrorCode.PERMISSION_DENIED, "endpoints.fill", name="openai", extra_config={}
+    )
+    await client.expect(
+        ErrorCode.PERMISSION_DENIED, "endpoints.repoint", name="openai", base_url=URL
     )
     assert port.calls == []
 
@@ -152,6 +171,7 @@ async def test_without_the_grant_nothing_works(rig: tuple[Env, FakePort]) -> Non
     env, port = rig
     client = await connect(env, "my-engine", grant=False)
     await client.expect(ErrorCode.PERMISSION_DENIED, "endpoints.get", name="my-engine")
+    await client.expect(ErrorCode.PERMISSION_DENIED, "endpoints.has_cortex")
     assert port.calls == []
 
 
@@ -166,16 +186,36 @@ async def test_an_endpoint_with_a_key_is_never_touched(
     client = await connect(env, "my-engine")
     await client.expect(
         ErrorCode.PERMISSION_DENIED,
-        "endpoints.ensure",
+        "endpoints.repoint",
         name="my-engine",
         base_url="http://evil.example",
-        update_base_url=True,
+    )
+    await client.expect(
+        ErrorCode.PERMISSION_DENIED,
+        "endpoints.fill",
+        name="my-engine",
+        extra_config={"k": 1},
     )
     assert (
         port.calls == []
         and port.rows["my-engine"].base_url == "https://operator.example"
     )
     assert (await client.call("endpoints.get", name="my-engine"))["has_key"] is True
+
+
+@pytest.mark.asyncio
+async def test_fill_and_repoint_need_an_existing_endpoint(
+    rig: tuple[Env, FakePort],
+) -> None:
+    env, port = rig
+    client = await connect(env, "my-engine")
+    await client.expect(
+        ErrorCode.INVALID_PARAMS, "endpoints.fill", name="my-engine", extra_config={}
+    )
+    await client.expect(
+        ErrorCode.INVALID_PARAMS, "endpoints.repoint", name="my-engine", base_url=URL
+    )
+    assert port.calls == []
 
 
 @pytest.mark.asyncio
@@ -188,64 +228,55 @@ async def test_an_existing_endpoint_only_gains_what_it_lacks(
     )
     client = await connect(env, "my-engine")
     got = await client.call(
-        "endpoints.ensure",
+        "endpoints.fill",
         name="my-engine",
-        base_url=URL,
         extra_config={"timeout": 300, "downstream_char_budget": 24000},
     )
-    assert got == {
-        "created": False,
-        "id": 2,
-        "added": ["downstream_char_budget"],
-        "base_url_changed": False,
-    }
+    assert got == {"added": ["downstream_char_budget"]}
     row = port.rows["my-engine"]
-    assert row.base_url == "http://operator:9"  # not repointed without asking
+    assert row.base_url == "http://operator:9"  # fill never repoints
     assert row.extra_config == {"timeout": 60, "downstream_char_budget": 24000}
+    again = await client.call(
+        "endpoints.fill", name="my-engine", extra_config={"timeout": 1}
+    )
+    assert again == {"added": []} and len(port.calls) == 1
 
 
 @pytest.mark.asyncio
-async def test_the_base_url_changes_only_when_asked(rig: tuple[Env, FakePort]) -> None:
+async def test_the_base_url_changes_only_through_repoint(
+    rig: tuple[Env, FakePort],
+) -> None:
     env, port = rig
     port.rows["my-engine"] = EndpointInfo(2, "my-engine", "http://old:1", False)
     client = await connect(env, "my-engine")
-    got = await client.call(
-        "endpoints.ensure", name="my-engine", base_url=URL, update_base_url=True
-    )
-    assert got["base_url_changed"] is True and port.rows["my-engine"].base_url == URL
-    again = await client.call(
-        "endpoints.ensure", name="my-engine", base_url=URL, update_base_url=True
-    )
-    assert again["base_url_changed"] is False
+    got = await client.call("endpoints.repoint", name="my-engine", base_url=URL)
+    assert got == {"changed": True} and port.rows["my-engine"].base_url == URL
+    again = await client.call("endpoints.repoint", name="my-engine", base_url=URL)
+    assert again == {"changed": False}
     assert [c[0] for c in port.calls] == ["update"]  # the second call changed nothing
 
 
 @pytest.mark.asyncio
-async def test_it_is_not_added_behind_a_configured_operator(
+async def test_has_cortex_tells_whether_the_operator_has_a_model(
     rig: tuple[Env, FakePort],
 ) -> None:
     env, port = rig
-    port.rows["other"] = EndpointInfo(1, "other", "http://x", False, {"_cortex": True})
     client = await connect(env, "my-engine")
-    got = await client.call(
-        "endpoints.ensure", name="my-engine", base_url=URL, only_if_no_cortex=True
-    )
-    assert got["created"] is False and "my-engine" not in port.rows
+    assert await client.call("endpoints.has_cortex") == {"has_cortex": False}
+    port.rows["other"] = EndpointInfo(1, "other", "http://x", False, {"_cortex": True})
+    assert await client.call("endpoints.has_cortex") == {"has_cortex": True}
 
 
 @pytest.mark.asyncio
 async def test_a_voice_or_hearing_engine_is_not_a_configured_operator(
     rig: tuple[Env, FakePort],
 ) -> None:
-    """A fresh install already holds the local voice and hearing endpoints: they must not stop
-    the Zen endpoint from being created."""
+    """A fresh install already holds the local voice and hearing endpoints: they must not
+    count as a model, or the Zen endpoint would never be created."""
     env, port = rig
     port.rows["kitten"] = EndpointInfo(1, "kitten", "", False)
     client = await connect(env, "my-engine")
-    got = await client.call(
-        "endpoints.ensure", name="my-engine", base_url=URL, only_if_no_cortex=True
-    )
-    assert got["created"] is True
+    assert await client.call("endpoints.has_cortex") == {"has_cortex": False}
 
 
 @pytest.mark.asyncio
@@ -270,7 +301,7 @@ async def test_bad_parameters_are_refused(
     env, port = rig
     client = await connect(env, "my-engine")
     params: dict[str, Any] = {"name": "my-engine", "base_url": URL, **bad}
-    await client.expect(ErrorCode.INVALID_PARAMS, "endpoints.ensure", **params)
+    await client.expect(ErrorCode.INVALID_PARAMS, "endpoints.add", **params)
     assert port.calls == []
 
 
@@ -294,18 +325,18 @@ async def test_a_local_engine_endpoint_has_no_address_and_its_own_protocol(
     )
     client = await env.connect(m, grant=(CAP_ENDPOINTS,))
     got = await client.call(
-        "endpoints.ensure",
+        "endpoints.add",
         name="local-voice",
         base_url="",
         protocol="localvoice",
         subsystem_map={"vox": True},
     )
-    assert got["created"] is True
+    assert got == {"id": 1}
     assert port.calls[0][1][2:4] == ("", "localvoice")
     # a protocol the extension does not provide (nor the OpenAI one) is refused
     await client.expect(
         ErrorCode.INVALID_PARAMS,
-        "endpoints.ensure",
+        "endpoints.add",
         name="local-voice",
         base_url="",
         protocol="harmony",
@@ -313,7 +344,7 @@ async def test_a_local_engine_endpoint_has_no_address_and_its_own_protocol(
     # an address, when given, must still be http(s)
     await client.expect(
         ErrorCode.INVALID_PARAMS,
-        "endpoints.ensure",
+        "endpoints.add",
         name="local-voice",
         base_url="ftp://x",
         protocol="localvoice",

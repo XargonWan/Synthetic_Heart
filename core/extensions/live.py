@@ -17,12 +17,23 @@ Extension to Core:
 ``live.provider``
     announce the engine: ``name``, ``label``, the PCM rates it takes and gives
     (16 kHz in, 24 kHz out by default) and the longest session it can hold, if any;
-``live.event``
-    something the model did in a session: ``audio`` (raw 16-bit mono PCM, any chunk of
-    up to ~8 s), ``transcript`` (``side`` is ``input`` for the caller, ``output`` for the
-    model), ``tool_call``, ``turn_complete``, ``interrupted`` (the caller spoke over the
-    model: drop what is queued), ``state`` (``connected``, ``reconnecting``, ``closed``,
-    with an optional ``resume_handle``) or ``error``.
+One call per kind of thing the model does in a session, each with its own parameters:
+
+``live.output_audio``
+    the model speaks: raw 16-bit mono PCM (base64), any chunk of up to ~8 s;
+``live.transcript``
+    what was said (``side`` is ``input`` for the caller, ``output`` for the model);
+``live.tool_call``
+    the model asks for an action (``call_id``, ``name``, ``args``);
+``live.turn_complete``
+    the model finished answering;
+``live.interrupted``
+    the caller spoke over the model: drop what is queued;
+``live.session_state``
+    the connection to the model (``connected``, ``reconnecting``, ``closed``, with an
+    optional ``resume_handle``);
+``live.error``
+    something went wrong in the session.
 
 Core to extension: ``live.open`` (a session: persona, tools, voice, language, resume
 handle), ``live.audio`` (what the caller says, 16 kHz mono PCM; a notification),
@@ -40,6 +51,7 @@ import base64
 import json
 import re
 from collections.abc import AsyncIterator
+from collections.abc import Callable
 from typing import Any, Protocol
 
 from synth_sdk.rpc import ErrorCode, RpcError
@@ -63,15 +75,6 @@ MAX_RESULT_BYTES = 60_000
 OPEN_TIMEOUT = 30.0
 CALL_TIMEOUT = 15.0
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
-EVENT_TYPES = (
-    "audio",
-    "transcript",
-    "tool_call",
-    "turn_complete",
-    "interrupted",
-    "state",
-    "error",
-)
 STATES = ("connected", "reconnecting", "closed")
 _RATES = (8000, 16000, 24000, 32000, 44100, 48000)
 _CLOSED = object()
@@ -260,51 +263,60 @@ class RemoteLiveEngine(LiveEngineBase):
         self._queues.clear()
 
 
-def _event_from(args: dict[str, Any]) -> LiveEvent:
-    kind = args["type"]
-    if kind == "audio":
-        try:
-            raw = base64.b64decode(args["pcm"], validate=True)
-        except ValueError:
-            raise RpcError(ErrorCode.INVALID_PARAMS, "pcm must be base64") from None
-        if not raw or len(raw) > MAX_AUDIO_BYTES or len(raw) % 2:
-            raise RpcError(
-                ErrorCode.INVALID_PARAMS, "pcm must be whole 16-bit samples, not empty"
-            )
-        return LiveEvent(
-            type=LiveEventType.AUDIO, audio=raw, metadata={"rate": args["rate"]}
+def _audio_event(args: dict[str, Any]) -> LiveEvent:
+    try:
+        raw = base64.b64decode(args["pcm"], validate=True)
+    except ValueError:
+        raise RpcError(ErrorCode.INVALID_PARAMS, "pcm must be base64") from None
+    if not raw or len(raw) > MAX_AUDIO_BYTES or len(raw) % 2:
+        raise RpcError(
+            ErrorCode.INVALID_PARAMS, "pcm must be whole 16-bit samples, not empty"
         )
-    if kind == "transcript":
-        text = args["text"].strip()
-        if not text:
-            raise RpcError(ErrorCode.INVALID_PARAMS, "a transcript needs text")
-        return LiveEvent(
-            type=LiveEventType.TRANSCRIPT,
-            text=text,
-            is_final=bool(args["final"]),
-            metadata={"side": args["side"]},
+    return LiveEvent(
+        type=LiveEventType.AUDIO, audio=raw, metadata={"rate": args["rate"]}
+    )
+
+
+def _transcript_event(args: dict[str, Any]) -> LiveEvent:
+    text = args["text"].strip()
+    if not text:
+        raise RpcError(ErrorCode.INVALID_PARAMS, "a transcript needs text")
+    return LiveEvent(
+        type=LiveEventType.TRANSCRIPT,
+        text=text,
+        is_final=bool(args["final"]),
+        metadata={"side": args["side"]},
+    )
+
+
+def _tool_call_event(args: dict[str, Any]) -> LiveEvent:
+    if not args["name"] or not args["call_id"]:
+        raise RpcError(ErrorCode.INVALID_PARAMS, "a tool call needs call_id and name")
+    tool_args = args["args"] if isinstance(args["args"], dict) else {}
+    return LiveEvent(
+        type=LiveEventType.TOOL_CALL,
+        tool_call=ToolCallPayload(args["call_id"], args["name"], tool_args),
+    )
+
+
+def _turn_complete_event(args: dict[str, Any]) -> LiveEvent:
+    return LiveEvent(type=LiveEventType.TURN_COMPLETE, is_final=True)
+
+
+def _interrupted_event(args: dict[str, Any]) -> LiveEvent:
+    return LiveEvent(type=LiveEventType.INTERRUPTED)
+
+
+def _state_event(args: dict[str, Any]) -> LiveEvent:
+    if args["state"] not in STATES:
+        raise RpcError(
+            ErrorCode.INVALID_PARAMS, f"state must be one of {', '.join(STATES)}"
         )
-    if kind == "tool_call":
-        if not args["name"] or not args["call_id"]:
-            raise RpcError(
-                ErrorCode.INVALID_PARAMS, "a tool call needs call_id and name"
-            )
-        tool_args = args["args"] if isinstance(args["args"], dict) else {}
-        return LiveEvent(
-            type=LiveEventType.TOOL_CALL,
-            tool_call=ToolCallPayload(args["call_id"], args["name"], tool_args),
-        )
-    if kind == "turn_complete":
-        return LiveEvent(type=LiveEventType.TURN_COMPLETE, is_final=True)
-    if kind == "interrupted":
-        return LiveEvent(type=LiveEventType.INTERRUPTED)
-    if kind == "state":
-        if args["state"] not in STATES:
-            raise RpcError(
-                ErrorCode.INVALID_PARAMS, f"state must be one of {', '.join(STATES)}"
-            )
-        meta = {"resume_handle": args["resume_handle"]} if args["resume_handle"] else {}
-        return LiveEvent(type=LiveEventType.STATE, detail=args["state"], metadata=meta)
+    meta = {"resume_handle": args["resume_handle"]} if args["resume_handle"] else {}
+    return LiveEvent(type=LiveEventType.STATE, detail=args["state"], metadata=meta)
+
+
+def _error_event(args: dict[str, Any]) -> LiveEvent:
     return LiveEvent(type=LiveEventType.ERROR, detail=args["detail"][:500] or "error")
 
 
@@ -351,11 +363,16 @@ def register_live_api(gateway: Gateway, host: LiveHost) -> None:
         host.register(name, engine, args["label"] or name)
         return {"ok": True}
 
-    async def event(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
-        engine = engine_of(ctx)
-        live_event = _event_from(args)
-        # A late event of a session the Core already closed is not an error.
-        return {"accepted": engine.deliver(args["session_id"], live_event)}
+    def reporter(build: Callable[[dict[str, Any]], LiveEvent]) -> Any:
+        """The handler of one kind of event: build it, hand it to the session's engine."""
+
+        async def report(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
+            engine = engine_of(ctx)
+            live_event = build(args)
+            # A late event of a session the Core already closed is not an error.
+            return {"accepted": engine.deliver(args["session_id"], live_event)}
+
+        return report
 
     for method in (
         ApiMethod(
@@ -391,19 +408,22 @@ def register_live_api(gateway: Gateway, host: LiveHost) -> None:
             "Announce the Live engine this extension provides.",
         ),
         ApiMethod(
-            "live.event",
+            "live.output_audio",
             CAP_LIVE,
             (
                 Param("session_id", max_length=64),
-                Param("type", choices=EVENT_TYPES),
-                Param(
-                    "pcm",
-                    max_length=MAX_AUDIO_BYTES * 4 // 3 + 8,
-                    required=False,
-                    default="",
-                ),
+                Param("pcm", max_length=MAX_AUDIO_BYTES * 4 // 3 + 8),
                 Param("rate", "int", required=False, default=24000, choices=_RATES),
-                Param("text", max_length=MAX_TEXT, required=False, default=""),
+            ),
+            reporter(_audio_event),
+            "The model speaks: 16-bit mono PCM, base64.",
+        ),
+        ApiMethod(
+            "live.transcript",
+            CAP_LIVE,
+            (
+                Param("session_id", max_length=64),
+                Param("text", max_length=MAX_TEXT),
                 Param(
                     "side",
                     required=False,
@@ -411,15 +431,56 @@ def register_live_api(gateway: Gateway, host: LiveHost) -> None:
                     choices=("input", "output"),
                 ),
                 Param("final", "bool", required=False, default=True),
-                Param("call_id", max_length=128, required=False, default=""),
-                Param("name", max_length=128, required=False, default=""),
+            ),
+            reporter(_transcript_event),
+            "What was said, by the caller (input) or the model (output).",
+        ),
+        ApiMethod(
+            "live.tool_call",
+            CAP_LIVE,
+            (
+                Param("session_id", max_length=64),
+                Param("call_id", max_length=128),
+                Param("name", max_length=128),
                 Param("args", "object", required=False, default=None),
-                Param("state", max_length=32, required=False, default=""),
+            ),
+            reporter(_tool_call_event),
+            "The model asks for an action.",
+        ),
+        ApiMethod(
+            "live.turn_complete",
+            CAP_LIVE,
+            (Param("session_id", max_length=64),),
+            reporter(_turn_complete_event),
+            "The model finished answering.",
+        ),
+        ApiMethod(
+            "live.interrupted",
+            CAP_LIVE,
+            (Param("session_id", max_length=64),),
+            reporter(_interrupted_event),
+            "The caller spoke over the model.",
+        ),
+        ApiMethod(
+            "live.session_state",
+            CAP_LIVE,
+            (
+                Param("session_id", max_length=64),
+                Param("state", max_length=32),
                 Param("resume_handle", max_length=4000, required=False, default=""),
+            ),
+            reporter(_state_event),
+            "The connection to the model: connected, reconnecting or closed.",
+        ),
+        ApiMethod(
+            "live.error",
+            CAP_LIVE,
+            (
+                Param("session_id", max_length=64),
                 Param("detail", max_length=500, required=False, default=""),
             ),
-            event,
-            "Something the model did in a session.",
+            reporter(_error_event),
+            "Something went wrong in a session.",
         ),
     ):
         gateway.register(method)

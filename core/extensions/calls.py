@@ -365,7 +365,6 @@ def register_call_api(
                 kind,
                 user_id=args["user_id"],
                 languages=tuple(languages or ()),
-                announce=bool(args["announce"]),
             )
         except CallError as exc:
             raise RpcError(ErrorCode.INVALID_PARAMS, str(exc)[:200]) from None
@@ -445,9 +444,7 @@ def register_call_api(
         pcm = _to_16k_mono(raw, args["rate"], args["channels"])
         bridge = ports.live().get(args["call_id"]) if ports.live is not None else None
         if bridge is not None:
-            await bridge.feed(
-                pcm, args["speaker_id"] or "", args["speaker_name"] or ""
-            )
+            await bridge.feed(pcm, args["speaker_id"] or "", args["speaker_name"] or "")
             return {"ok": True}
         ports.pipeline().feed(
             args["call_id"],
@@ -513,7 +510,6 @@ def register_call_api(
                     "kind", required=False, default="audio", choices=("audio", "video")
                 ),
                 Param("languages", "json", required=False, default=None),
-                Param("announce", "bool", required=False, default=True),
             ),
             open_call,
             "A call began: start its session.",
