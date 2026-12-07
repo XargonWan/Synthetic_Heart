@@ -748,14 +748,14 @@ async def test_vox_plugin_all_engines_failing_degrades_to_text_and_flags_unavail
 
 @pytest.mark.asyncio
 async def test_vox_plugin_dispatch_to_various_interfaces(monkeypatch, tmp_path):
-    """The Vox core plugin should *dispatch* generated audio to interfaces without
+    """The Vox core component should *dispatch* generated audio to interfaces without
     performing any additional synthesis logic.  Interfaces merely receive the
     path/bytes and handle delivery.
 
     This test exercises ``VoxPlugin._dispatch`` directly by installing fake
     interface objects that capture calls.  We assert that each supported branch
     is reached and that the payload passed through contains only the audio path
-    and caption supplied by the core plugin.
+    and caption supplied by the core component.
     """
     from core.core_initializer import INTERFACE_REGISTRY
 

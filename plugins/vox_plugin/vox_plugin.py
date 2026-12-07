@@ -883,12 +883,24 @@ class VoxPlugin(AIPluginBase):
                     "[vox_plugin] broadcast_audio_to_webui: no connected clients."
                 )
                 return False
+            # Her face follows the ``[em_*]`` tags in what she says, as in a normal voice message;
+            # the caption is what is said, without them.
+            caption, expression_events = text, []
+            if text:
+                from core.facial_expression_parser import parse_facial_expressions
+
+                clean, expression_events = parse_facial_expressions(text)
+                caption = " ".join(clean.split()) or text
             await karada.broadcast_audio(
                 audio_path=str(path),
                 lipsync_data=lipsync_data,
                 audio_duration_s=audio_duration_s,
-                text=text,
+                text=caption,
             )
+            if expression_events and hasattr(self, "_schedule_expression_timeline"):
+                self._schedule_expression_timeline(
+                    expression_events, clean, None, audio_duration_s
+                )
             return True
         except Exception as exc:
             log_warning(f"[vox_plugin] broadcast_audio_to_webui failed: {exc}")
