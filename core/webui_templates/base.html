@@ -1503,7 +1503,7 @@
                         const data = JSON.parse(event.data);
                         updateDebug('Received WebSocket message: ' + data.type);
 
-                        if (data.type === 'vrm_animation_v2') {
+                        if (data.type === 'avatar_animation') {
                             try {
                                 let resolved = null;
                                 let animationRef = null;
@@ -1537,19 +1537,19 @@
                                     window.__synth_current_animation_id = `${data.state}|${data.descriptor}|${data.started_at}`;
                                 }
                             } catch (e) { /* ignore */ }
-                        } else if (data.type === 'vrm_preload') {
+                        } else if (data.type === 'avatar_preload') {
                             try {
                                 if (window.VRMAnimations && typeof window.VRMAnimations.preload === 'function') {
                                     window.VRMAnimations.preload(data.state, data.file, data.descriptor);
                                 }
                             } catch (e) { /* ignore */ }
-                        } else if (data.type === 'vrm_face') {
+                        } else if (data.type === 'avatar_face') {
                             try {
                                 if (window.VRMAnimations && typeof window.VRMAnimations.setFaceValues === 'function') {
                                     window.VRMAnimations.setFaceValues(data.values);
                                 }
                             } catch (e) { /* ignore */ }
-                        } else if (data.type === 'vrm_model') {
+                        } else if (data.type === 'avatar_model') {
                             try {
                                 if (typeof window.refreshVRM === 'function') {
                                     window.refreshVRM(data.url, data.name);

@@ -115,13 +115,13 @@ class TestSubscribe:
         await client.call("karada.subscribe")
         (transport,) = rig.server.transports
         await transport.broadcast_animation(
-            {"type": "vrm_animation_v2", "state": "think"}
+            {"type": "avatar_animation", "state": "think"}
         )
         await transport.broadcast_audio({"type": "tts-play", "url": "/a.wav"})
-        await transport.broadcast_face({"type": "vrm_face", "values": {"aa": 1}})
-        await transport.broadcast_model({"type": "vrm_model", "name": "Rei"})
-        await transport.broadcast_expression({"type": "vrm_expression_set"})
-        await transport.broadcast_presence({"type": "vrm_presence", "state": "summon"})
+        await transport.broadcast_face({"type": "avatar_face", "values": {"aa": 1}})
+        await transport.broadcast_model({"type": "avatar_model", "name": "Rei"})
+        await transport.broadcast_expression({"type": "avatar_expression_set"})
+        await transport.broadcast_presence({"type": "avatar_presence", "state": "summon"})
         await transport.send_to_session("x", {"hello": 1})
         await wait_until(lambda: len(rig.frames) == 7, 5)
         assert [k for k, _ in rig.frames] == [
@@ -241,7 +241,7 @@ class TestRealStateServer:
             await client.call("karada.presence", state="summon")
             await wait_until(
                 lambda: (
-                    ("presence", {"type": "vrm_presence", "state": "summon"})
+                    ("presence", {"type": "avatar_presence", "state": "summon"})
                     in the.frames
                 ),
                 5,
@@ -250,7 +250,7 @@ class TestRealStateServer:
             await client.call("karada.presence", state=None)
             await wait_until(
                 lambda: (
-                    ("presence", {"type": "vrm_presence", "state": "idle"})
+                    ("presence", {"type": "avatar_presence", "state": "idle"})
                     in the.frames
                 ),
                 5,

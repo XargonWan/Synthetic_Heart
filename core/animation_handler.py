@@ -31,6 +31,10 @@ if TYPE_CHECKING:
 _PLAY_ONCE_WARNED: set[str] = set()
 
 
+#: The only model format there is today; a renderer for another one (Inochi2D, Live2D) says its own.
+MODEL_FORMAT = "vrm"
+
+
 class AnimationState(Enum):
     """Logical animation states that components can trigger."""
 
@@ -375,7 +379,7 @@ class KaradaStateServer:
         """Broadcast raw face values to all connected clients.
 
         This is a thin wrapper used by EmotionManager.  The values map is sent
-        as-is in a ``vrm_face`` WebSocket packet.  Any exceptions are logged
+        as-is in a ``avatar_face`` WebSocket packet.  Any exceptions are logged
         but not re-raised since this call is often invoked inside a task.
         """
         if not isinstance(values, dict):
@@ -404,7 +408,7 @@ class KaradaStateServer:
         if not self._has_any_transport():
             return
         payload = {
-            "type": "vrm_face",
+            "type": "avatar_face",
             "values": self.resolve_face_values(self._current_face_values),
         }
         for transport in self._transports:
@@ -430,7 +434,7 @@ class KaradaStateServer:
         log_info(
             f"[KaradaStateServer] presence -> {name or 'idle'} ({source or 'unknown'})"
         )
-        payload = {"type": "vrm_presence", "state": name or "idle"}
+        payload = {"type": "avatar_presence", "state": name or "idle"}
         for transport in list(self._transports):
             try:
                 await transport.broadcast_presence(payload)
@@ -447,7 +451,7 @@ class KaradaStateServer:
         if not self._has_any_transport():
             return
 
-        payload = {"type": "vrm_face", "values": {}}
+        payload = {"type": "avatar_face", "values": {}}
         for transport in self._transports:
             try:
                 await transport.broadcast_face(payload)
@@ -464,12 +468,12 @@ class KaradaStateServer:
     ) -> None:
         """Emit a high-priority facial expression packet.
 
-        If ``name`` is None or empty, a ``vrm_expression_clear`` packet is
+        If ``name`` is None or empty, a ``avatar_expression_clear`` packet is
         broadcast which instructs the client to remove the
         ``facial_expression`` source from its pipeline.
 
         If *targets* is provided (a pre-resolved mapping of blendshape key
-        → intensity already scaled by the caller), a ``vrm_expression_set``
+        → intensity already scaled by the caller), a ``avatar_expression_set``
         packet with an explicit ``targets`` dict is sent.  The JS tick-
         pipeline can then apply the correct morphs without needing to look up
         the expression catalogue client-side.
@@ -479,12 +483,12 @@ class KaradaStateServer:
         """
         payload: Dict[str, Any]
         if not name:
-            payload = {"type": "vrm_expression_clear"}
+            payload = {"type": "avatar_expression_clear"}
         elif targets is not None:
-            payload = {"type": "vrm_expression_set", "targets": targets}
+            payload = {"type": "avatar_expression_set", "targets": targets}
         else:
             payload = {
-                "type": "vrm_expression_set",
+                "type": "avatar_expression_set",
                 "name": name,
                 "intensity": intensity,
             }
@@ -985,9 +989,10 @@ class KaradaStateServer:
         Client uses started_at to compute animation_time locally.
         """
         # VRM model: prefer explicitly stored state, fall back to reading from webui
-        vrm_model: Dict[str, Any] = {}
+        avatar_model: Dict[str, Any] = {}
         if self._vrm_model_url:
-            vrm_model = {
+            avatar_model = {
+                "format": MODEL_FORMAT,
                 "name": self._vrm_model_name,
                 "url": self._vrm_model_url,
                 "hash": self._vrm_model_hash,
@@ -1011,9 +1016,14 @@ class KaradaStateServer:
                         else:
                             url = f"/avatars/{active_vrm}"
                         name = active_vrm
-                    vrm_model = {"name": name, "url": url, "hash": None}
+                    avatar_model = {
+                        "format": MODEL_FORMAT,
+                        "name": name,
+                        "url": url,
+                        "hash": None,
+                    }
             except Exception:
-                vrm_model = {}
+                avatar_model = {}
 
         # Animation state (Karada v2 protocol)
         animation: Dict[str, Any] = {}
@@ -1072,7 +1082,7 @@ class KaradaStateServer:
                 self._face_values_initialized = True
 
         state: Dict[str, Any] = {
-            "vrm_model": vrm_model,
+            "avatar_model": avatar_model,
             "animation": animation,
             "face_values": face_values,
             "audio": self.get_current_audio(),
@@ -1091,7 +1101,7 @@ class KaradaStateServer:
         name: str,
         hash_: Optional[str] = None,
     ) -> None:
-        """Store the active VRM model info and broadcast a ``vrm_model`` message to all clients.
+        """Store the active VRM model info and broadcast a ``avatar_model`` message to all clients.
 
         Args:
             url: Web-accessible URL for the VRM file (e.g. ``/avatars/SyntH.vrm``).
@@ -1106,7 +1116,12 @@ class KaradaStateServer:
         if not self._has_any_transport():
             return
 
-        payload: Dict[str, Any] = {"type": "vrm_model", "name": name, "url": url}
+        payload: Dict[str, Any] = {
+            "type": "avatar_model",
+            "format": MODEL_FORMAT,
+            "name": name,
+            "url": url,
+        }
         if hash_ is not None:
             payload["hash"] = hash_
 
@@ -1114,11 +1129,11 @@ class KaradaStateServer:
             try:
                 await transport.broadcast_model(payload)
                 log_debug(
-                    f"[KaradaStateServer] Broadcast vrm_model via {type(transport).__name__}"
+                    f"[KaradaStateServer] Broadcast avatar_model via {type(transport).__name__}"
                 )
             except Exception as exc:
                 log_warning(
-                    f"[KaradaStateServer] Failed to broadcast vrm_model via "
+                    f"[KaradaStateServer] Failed to broadcast avatar_model via "
                     f"{type(transport).__name__}: {exc}"
                 )
 
@@ -2063,7 +2078,7 @@ class KaradaStateServer:
 
         # Build Karada v2 payload
         payload: Dict[str, Any] = {
-            "type": "vrm_animation_v2",
+            "type": "avatar_animation",
             "state": state,
             "descriptor": descriptor_id,
             "started_at": self._started_at_epoch(started_at),
@@ -2110,7 +2125,7 @@ class KaradaStateServer:
     ) -> None:
         """Pre-load an animation file to connected client(s).
 
-        This sends a ``vrm_preload`` message instructing clients to load
+        This sends a ``avatar_preload`` message instructing clients to load
         the FBX and descriptor data *before* the play command is sent.
 
         Args:
@@ -2138,7 +2153,7 @@ class KaradaStateServer:
                 )
 
             preload_payload: Dict[str, Any] = {
-                "type": "vrm_preload",
+                "type": "avatar_preload",
                 "file": resolved_path,
                 "state": state_folder or "",
                 "descriptor": descriptor,
@@ -2759,7 +2774,7 @@ class KaradaStateServer:
                         put(target, value)
 
         expression = self._current_expression
-        if expression and expression.get("type") == "vrm_expression_set":
+        if expression and expression.get("type") == "avatar_expression_set":
             targets = expression.get("targets")
             pairs = (
                 targets.items()
@@ -2861,8 +2876,8 @@ class KaradaStateServer:
         by a client that joined mid-timeline or dropped a frame, so this task
         periodically re-broadcasts the authoritative face snapshot and the
         active expression override to all transports. Packets reuse the same
-        message types the client already handles (``vrm_face``,
-        ``vrm_expression_set``/``vrm_expression_clear``), so no frontend change
+        message types the client already handles (``avatar_face``,
+        ``avatar_expression_set``/``avatar_expression_clear``), so no frontend change
         is required.
         """
         if self._state_refresh_task and not self._state_refresh_task.done():
@@ -2889,18 +2904,18 @@ class KaradaStateServer:
     async def _broadcast_current_face_state(self) -> None:
         """Re-broadcast the authoritative face values + active expression.
 
-        Sends the current ``vrm_face`` snapshot to every transport, then the
+        Sends the current ``avatar_face`` snapshot to every transport, then the
         active expression override (or a clear if none is active) so all
         clients converge on the same shared-avatar face.
         """
         face_payload = {
-            "type": "vrm_face",
+            "type": "avatar_face",
             "values": self.resolve_face_values(self._current_face_values),
         }
         expr_payload = (
             dict(self._current_expression)
             if self._current_expression
-            else {"type": "vrm_expression_clear"}
+            else {"type": "avatar_expression_clear"}
         )
         for transport in self._transports:
             try:

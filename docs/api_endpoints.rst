@@ -152,7 +152,7 @@ frontends).
 - **GET** `/api/animation_state` – query the current centralized animation state.
   Returns the Karada v2 tuple ``{state, descriptor, started_at}``.
 - **GET** `/api/karada/state` – fetch the full Karada bootstrap state
-  ``{vrm_model, animation, face_values, audio}``, where ``animation`` is also a
+  ``{avatar_model, animation, face_values, audio}``, where ``animation`` is also a
   tuple-based object containing ``state``, ``descriptor``, and ``started_at``.
 - **GET** `/api/karada/animations/manifest` – list reusable descriptor ids with
   their resolved animation URLs and descriptor metadata.

@@ -63,9 +63,9 @@ async def test_play_and_stop_with_outro(tmp_path: Path):
     )
 
     sent = fake.connections[session].sent
-    assert any(p.get("type") == "vrm_animation_v2" for p in sent)
+    assert any(p.get("type") == "avatar_animation" for p in sent)
 
-    anim_payloads = [p for p in sent if p.get("type") == "vrm_animation_v2"]
+    anim_payloads = [p for p in sent if p.get("type") == "avatar_animation"]
     assert anim_payloads
     first = anim_payloads[0]
     assert first["state"] == "think"
@@ -75,7 +75,7 @@ async def test_play_and_stop_with_outro(tmp_path: Path):
     await handler.stop_animation(context_id="ctx1", session_id=session)
 
     assert any(
-        p.get("type") == "vrm_animation_v2"
+        p.get("type") == "avatar_animation"
         and p.get("state") == "idle"
         and p.get("descriptor") == "local/idle/idle_loop"
         for p in sent

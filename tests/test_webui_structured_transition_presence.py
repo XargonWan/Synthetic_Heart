@@ -180,7 +180,7 @@ def test_webui_touch_dispatches_authoritative_server_state() -> None:
 
 
 def test_webui_remote_face_updates_replace_previous_snapshot() -> None:
-    """Server-driven vrm_face updates must replace the previous remote face
+    """Server-driven avatar_face updates must replace the previous remote face
     snapshot so stale morphs do not stick around after upstream failures."""
     content = Path("res/synth_webui/js/vrm-viewer.mjs").read_text(encoding="utf-8")
     assert "clearRemoteFaceValues()" in content

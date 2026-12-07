@@ -394,7 +394,7 @@ class TestPriorityPreemption:
         )
 
         assert think_choice_count == 1
-        assert transport.animation_payloads[0]["type"] == "vrm_animation_v2"
+        assert transport.animation_payloads[0]["type"] == "avatar_animation"
         assert transport.animation_payloads[0]["descriptor"].endswith("/thinka")
         assert transport.animation_payloads[-1]["descriptor"].endswith("/thinka")
         assert transport.animation_payloads[-1]["state"] == AnimationState.THINK.value

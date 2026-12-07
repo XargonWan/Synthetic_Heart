@@ -43,7 +43,7 @@ Located in ``core/animation_handler.py``, this component is the canonical VRM st
 - Manages animation contexts and automatic fallback to Idle
 
 Client‑side Animation Renderer
------------------------------
+------------------------------
 
 Located in ``res/synth_webui/js/vrm-viewer.mjs``, this frontend component:
 
@@ -167,7 +167,7 @@ Frontend WebSocket Protocol
 The backend communicates animation state to connected WebUI clients through five
 distinct WebSocket message types.  All messages are JSON objects.
 
-``vrm_animation_v2`` — Play or restore an animation tuple
+``avatar_animation`` — Play or restore an animation tuple
 ---------------------------------------------------------
 
 Emitted by ``KaradaStateServer._send_animation_command_v2()`` whenever the
@@ -177,7 +177,7 @@ packet.  This is the canonical Karada v2 playback command.
 .. code-block:: json
 
     {
-        "type": "vrm_animation_v2",
+        "type": "avatar_animation",
         "state": "think",
         "descriptor": "rei/think/thinking",
         "started_at": 1778553555.180961,
@@ -196,15 +196,15 @@ the descriptor metadata and the locally computed clock derived from
     file next to the FBX.  That JSON file remains the single source of truth for
     intro/loop/outro timings, fps, and related metadata.
 
-``vrm_model`` — Set active VRM model
---------------------------------------
+``avatar_model`` — Set active VRM model
+---------------------------------------
 
 Emitted by ``KaradaStateServer.set_vrm_model()`` when the persona's VRM changes.
 
 .. code-block:: json
 
     {
-        "type": "vrm_model",
+        "type": "avatar_model",
         "name": "SyntH.vrm",
         "url": "/avatars/SyntH.vrm",
         "hash": "sha256:abc123"
@@ -212,53 +212,53 @@ Emitted by ``KaradaStateServer.set_vrm_model()`` when the persona's VRM changes.
 
 The optional ``hash`` field allows clients to skip reloading an already-cached model.
 
-``vrm_face`` — Blend-shape / emotion values
----------------------------------------------
+``avatar_face`` — Blend-shape / emotion values
+----------------------------------------------
 
 Emitted to update the avatar's facial expression sliders.  Because the
 client's smoothing pipeline decays values rapidly, this message is generally
 only used for slow-changing EmotionManager state.  (Facial expression tags
-use ``vrm_expression_set`` instead.)
+use ``avatar_expression_set`` instead.)
 
 .. code-block:: json
 
     {
-        "type": "vrm_face",
+        "type": "avatar_face",
         "values": {"happy": 0.8, "neutral": 0.1}
     }
 
-``vrm_expression_set`` / ``vrm_expression_clear`` — instantaneous facial overrides
--------------------------------------------------------------------------------
+``avatar_expression_set`` / ``avatar_expression_clear`` — instantaneous facial overrides
+----------------------------------------------------------------------------------------
 
 New in 2026 release.  These packets allow the backend to inject a short-lived
 facial expression with high priority, bypassing the normal emotion decay.
 They are consumed by the WebUI's expression pipeline which applies a smooth
-lerp and automatically removes the source when a matching ``vrm_expression_clear``
+lerp and automatically removes the source when a matching ``avatar_expression_clear``
 packet is received (typically after a cooldown).  This is the mechanism used
 by ``[em_*]`` tags inserted into LLM-generated text.
 
 .. code-block:: json
 
-    {"type": "vrm_expression_set", "name": "grin", "intensity": 0.9}
+    {"type": "avatar_expression_set", "name": "grin", "intensity": 0.9}
 
 To clear the override and return to the emotional baseline:
 
 .. code-block:: json
 
-    {"type": "vrm_expression_clear"}
+    {"type": "avatar_expression_clear"}
 
 
-``vrm_preload`` — Preload an animation asset
---------------------------------------------
+``avatar_preload`` — Preload an animation asset
+-----------------------------------------------
 
 Asks the frontend to preload an FBX file in the background so it is ready when
-``vrm_animation_v2`` requests it.  Up to 3 IDLE variants are pre-warmed before any
+``avatar_animation`` requests it.  Up to 3 IDLE variants are pre-warmed before any
 non-IDLE animation plays (see ``ensure_idle_preloaded()``).
 
 .. code-block:: json
 
     {
-        "type": "vrm_preload",
+        "type": "avatar_preload",
         "file": "/skins/Rei/animations/idle/Idle.fbx",
         "descriptor": {
             "loop": {"start_frame": 0, "end_frame": 120},
@@ -269,7 +269,7 @@ non-IDLE animation plays (see ``ensure_idle_preloaded()``).
 .. note::
 
     The preload packet is advisory only.  The authoritative runtime state still
-    comes from the ``vrm_animation_v2`` tuple and the `/api/karada/state` /
+    comes from the ``avatar_animation`` tuple and the `/api/karada/state` /
     `/api/animation_state` polling endpoints.
 
 New-client handshake (hello / has_assets)
@@ -289,7 +289,7 @@ current state (VRM model + active animation + face values) is pushed via
 
 .. note::
 
-    All ``vrm_animation_v2`` commands are broadcast to **all connected sessions**
+    All ``avatar_animation`` commands are broadcast to **all connected sessions**
     (``session_id=None``), ensuring that every open WebUI window shows the
     same animation simultaneously.
 
@@ -357,7 +357,7 @@ The following public methods are available for plugins and interfaces.
     .. code-block:: python
 
         {
-            "vrm_model":   {"name": "...", "url": "...", "hash": "..."},
+            "avatar_model":   {"name": "...", "url": "...", "hash": "..."},
             "animation":   {"state": "idle", "descriptor": "rei/idle/idle",
                             "started_at": 1778553555.180961},
             "face_values": {"happy": 0.0, ...},
@@ -371,7 +371,7 @@ The following public methods are available for plugins and interfaces.
 
 ``async set_vrm_model(url, name, hash_=None) → None``
     Stores the active VRM model info internally and broadcasts a
-    ``vrm_model`` message to all connected WebSocket clients.  Should be
+    ``avatar_model`` message to all connected WebSocket clients.  Should be
     called by the persona manager or WebUI when the active VRM file changes.
 
 ``get_missing_assets(has_assets: list[str]) → list[str]``
@@ -511,7 +511,7 @@ should pass override hints through the message context (or implement the optiona
 interface hooks used by the queue) rather than bypassing the core chain.
 
 Direct control (advanced)
-------------------------
+-------------------------
 
 If an interface explicitly opts out of the core queue animation broadcast (and takes
 full responsibility for animation state), it may call the server directly.
@@ -675,7 +675,7 @@ Stale ``window.animationHandler`` (idle-only animation)
 ---------------------------------------------------------
 
 **Symptom:** Only the Idle animation played; Think/Write state changes were logged by
-``chat-window.mjs`` (``vrm_animation_v2 received: think``) but ``[KaradaStateServer] startAction``
+``chat-window.mjs`` (``avatar_animation received: think``) but ``[KaradaStateServer] startAction``
 never appeared in the console.
 
 **Root cause:** ``window.animationHandler`` was set at module-load time (when

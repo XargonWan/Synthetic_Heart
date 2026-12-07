@@ -4204,7 +4204,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                     // Human-readable descriptions shown in the detail pane when a
                     // category header is selected. Keys must match plugin category names.
                     const CATEGORY_DESCRIPTIONS = {
-                        'Core': 'Core plugins provide the essential building blocks of SyntH: the message chain, action parsing, validation, memory, emotions and other subsystems the rest of the system depends on. These are usually required and cannot be disabled.',
+                        'Core': 'Core components provide the essential building blocks of SyntH: the message chain, action parsing, validation, memory, emotions and other subsystems the rest of the system depends on. These are usually required and cannot be disabled.',
                         'Interfaces': 'Interfaces connect SyntH to the outside world (Telegram, Discord, Matrix, the OpenAI-compatible API and more). They forward incoming messages into the single message chain and deliver outgoing responses back to each platform.',
                         'Grillo': 'G.R.I.L.L.O. (Generator for Reflective Inner Loop & Logical Observation) is SyntH\u2019s autonomous "inner life". Instead of only reacting to messages, it periodically generates "beats" \u2014 self-reflection, memory consolidation, curiosity, dreams and relationship check-ins \u2014 giving the persona unprompted moments to think, remember and act on its own. The name nods to Pinocchio\u2019s talking cricket ("grillo parlante").',
                         'Vessels': 'Vessels are embodiment and presence plugins \u2014 avatars, voice and the ways SyntH inhabits a body or space. They handle how the persona is seen and heard rather than what it thinks.',
@@ -4775,11 +4775,29 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                         cb.disabled = true;
                                         const desired = cb.checked;
                                         try {
-                                            const resp = await fetch('/api/components/toggle', {
+                                            const post = (withRequirements) => fetch('/api/components/toggle', {
                                                 method: 'POST',
                                                 headers: { 'Content-Type': 'application/json' },
-                                                body: JSON.stringify({ name: item.name, enabled: desired })
+                                                body: JSON.stringify({ name: item.name, enabled: desired, with_requirements: withRequirements })
                                             });
+                                            let resp = await post(false);
+                                            if (resp.status === 409) {
+                                                // The plugin needs another one that is off (or another needs
+                                                // this one): ask inside Synth, then switch both on, or say why not.
+                                                let body = {};
+                                                try { body = await resp.json(); } catch (e) { /* ignore */ }
+                                                if (body.error === 'requires_plugins' && window.SynthDialog) {
+                                                    const yes = await window.SynthDialog.confirm({
+                                                        title: (item.display_name || item.name) + ' needs ' + (body.requires || []).join(', '),
+                                                        message: body.message || '',
+                                                        confirmLabel: 'Switch both on'
+                                                    });
+                                                    if (!yes) throw new Error('cancelled');
+                                                    resp = await post(true);
+                                                } else {
+                                                    throw new Error(body.message || body.error || 'Not allowed');
+                                                }
+                                            }
                                             if (!resp.ok) {
                                                 let detail = 'HTTP ' + resp.status;
                                                 try { const b = await resp.json(); detail = b.detail || detail; } catch (e) { /* ignore */ }

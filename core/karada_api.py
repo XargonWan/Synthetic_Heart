@@ -213,7 +213,7 @@ def create_karada_router(
     async def get_model_state() -> JSONResponse:
         """Return the active VRM model info."""
         full = await handler.get_full_state()
-        return JSONResponse(content=full.get("vrm_model", {}))
+        return JSONResponse(content=full.get("avatar_model", {}))
 
     @router.get("/state/face")
     async def get_face_state() -> JSONResponse:
