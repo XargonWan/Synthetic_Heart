@@ -174,10 +174,11 @@ and the one call back:
      - A message arrived on the platform. Allowed only on an interface this session
        registered, and only on a path matching the patterns declared in the manifest
        (no pattern declared: the default ``chat[/thread]`` shape). May carry
-       ``attachments`` (see below; ``attachments_are_quoted`` says they are the media of the
-       message ``reply_to`` points at, so what Iris sees in them is filed under that message),
+       ``attachments`` (see below),
        ``reply_to`` (``text``, ``sender_name``, ``sender_id``,
-       ``message_id`` and ``media``: the kinds of media the quoted message carries, from
+       ``message_id``, ``attachments``: the media of that message, so what Iris sees in them
+       is filed under it (a message carries its own attachments or the quoted ones, not both),
+       and ``media``: the kinds of media the quoted message carries, from
        ``photo``, ``sticker``, ``voice``, ``video_note``, ``video``, ``animation``,
        ``audio``, ``document``, ``attachments``; a quote with no text then tells the model
        the kind and what Iris saw in it, if it described it), ``sender_username`` and ``chat_username`` (the
@@ -287,14 +288,15 @@ capability it announces in ``interfaces.register(capabilities=[...])``):
      - Say whether the interface can deliver right now (``enabled``, ``reason``). A user
        account that is not logged in registers **disabled**, so its setup panel can be
        shown; a disabled interface fails sends and the WebUI shows why.
-   * - ``interfaces.inbound``: ``timestamp``, ``backlog``
-     - ``timestamp`` (ISO-8601, never in the future) is the message's own time.
-       ``backlog=true`` stores it in the history under that time and does **nothing
-       else**: no command, no turn, attachments ignored. For history Telegram-like
+   * - ``interfaces.backlog``
+     - A message that arrived while the interface was away. It takes the parameters of a
+       message but neither attachments nor how it was spoken. ``timestamp`` (ISO-8601, never
+       in the future) is the message's own time: the call stores it in the history under that
+       time and does **nothing else**: no command, no turn. For history Telegram-like
        platforms deliver late.
-   * - ``interfaces.inbound``: ``wait_reply``, ``history``, ``reply_timeout``
-     - For request/response interfaces (an HTTP API). ``wait_reply=true`` runs the turn
-       and answers the call with its text: ``{"queued", "reply", "pending"}`` (a slash
+   * - ``interfaces.request``
+     - For request/response interfaces (an HTTP API), with ``history`` and ``reply_timeout``.
+       It runs the turn and answers the call with its text: ``{"queued", "reply", "pending"}`` (a slash
        command answers ``{"handled": "command", "reply", "pending"}``). ``pending=true``
        means the agent lane took the turn: its text arrives later as a normal outbound
        delivery, which the extension matches to the waiting request. ``timed_out=true``
@@ -460,12 +462,22 @@ extension turns it into its provider's wire protocol.
      - Announce the engine: ``name`` (a lowercase identifier; a built-in engine's name is
        refused), ``label``, the PCM rates, the longest session it can hold. It then appears
        in the Live selector (``LIVE_CORTEX``) next to any in-tree engine.
-   * - ``live.event``
-     - Something the model did: ``audio`` (16-bit mono PCM, up to about 8 s a chunk; the
-       SDK coalesces to about 100 ms), ``transcript`` (``side`` ``input`` or ``output``),
-       ``tool_call``, ``turn_complete``, ``interrupted``, ``state`` (``connected``,
-       ``reconnecting``, ``closed``, with an optional ``resume_handle``) or ``error``. A late
-       event of a session the Core already closed is ignored (``accepted: false``).
+   * - ``live.output_audio``
+     - The model speaks: 16-bit mono PCM (base64), up to about 8 s a chunk; the SDK
+       coalesces to about 100 ms.
+   * - ``live.transcript``
+     - What was said: ``side`` ``input`` (the caller) or ``output`` (the model), ``final``.
+   * - ``live.tool_call``
+     - The model asks for an action: ``call_id``, ``name``, ``args``.
+   * - ``live.turn_complete``, ``live.interrupted``
+     - The model finished answering; the caller spoke over it (the Core drops what is queued).
+   * - ``live.session_state``
+     - The connection to the model: ``connected``, ``reconnecting`` or ``closed``, with an
+       optional ``resume_handle``.
+   * - ``live.error``
+     - Something went wrong in the session. Each of the event calls above says
+       ``accepted: false`` for a session the Core already closed (a late event is ignored,
+       not an error).
    * - ``live.open`` (Core to extension)
      - A session: system instruction, tools as ``{name, description, parameters}`` (neutral:
        turn them into the provider's declarations), voice, language, resume handle.
@@ -532,26 +544,67 @@ messages (up to the 20,000 character limit) and many extensions at once were not
 measured. The gateway's default limit of 100 calls per second per extension is far
 above a chat interface's real rate but would throttle a bulk import.
 
+Frameworks the extension runs on (Node.js...)
+----------------------------------------------
+
+An extension that needs a framework does not ship it and does not download it: it **declares**
+it and the Core provides it (``core/extensions/repo/runtimes.py``)::
+
+   [[requires.runtimes]]
+   name = "node"
+   version = ">=22,<23"            # a PEP 440 specifier
+   lockfile = "bridge/package-lock.json"   # optional: the framework's own packages
+
+* **From official sources only.** The Core has a catalog of builds it has reviewed: the project's
+  own download address and the SHA-256 of each build, pinned in the code. The manifest cannot name
+  an address (an ``url`` key is refused), the download must be ``https``, and a build whose hash
+  differs is thrown away. The newest catalogued version that fits the specifier is used.
+* **Fetched when the extension is installed**, after the package itself, and named in the Store's
+  progress bar: "Downloading node 22.23.5", "Unpacking node 22.23.5", "Installing the node
+  packages of Minecraft". A framework that cannot be had (no official build for the platform, a
+  wrong hash, no network) stops the install **before anything is changed**.
+* **One copy, shared.** ``<root>/runtimes/<name>/<version>/``. Which extensions use a build is read
+  off the installed manifests, never stored, so it cannot drift. Uninstalling an extension, updating
+  it to a version that needs another build, or rolling it back removes the builds nobody needs any
+  more (``Installer.prune_runtimes``).
+* **Its packages travel with the extension.** With ``lockfile`` the Core runs ``npm ci
+  --ignore-scripts`` from that file inside the package before it is put in place: exactly the
+  reviewed versions, no install script run, and only from the npm registry (a lockfile that points
+  anywhere else, or has a package without an integrity hash, is refused). They are removed with the
+  extension.
+* **The process is told where it is**: ``SYNTH_RUNTIME_NODE`` (``ctx.runtime("node") / "bin" / "node"``
+  in the SDK). An extension that starts without a framework it declared is not launched, and the
+  reason says to reinstall it.
+
+Python requirements are not fetched at install: the package carries its ``lib/`` (built when it is
+packed, so it installs offline and a package is exactly what was tested); the install shows
+"Downloading <name>" and "Installing" for them. To add a framework: put its build in the catalog
+(reviewed address and hashes) in a Core release.
+
 External endpoints
 ------------------
 
 An extension that fronts an engine (an LLM, speech or vision service) registers it as an
-*external endpoint* with ``endpoints.ensure`` (capability ``endpoints.manage``,
-``core/extensions/endpoints.py``); ``endpoints.get`` reads one. The Core runs nothing for
-it. What it may touch is narrow, because an endpoint can hold an API key and its URL
+*external endpoint* (capability ``endpoints.manage``, ``core/extensions/endpoints.py``). One
+call, one operation: ``endpoints.get`` reads one, ``endpoints.has_cortex`` says whether the
+operator has a model, ``endpoints.add`` creates, ``endpoints.fill`` adds the settings it lacks,
+``endpoints.repoint`` changes its address. "Create it, or complete it" is the extension's own
+``get`` followed by the call it needs. The Core runs nothing for it. What it may touch is narrow, because an endpoint can hold an API key and its URL
 decides where the key goes:
 
 * only endpoints whose names the manifest declares (``provides.endpoints = ["..."]``);
-* never one that **holds an API key** (refused for ``ensure``; ``get`` reports
+* never one that **holds an API key** (``fill`` and ``repoint`` refuse it; ``get`` reports
   ``has_key``); the extension cannot set or read a key;
-* an existing endpoint only gains the ``extra_config`` keys it lacks, so what the
-  operator set stays; its base URL changes only with ``update_base_url=true``;
-* ``only_if_no_cortex=true`` does not add an endpoint when the operator already has an
-  enabled endpoint that serves the cortex (voice and hearing engines, such as the default
-  KittenTTS and Vosk, do not count: a fresh install still gets its Zen endpoint); ``extra_config`` keys starting with ``_`` and credentials in the URL
-  are refused.
+* ``add`` refuses a name that already exists, and ``fill`` only gains the ``extra_config``
+  keys an endpoint lacks, so what the operator set stays; the base URL changes only through
+  ``repoint``;
+* ``has_cortex`` counts only an enabled endpoint that serves the cortex (voice and hearing
+  engines, such as the default KittenTTS and Vosk, do not count: a fresh install still gets
+  its Zen endpoint). Whether to add an endpoint behind an operator who has a model is the
+  extension's decision, not a flag;
+* ``extra_config`` keys starting with ``_`` and credentials in the URL are refused.
 
-SDK: ``ctx.endpoints.get(name)`` and ``ctx.endpoints.ensure(name, base_url, ...)``. The
+SDK: ``ctx.endpoints.get/has_cortex/add/fill/repoint``. The
 Zen LLM Engine extension (``<plugins repo>/extensions/zen``) is the first user: the Core no longer
 seeds, names or tunes anything for Zen.
 
@@ -667,6 +720,32 @@ while connected (``changed()`` pushes at once); ``ctx.vessels.serve(name, connec
 it. Tests: ``tests/test_extensions_vessels.py`` (the API against fakes and one real process,
 ``tests/support/world_extension``).
 
+**What the world knows.** The consulting of what a world knows (wikis, the web, the cache,
+distilling a page with the model) is the Vessel's, not the connector's; the connector says what its
+world *is*. Its snapshot carries ``world_card`` (``describe_world()`` in the SDK): the game and its
+version, the kinds of thing in it, the ``sources`` to consult (``world``, ``notes``, ``mediawiki``,
+``web_search``) and a line of ``style``. Two awaited questions come back to the connector:
+``subject_terms(subject)`` (how its world titles a thing) and ``inspect(subject)`` (what the game
+itself says live, the only source for a mod). The Vessel reaches only the hosts the manifest declares
+in ``permissions.network``. The design is still evolving: :doc:`vessel_knowledge_design`.
+
+**A world that opens the door itself.** In RetroXR the world connects *to* the synth (the mod
+opens a socket when the player switches the Summoner on), so the extension, not the Vessel,
+starts a visit: ``vessel.enter`` lets her into the world of a connector the extension declared
+(the Vessel opens the session and calls the connector's ``connect``; the answer carries the
+session id), ``vessel.leave`` ends the visit on purpose (the recap is written once),
+``vessel.describe_body`` gives her body as a world draws it (skin, the animations asked for,
+her name), ``vessel.busy`` says how long a verb kept the body busy (the Vessel's pacing
+statistics) and ``vessel.forget_chat`` clears the chat the Vessel remembers for a world that
+``remembers_chat``. A connection that merely drops is **not** a leave: the connector reports
+``is_connected = False`` and the Vessel keeps the session for its disconnect grace. The
+snapshot also carries what the idle beat needs of a body: ``idle_settled_since``,
+``idle_act_starts`` and ``body`` (``settled``, ``busy_since``, ``last_verb``; the Core derives
+the estimate of when the body is done from its own statistics). Exploration (``explore``: the
+Core's walk logic asks the body one thing at a time) is a shared SDK module,
+``synth_sdk.exploration``; a connector mixes in ``ExplorerMixin`` and implements ``explore_probe``,
+``explore_walk`` and ``explore_look``. The reference is ``official/retroxr``.
+
 Karada for extensions
 ---------------------
 
@@ -716,7 +795,7 @@ extension (``protocol.request``).
 
 **A local engine is a protocol too.** An engine that runs inside the extension (the
 KittenTTS voice, ``official/vox_kitten``) provides a protocol and creates one endpoint of it
-with ``endpoints.ensure(name, "", protocol="kitten", subsystem_map={"vox": True})``: an empty
+with ``endpoints.add(name, "", protocol="kitten", subsystem_map={"vox": True})``: an empty
 address is allowed for a protocol the extension provides. The Core's voice, hearing and vision
 bridges then treat it as any endpoint, with its voice picker, active-engine setting and
 per-voice key (``<NAME>_VOICE``). The Core's voice pipeline runs adapters in a worker thread

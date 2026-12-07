@@ -426,7 +426,7 @@ Karada State Server
   (``get_karada_state_server()``), in-memory only. State: the current animation
   state enum, the VRM model url/name/hash, face values, the active expression,
   the current audio (url, duration, lipsync, ``turn_id``) and presence.
-  ``get_full_state()`` returns ``{vrm_model, animation, face_values, audio,
+  ``get_full_state()`` returns ``{avatar_model, animation, face_values, audio,
   [expression], [presence]}`` for late joiners.
 * Writes: ``play_animation``, ``stop_animation``, ``transition_to``,
   ``set_vrm_model``, ``set_face_values``, ``push_face_expression``,
@@ -443,9 +443,9 @@ Karada State Server
   ``webui_auth.request_authorized``; **if no token is configured, access is
   open**, and there are no per-operation roles. In-process calls have no
   permission layer.
-* **The wire protocol is VRM-shaped**: payload types ``vrm_animation_v2``,
-  ``vrm_model``, ``vrm_face``, ``vrm_expression_set``/``_clear``,
-  ``vrm_presence``, ``vrm_preload``, plus ``tts-play`` and ``sfx-play``. This
+* **The wire protocol is VRM-shaped**: payload types ``avatar_animation``,
+  ``avatar_model``, ``avatar_face``, ``avatar_expression_set``/``_clear``,
+  ``avatar_presence``, ``avatar_preload``, plus ``tts-play`` and ``sfx-play``. This
   matters for the decision that VRM becomes an extension.
 * In-tree callers: ``plugins/vox_plugin`` and ``plugins/tts_lipsync``
   (``broadcast_audio``), ``plugins/emotion_manager`` (``set_face_values``),

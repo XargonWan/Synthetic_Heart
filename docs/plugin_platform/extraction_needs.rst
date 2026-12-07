@@ -76,7 +76,7 @@ setting), ``extensions.list``.
        call that runs the cortex as a bare text processor (no persona, no tools, no safety
        layer) for the summary: any extension could then use the model outside the message
        chain, which is the bypass the platform exists to prevent. So the plugins stay in
-       ``plugins/`` as Core plugins (the operator can still switch them off; the Core does not
+       ``plugins/`` as core components (the operator can still switch them off; the Core does not
        need them to run). ``web_search_plugin`` is the action the model uses, ``web_search`` is
        the engine and the background orchestrator that Recon triggers and the Vessel's
        knowledge client reads; SearXNG is a compose service.
@@ -93,7 +93,7 @@ setting), ``extensions.list``.
      - db
      - Decided: the **Core**. The Core asks it about every sender before a message is queued
        (``message_queue``), answers ``/block``, ``/unblock`` and the list from it
-       (``command_registry``) and migrates its table; it is a core plugin that cannot be
+       (``command_registry``) and migrates its table; it is a core component that cannot be
        switched off (``CORE_PLUGIN_SHORT_NAMES``).
    * - ``bio_manager`` (*auto*)
      - 1,814
@@ -105,20 +105,23 @@ setting), ``extensions.list``.
        the same participant list, and ``core/db.py`` creates its table. An extension would need
        the Core to hand it the turn's participants and the sender's identity and then still
        render them: the profile of the people the synth talks to is a Core concept, not an add-on.
-       It stays in ``plugins/`` as a Core plugin the operator can switch off (the prompt simply
+       It stays in ``plugins/`` as a core component the operator can switch off (the prompt simply
        has no participant bios).
    * - ``ai_diary`` (*auto*)
      - 2,405
      - db, config, cortex registry, history, **GRILLO** (``grillo_plugin``)
-     - **Missing, hard**: it is tied to GRILLO, which is Core (it calls Grillo's implementation
-       and the cortex). Needs the cortex-as-text-processor call, the chat history and a way for
-       GRILLO to ask it for an entry. The *Activity* tab is the ``activity`` slot.
-   * - ``emotion_manager`` (*auto*; an extension for legal, not technical, reasons)
+     - Decided: the **Core**. It is tied to GRILLO, which is Core (it calls Grillo's
+       implementation and the cortex), and an extension would need the call that runs the cortex
+       as a bare text processor, which the platform does not offer (:doc:`security_analysis`).
+       It stays in ``plugins/`` as a core component the operator can switch off.
+   * - ``emotion_manager`` (*auto*)
      - 1,214
      - db, plugin base, Karada (``animation_handler``)
-     - **Missing, hard**: the Core reads it in seven places (emotion state in prompts and the
-       soul). Those reads have to go through ``actions.inject`` and a Core-side "emotion
-       provider" that is absent when the extension is, so that a synth without it still runs.
+     - Decided: the **Core**. The Core reads it in seven places (emotion state in prompts and
+       the soul) and it drives the avatar's face through Karada; an "emotion provider" for an
+       extension would only have moved the same code behind a call. It stays in ``plugins/`` as
+       a core component the operator can switch off, and the synth runs without it (no emotion state
+       in the prompt, no emotion-driven face).
    * - ``tts_lipsync``
      - 606
      - Karada, voice delivery, interface traits
@@ -144,4 +147,4 @@ Order that costs least
 #. Decided Core: ``web_search`` and ``web_search_plugin`` (no public call to run the cortex).
 #. Done: ``weather_plugin`` (needed ``core.info`` and ``chats.deliver``).
 #. Decided Core: ``blocklist`` and ``bio_manager``.
-#. ``ai_diary`` and ``emotion_manager`` last: they need the Core to be able to run without them.
+#. Decided Core: ``ai_diary`` and ``emotion_manager`` (both switchable by the operator).

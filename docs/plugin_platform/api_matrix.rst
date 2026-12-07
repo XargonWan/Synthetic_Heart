@@ -9,7 +9,7 @@ Which ``core`` symbols each extension candidate imports or calls. It sizes the f
 
    The analysis is **static** (``ast``). It sees ``import`` statements and attribute access on a module alias. It does not see dynamic imports, ``getattr`` or objects reached indirectly, so real usage can be larger. Namespaces below are the *proposed* API namespaces, not existing code.
 
-Scanned **172** Python files in ``plugins, interface, engines``, grouped into **53** units; **104** files import ``core``.
+Scanned **112** Python files in ``plugins, interface, engines``, grouped into **32** units; **64** files import ``core``.
 
 Proposed API namespaces: how much each one must cover
 -------------------------------------------------------
@@ -23,68 +23,68 @@ Proposed API namespaces: how much each one must cover
      - Distinct symbols
      - Meaning
    * - ``log``
-     - 44
-     - 13
+     - 23
+     - 7
      - logging and notifications
    * - ``registration``
-     - 37
-     - 32
+     - 23
+     - 20
      - registries, base classes, command/validation/message registration
    * - ``config``
-     - 34
-     - 19
+     - 18
+     - 11
      - configuration and exposed variables
    * - ``interfaces``
-     - 25
-     - 59
+     - 15
+     - 39
      - interface paths, message queue, chat history, transport
    * - ``storage``
-     - 16
      - 13
+     - 11
      - database access (``core.db``), to become the ``storage`` API
+   * - ``unmapped``
+     - 9
+     - 9
+     - not yet assigned: triage needed
+   * - ``util``
+     - 9
+     - 21
+     - small helpers (time, text, JSON, calendar)
    * - ``cortex``
-     - 14
-     - 13
+     - 8
+     - 6
      - cortex registry, prompt engine, endpoints
    * - ``files``
-     - 14
-     - 19
+     - 5
+     - 5
      - paths, safe file output, model and package installation
-   * - ``util``
-     - 14
-     - 25
-     - small helpers (time, text, JSON, calendar)
    * - ``karada``
-     - 11
-     - 10
+     - 5
+     - 4
      - state server, avatar, persona animation
-   * - ``engines``
-     - 9
-     - 8
-     - Vox/Auris/Iris/Live registries and sessions
-   * - ``stats``
-     - 7
-     - 11
-     - statistics
    * - ``soul``
      - 5
-     - 49
+     - 54
      - SOUL models and strategies
+   * - ``stats``
+     - 5
+     - 9
+     - statistics
    * - ``vessel``
      - 5
-     - 52
+     - 50
      - Rift Vessel API (Core; used by adapters)
+   * - ``engines``
+     - 3
+     - 3
+     - Vox/Auris/Iris/Live registries and sessions
    * - ``agents``
-     - 4
-     - 6
-     - agent runtime and tool registries
-   * - ``ui``
-     - 3
-     - 3
-     - WebUI objects
-   * - ``calls``
      - 2
-     - 7
+     - 2
+     - agent runtime and tool registries
+   * - ``calls``
+     - 1
+     - 1
      - voice/video call stack
 
 Most used symbols
@@ -99,96 +99,96 @@ The 30 symbols used by the most units. These belong in the first API surface.
    * - Units
      - Symbol
      - Namespace
-   * - 42
-     - ``core.logging_utils::log_warning``
-     - ``log``
-   * - 41
+   * - 23
      - ``core.logging_utils::log_info``
      - ``log``
-   * - 34
-     - ``core.config_manager::config_registry``
-     - ``config``
-   * - 34
-     - ``core.logging_utils::log_error``
-     - ``log``
-   * - 33
-     - ``core.logging_utils::log_debug``
+   * - 23
+     - ``core.logging_utils::log_warning``
      - ``log``
    * - 22
+     - ``core.logging_utils::log_error``
+     - ``log``
+   * - 18
+     - ``core.config_manager::config_registry``
+     - ``config``
+   * - 18
+     - ``core.logging_utils::log_debug``
+     - ``log``
+   * - 16
      - ``core.core_initializer::register_plugin``
      - ``registration``
-   * - 21
-     - ``core.variables_engine::register_exposed_var``
-     - ``config``
-   * - 15
+   * - 13
      - ``core.db::get_conn_ctx``
      - ``storage``
-   * - 11
-     - ``core.core_initializer::INTERFACE_REGISTRY``
-     - ``registration``
-   * - 11
-     - ``core.core_initializer::PLUGIN_REGISTRY``
-     - ``registration``
-   * - 11
-     - ``core.cortex_registry::get_cortex_registry``
-     - ``cortex``
-   * - 11
+   * - 10
+     - ``core.variables_engine::register_exposed_var``
+     - ``config``
+   * - 9
      - ``core.db::_get_db_type``
      - ``storage``
-   * - 10
+   * - 8
      - ``core.ai_plugin_base::AIPluginBase``
-     - ``registration``
-   * - 9
-     - ``core.plugin_base::PluginBase``
      - ``registration``
    * - 7
      - ``core.config::get_active_cortex_engine``
      - ``config``
    * - 7
-     - ``core.interface_path_utils::build_interface_path``
-     - ``interfaces``
+     - ``core.core_initializer::INTERFACE_REGISTRY``
+     - ``registration``
+   * - 7
+     - ``core.cortex_registry::get_cortex_registry``
+     - ``cortex``
    * - 6
-     - ``core.chat_context_manager::add_message_to_context``
-     - ``interfaces``
-   * - 6
-     - ``core.interface_path_utils::parse_interface_path``
-     - ``interfaces``
-   * - 5
-     - ``core.animation_handler::get_karada_state_server``
-     - ``karada``
-   * - 5
-     - ``core.auto_response::request_llm_delivery``
-     - ``interfaces``
-   * - 5
      - ``core.chat_history_cache::load_chat_history``
      - ``interfaces``
-   * - 5
-     - ``core.config::get_trainer_id``
-     - ``config``
-   * - 5
+   * - 6
+     - ``core.core_initializer::PLUGIN_REGISTRY``
+     - ``registration``
+   * - 6
      - ``core.core_initializer::core_initializer``
      - ``registration``
    * - 5
-     - ``core.core_initializer::register_interface``
+     - ``core.plugin_base::PluginBase``
      - ``registration``
-   * - 5
-     - ``core.message_queue::enqueue``
-     - ``interfaces``
-   * - 5
-     - ``core.outbound_file_utils::resolve_safe_outbound_path``
-     - ``files``
-   * - 5
-     - ``core.persona_manager::get_persona_manager``
-     - ``karada``
    * - 4
+     - ``core.animation_handler::get_karada_state_server``
+     - ``karada``
+   * - 3
+     - ``core.auto_response::request_llm_delivery``
+     - ``interfaces``
+   * - 3
      - ``core.beat_utils::is_outbound_beat``
      - ``util``
-   * - 4
-     - ``core.chat_context_manager::save_response_message``
+   * - 3
+     - ``core.interface_path_utils::is_vessel_interface_path``
      - ``interfaces``
-   * - 4
-     - ``core.command_registry::handle_command_message``
-     - ``registration``
+   * - 3
+     - ``core.interface_path_utils::parse_interface_path``
+     - ``interfaces``
+   * - 3
+     - ``core.message_queue::enqueue_low_priority``
+     - ``interfaces``
+   * - 3
+     - ``core.soul.service::SoulService``
+     - ``soul``
+   * - 3
+     - ``core.stats_registry::track_engine``
+     - ``stats``
+   * - 3
+     - ``core.time_zone_utils::get_local_timezone``
+     - ``util``
+   * - 3
+     - ``core.transport_layer::extract_json_from_text``
+     - ``interfaces``
+   * - 3
+     - ``core.vessel_focus::is_vessel_turn``
+     - ``vessel``
+   * - 2
+     - ``core.action_tiers::register_always_full_actions``
+     - ``unmapped``
+   * - 2
+     - ``core.agent_core::get_agent_loop_manager``
+     - ``agents``
 
 Reaching into Core internals
 ----------------------------
@@ -202,36 +202,30 @@ These are not API calls but direct access to Core objects. Under a process bound
    * - Symbol
      - Units
      - Units using it
-   * - ``core.core_initializer::INTERFACE_REGISTRY`` (direct access to the interface registry dict)
-     - 11
-     - ``interface/openai_api_server``, ``plugins/event_plugin``, ``plugins/grillo``, ``plugins/message_plugin``, ``plugins/pdf_voice``, ``plugins/rift_vessel``, ``plugins/tts_lipsync``, ``plugins/vox_plugin``, ``plugins/weather_plugin``, ``plugins/web_search``, ``plugins/web_search_plugin``
-   * - ``core.core_initializer::PLUGIN_REGISTRY`` (direct access to the plugin registry dict)
-     - 11
-     - ``interface/discord_interface``, ``interface/vessel_interface``, ``plugins/ai_diary``, ``plugins/debrief``, ``plugins/grillo``, ``plugins/message_plugin``, ``plugins/pdf_voice``, ``plugins/radio_host``, ``plugins/recon``, ``plugins/rift_vessel``, ``plugins/vox_plugin``
    * - ``core.db::_get_db_type`` (private (underscore) symbol)
-     - 11
-     - ``plugins/ai_diary``, ``plugins/bio_manager``, ``plugins/emotion_manager``, ``plugins/event_plugin``, ``plugins/goals``, ``plugins/grillo``, ``plugins/memory_search``, ``plugins/message_map``, ``plugins/radio_host``, ``plugins/rift_vessel``, ``plugins/soul_plugin``
+     - 9
+     - ``plugins/ai_diary``, ``plugins/bio_manager``, ``plugins/emotion_manager``, ``plugins/event_plugin``, ``plugins/goals``, ``plugins/grillo``, ``plugins/message_map``, ``plugins/rift_vessel``, ``plugins/soul_plugin``
+   * - ``core.core_initializer::INTERFACE_REGISTRY`` (direct access to the interface registry dict)
+     - 7
+     - ``plugins/grillo``, ``plugins/message_plugin``, ``plugins/rift_vessel``, ``plugins/tts_lipsync``, ``plugins/vox_plugin``, ``plugins/web_search``, ``plugins/web_search_plugin``
+   * - ``core.core_initializer::PLUGIN_REGISTRY`` (direct access to the plugin registry dict)
+     - 6
+     - ``interface/vessel_interface``, ``plugins/ai_diary``, ``plugins/debrief``, ``plugins/grillo``, ``plugins/message_plugin``, ``plugins/recon``
    * - ``core.core_initializer::core_initializer`` (the CoreInitializer singleton itself)
-     - 5
-     - ``plugins/debrief``, ``plugins/event_plugin``, ``plugins/grillo``, ``plugins/rift_vessel``, ``plugins/web_search``
-   * - ``core.live_session_manager::LiveSessionManager`` (a Core class instantiated by the extension)
-     - 4
-     - ``engines/external_engines``, ``engines/live``, ``interface/discord_interface``, ``plugins/memory_search``
-   * - ``core.webui::synth_webui_interface`` (the live WebUI interface object)
-     - 3
-     - ``plugins/mate_engine``, ``plugins/radio_host``, ``plugins/rift_vessel``
+     - 6
+     - ``plugins/debrief``, ``plugins/event_plugin``, ``plugins/grillo``, ``plugins/recon``, ``plugins/rift_vessel``, ``plugins/web_search``
    * - ``core.chat_context_manager::_resolve_context_path`` (private (underscore) symbol)
      - 1
      - ``plugins/recon``
-   * - ``core.message_queue::_clear_item_in_flight`` (private (underscore) symbol)
-     - 1
-     - ``plugins/rift_vessel``
    * - ``core.message_queue::_supersede_pending_vessel_beats`` (private (underscore) symbol)
      - 1
      - ``plugins/rift_vessel``
    * - ``core.plugin_instance::_extract_multimodal_attachments`` (private (underscore) symbol)
      - 1
      - ``plugins/iris_plugin``
+   * - ``core.prompt_engine::_SYSTEM_ONLY_ACTION_NAMES`` (private (underscore) symbol)
+     - 1
+     - ``plugins/recon``
    * - ``core.vessel_beat::_fmt_items`` (private (underscore) symbol)
      - 1
      - ``interface/vessel_interface``
@@ -251,61 +245,21 @@ Per-unit summary
      - Import core
      - Core modules
      - Symbols
-   * - ``engines/__init__``
-     - 1
-     - 0
-     - 0
-     - 0
-   * - ``engines/agent``
-     - 1
-     - 1
-     - 2
-     - 3
-   * - ``engines/external_engines``
-     - 10
-     - 9
-     - 19
-     - 34
-   * - ``engines/live``
-     - 2
-     - 2
-     - 5
-     - 9
    * - ``interface/__init__``
      - 1
      - 0
      - 0
      - 0
-   * - ``interface/discord_interface``
-     - 2
-     - 1
-     - 32
-     - 50
-   * - ``interface/fluxer_interface``
-     - 2
-     - 1
-     - 15
-     - 22
-   * - ``interface/matrix_interface``
-     - 2
-     - 1
-     - 15
-     - 27
-   * - ``interface/message_send_utils``
-     - 1
-     - 1
-     - 10
-     - 19
    * - ``interface/minecraft_provisioner``
      - 1
      - 1
      - 2
      - 4
-   * - ``interface/openai_api_server``
-     - 2
+   * - ``interface/node_runtime``
      - 1
-     - 13
-     - 18
+     - 1
+     - 1
+     - 1
    * - ``interface/vessel_interface``
      - 1
      - 1
@@ -321,26 +275,16 @@ Per-unit summary
      - 1
      - 11
      - 14
-   * - ``plugins/agpeer``
-     - 2
-     - 1
-     - 5
-     - 6
    * - ``plugins/ai_diary``
      - 2
      - 1
-     - 9
-     - 15
+     - 12
+     - 19
    * - ``plugins/auris_base``
      - 1
      - 0
      - 0
      - 0
-   * - ``plugins/auris_engines``
-     - 2
-     - 1
-     - 5
-     - 9
    * - ``plugins/auris_plugin``
      - 2
      - 1
@@ -349,38 +293,28 @@ Per-unit summary
    * - ``plugins/bio_manager``
      - 2
      - 1
-     - 5
-     - 11
+     - 6
+     - 12
    * - ``plugins/blocklist``
      - 2
      - 1
      - 3
      - 5
    * - ``plugins/debrief``
+     - 4
      - 3
-     - 2
-     - 15
-     - 30
-   * - ``plugins/document_skill``
-     - 2
-     - 1
-     - 3
-     - 3
+     - 16
+     - 31
    * - ``plugins/emotion_manager``
      - 2
      - 1
-     - 5
-     - 9
+     - 6
+     - 10
    * - ``plugins/event_plugin``
      - 2
      - 1
      - 14
-     - 38
-   * - ``plugins/facial_expression_plugin``
-     - 2
-     - 1
-     - 5
-     - 6
+     - 37
    * - ``plugins/goals``
      - 2
      - 1
@@ -389,18 +323,13 @@ Per-unit summary
    * - ``plugins/grillo``
      - 31
      - 16
-     - 26
-     - 52
+     - 27
+     - 53
    * - ``plugins/grillo_plugin``
      - 1
      - 0
      - 0
      - 0
-   * - ``plugins/home_assistant``
-     - 2
-     - 1
-     - 7
-     - 10
    * - ``plugins/iris_base``
      - 1
      - 0
@@ -416,21 +345,6 @@ Per-unit summary
      - 0
      - 0
      - 0
-   * - ``plugins/live_engines``
-     - 2
-     - 1
-     - 3
-     - 5
-   * - ``plugins/mate_engine``
-     - 2
-     - 1
-     - 3
-     - 5
-   * - ``plugins/memory_search``
-     - 2
-     - 1
-     - 7
-     - 11
    * - ``plugins/message_map``
      - 2
      - 1
@@ -439,43 +353,28 @@ Per-unit summary
    * - ``plugins/message_plugin``
      - 2
      - 1
-     - 11
-     - 17
-   * - ``plugins/pdf_voice``
-     - 2
-     - 1
-     - 8
-     - 11
-   * - ``plugins/radio_host``
-     - 7
-     - 6
-     - 10
-     - 19
+     - 12
+     - 18
    * - ``plugins/recent_chats``
      - 2
      - 1
      - 4
      - 6
    * - ``plugins/recon``
+     - 11
      - 10
-     - 9
-     - 15
-     - 25
+     - 19
+     - 31
    * - ``plugins/rift_vessel``
-     - 28
-     - 20
-     - 25
-     - 62
+     - 19
+     - 13
+     - 18
+     - 29
    * - ``plugins/soul_plugin``
      - 2
      - 1
-     - 17
-     - 38
-   * - ``plugins/terminal_deprecated``
-     - 1
-     - 1
-     - 1
-     - 1
+     - 19
+     - 43
    * - ``plugins/time_plugin``
      - 2
      - 1
@@ -484,33 +383,23 @@ Per-unit summary
    * - ``plugins/tts_lipsync``
      - 2
      - 1
-     - 9
-     - 14
+     - 11
+     - 16
    * - ``plugins/vox_base``
      - 1
      - 0
      - 0
      - 0
-   * - ``plugins/vox_engines``
-     - 3
-     - 2
-     - 5
-     - 11
    * - ``plugins/vox_plugin``
      - 2
      - 1
      - 14
-     - 23
-   * - ``plugins/weather_plugin``
-     - 2
-     - 1
-     - 8
-     - 17
+     - 22
    * - ``plugins/web_search``
      - 3
      - 2
-     - 12
-     - 16
+     - 13
+     - 17
    * - ``plugins/web_search_plugin``
      - 2
      - 1
@@ -520,155 +409,10 @@ Per-unit summary
 Per-unit detail
 ---------------
 
-``engines/__init__``
-~~~~~~~~~~~~~~~~~~~~
-
-No ``core`` import found.
-
-``engines/agent``
-~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [cortex] core.cortex_registry: Capabilities
-   [log] core.logging_utils: log_debug, log_warning
-
-``engines/external_engines``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [registration] core.ai_plugin_base: AIPluginBase
-   [engines] core.auris_registry: AurisCapabilities, register_auris_engine
-   [util] core.beat_utils: is_outbound_beat
-   [config] core.config: get_current_model, get_trainer_id, get_trainer_ids, set_current_model
-   [config] core.config_manager: config_registry
-   [log] core.cortex_api_logger: log_cortex_request, log_cortex_response
-   [cortex] core.cortex_registry: Capabilities, get_cortex_registry
-   [cortex] core.genai_client_utils: harden_genai_client_for_async_close
-   [engines] core.live_session_manager: LiveSessionManager
-   [log] core.logging_utils: log_debug, log_error, log_info, log_warning
-   [cortex] core.multimodal_attachment: decompose_video_to_frames_and_audio
-   [log] core.notifier: notify_trainer, set_notifier
-   [cortex] core.prompt_engine: build_live_system_instruction
-   [cortex] core.prompt_renderers: AnthropicRenderer, GeminiRenderer, OpenAIRenderer
-   [cortex] core.prompt_request: PromptRequest
-   [stats] core.stats_registry: tracked_engine
-   [interfaces] core.transport_layer: interface_to_llm, llm_to_interface
-   [config] core.variables_engine: exposed_vars, register_exposed_var
-   [engines] core.vox_registry: VoxCapabilities, register_vox_engine
-
-``engines/live``
-~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [config] core.config: clear_path_cortex_override, set_path_cortex_override
-   [config] core.config_manager: config_registry
-   [cortex] core.cortex_registry: Capabilities, get_cortex_registry
-   [engines] core.live_session_manager: LiveSessionManager
-   [log] core.logging_utils: log_debug, log_info, log_warning
-
 ``interface/__init__``
 ~~~~~~~~~~~~~~~~~~~~~~
 
 No ``core`` import found.
-
-``interface/discord_interface``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [registration] core.action_parser: get_action_plugin_instructions, run_action
-   [calls] core.call_audio: get_call_audio_pipeline
-   [calls] core.call_manager: CallCapabilities, CallError, CallKind, CallProvider, CallSession, get_call_manager
-   [interfaces] core.chat_attention: evaluate_triggers, set_attention
-   [interfaces] core.chat_context_manager: add_message_to_context, save_response_message
-   [interfaces] core.chat_history_cache: save_chat_message
-   [registration] core.command_registry: execute_command, handle_command_message, list_commands
-   [config] core.config_manager: config_registry
-   [registration] core.core_initializer: PLUGIN_REGISTRY, register_interface
-   [cortex] core.cortex_registry: get_cortex_registry
-   [interfaces] core.delivery_guard: DeadTargetError
-   [interfaces] core.interface_path_utils: build_interface_path, parse_interface_path
-   [interfaces] core.interface_paths: resolve_and_touch, set_name_resolver
-   [registration] core.interfaces_registry: get_interface_registry
-   [engines] core.live_session_manager: LiveSessionManager
-   [agents] core.live_tool_adapters.gemini: GeminiToolAdapter
-   [agents] core.live_tool_executor: LiveToolExecutor
-   [agents] core.live_tool_registry: LiveToolRegistry
-   [log] core.logging_utils: log_debug, log_error, log_info, log_warning
-   [interfaces] core.message_queue: enqueue
-   [registration] core.message_registry: get_send_message_schema
-   [registration] core.optional_plugins: is_vox_enabled, voice_unavailable_note
-   [files] core.outbound_file_utils: resolve_safe_outbound_path
-   [karada] core.persona_manager: PersonaManager
-   [cortex] core.prompt_engine: build_live_system_instruction
-   [interfaces] core.reaction_handler: get_reaction_emoji
-   [karada] core.synth_avatar: register_interface_switch
-   [soul] core.synth_core_memory: silently_record_memory
-   [interfaces] core.transport_layer: universal_send
-   [registration] core.validation_registry: ValidationRule, get_validation_registry
-   [config] core.variables_engine: register_exposed_var
-   [interfaces] core.voice_reply: is_voice_reply
-
-``interface/fluxer_interface``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [registration] core.capability_drops: log_and_build_drop
-   [interfaces] core.chat_context_manager: add_message_to_context, save_response_message
-   [registration] core.command_registry: handle_command_message
-   [config] core.config: get_trainer_id
-   [config] core.config_manager: config_registry
-   [registration] core.core_initializer: register_interface
-   [interfaces] core.interface_path_utils: build_interface_path
-   [interfaces] core.interface_paths: resolve_and_touch, set_name_resolver
-   [registration] core.interfaces_registry: get_interface_registry
-   [log] core.logging_utils: log_debug, log_error, log_info, log_warning
-   [interfaces] core.message_queue: enqueue, run
-   [registration] core.message_registry: get_send_message_schema
-   [files] core.outbound_file_utils: guess_mime_type, resolve_safe_outbound_path
-   [karada] core.synth_avatar: register_interface_switch
-   [config] core.variables_engine: register_exposed_var
-
-``interface/matrix_interface``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [registration] core.capability_drops: log_and_build_drop
-   [interfaces] core.chat_context_manager: add_message_to_context, save_response_message
-   [registration] core.command_registry: handle_command_message
-   [config] core.config: get_trainer_id
-   [config] core.config_manager: config_registry
-   [registration] core.core_initializer: register_interface
-   [interfaces] core.interface_path_utils: build_interface_path, parse_interface_path
-   [interfaces] core.interface_paths: resolve_and_touch, set_name_resolver
-   [registration] core.interfaces_registry: get_interface_registry
-   [log] core.logging_utils: log_debug, log_error, log_info, log_warning
-   [interfaces] core.message_queue: enqueue, run
-   [registration] core.message_registry: get_send_message_schema
-   [files] core.outbound_file_utils: MEDIA_AUDIO, MEDIA_IMAGE, MEDIA_VIDEO, classify_media, guess_mime_type, resolve_safe_outbound_path
-   [karada] core.synth_avatar: register_interface_switch
-   [config] core.variables_engine: register_exposed_var
-
-``interface/message_send_utils``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [registration] core.action_parser: corrector_orchestrator, run_actions
-   [registration] core.capability_drops: DROP_REPLY, make_drop, remember_drops
-   [config] core.config: get_trainer_id
-   [config] core.config_manager: config_registry
-   [interfaces] core.interface_path_utils: build_interface_path
-   [util] core.json_utils: extract_json_from_text
-   [log] core.llm_failure_log: build_failure_entry, record_failure_entry
-   [log] core.logging_utils: log_debug, log_error, log_info, log_warning, setup_logging
-   [util] core.text_utils: looks_like_mojibake, try_recover_mojibake
-   [registration] core.validation_registry: get_validation_registry
 
 ``interface/minecraft_provisioner``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -678,24 +422,12 @@ No ``core`` import found.
    [config] core.config_manager: config_registry
    [log] core.logging_utils: log_error, log_info, log_warning
 
-``interface/openai_api_server``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``interface/node_runtime``
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: text
 
-   [agents] core.agent_router: has_inflight_agent_turn
-   [files] core.app_paths: default_bind_host
-   [registration] core.capability_drops: log_and_build_drop
-   [interfaces] core.chat_context_manager: add_message_to_context, save_response_message
-   [registration] core.command_registry: handle_command_message
-   [config] core.config_manager: config_registry
-   [registration] core.core_initializer: INTERFACE_REGISTRY, register_interface
-   [cortex] core.cortex_registry: get_cortex_registry
-   [interfaces] core.interface_path_utils: build_interface_path
-   [log] core.logging_utils: log_debug, log_error, log_info, log_warning
-   [interfaces] core.message_queue: enqueue_and_wait
-   [registration] core.message_registry: get_send_message_schema
-   [interfaces] core.session_meta: set_session_meta
+   [files] core.app_paths: data_root
 
 ``interface/vessel_interface``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -741,22 +473,12 @@ No ``core`` import found.
    [agents] core.tool_registry: tool_registry
    [config] core.variables_engine: register_exposed_var
 
-``plugins/agpeer``
-~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [config] core.config_manager: config_registry
-   [registration] core.core_initializer: register_plugin
-   [log] core.logging_utils: log_info, log_warning
-   [registration] core.plugin_base: PluginBase
-   [config] core.variables_engine: register_exposed_var
-
 ``plugins/ai_diary``
 ~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: text
 
+   [unmapped] core.action_tiers: register_always_full_actions
    [config] core.config: get_active_cortex_engine, get_trainer_display_name
    [config] core.config_manager: config_registry
    [registration] core.core_initializer: PLUGIN_REGISTRY, register_plugin
@@ -765,23 +487,14 @@ No ``core`` import found.
    [interfaces] core.history_types: HistoryContribution
    [interfaces] core.interface_path_utils: is_vessel_embodiment_context
    [log] core.logging_utils: log_debug, log_error, log_info, log_warning
+   [soul] core.soul.legacy_ingest: diary_emotion, diary_text
+   [soul] core.soul.service: SoulService
    [config] core.variables_engine: register_exposed_var
 
 ``plugins/auris_base``
 ~~~~~~~~~~~~~~~~~~~~~~
 
 No ``core`` import found.
-
-``plugins/auris_engines``
-~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [engines] core.auris_registry: register_auris_engine
-   [config] core.config_manager: config_registry
-   [log] core.logging_utils: log_debug, log_error, log_info, log_warning
-   [files] core.model_manager: MODEL_MANAGER, ModelSpec
-   [files] core.package_installer: ensure_package
 
 ``plugins/auris_plugin``
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -801,6 +514,7 @@ No ``core`` import found.
 
 .. code-block:: text
 
+   [unmapped] core.bio_people: is_private
    [interfaces] core.bot_ward: is_bot_sender
    [registration] core.core_initializer: register_plugin
    [storage] core.db: DictCursor, _get_db_type, get_conn_ctx
@@ -822,6 +536,7 @@ No ``core`` import found.
 .. code-block:: text
 
    [registration] core.action_schema_converter: extract_for_llm_prompt, normalize_action_schema
+   [interfaces] core.bot_ward: is_bot_sender
    [config] core.config: derive_cortex_scope, get_active_cortex_engine
    [config] core.config_manager: config_registry
    [registration] core.core_initializer: PLUGIN_REGISTRY, core_initializer
@@ -837,20 +552,12 @@ No ``core`` import found.
    [vessel] core.vessel_focus: is_vessel_turn
    [vessel] core.vessel_session_manager: vessel_session_manager
 
-``plugins/document_skill``
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [registration] core.ai_plugin_base: AIPluginBase
-   [files] core.app_paths: agent_fs_roots
-   [log] core.logging_utils: log_info
-
 ``plugins/emotion_manager``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: text
 
+   [unmapped] core.action_tiers: register_always_full_actions
    [karada] core.animation_handler: get_karada_state_server
    [config] core.config_manager: config_registry
    [storage] core.db: _get_db_type, get_conn_ctx
@@ -868,7 +575,7 @@ No ``core`` import found.
    [util] core.beat_utils: collect_routable_targets, render_routable_targets_block
    [util] core.calendar_utils: build_calendar, build_event_uid, recurrence_to_rrule
    [config] core.config_manager: config_registry
-   [registration] core.core_initializer: INTERFACE_REGISTRY, core_initializer, register_plugin
+   [registration] core.core_initializer: core_initializer, register_plugin
    [storage] core.db: _get_db_type, aiomysql, get_conn_ctx, get_due_events, insert_scheduled_event, mark_event_delivered, recompute_all_next_runs
    [util] core.external_calendars: ensure_external_calendars_table, gather_all_external_occurrences
    [log] core.logging_utils: log_debug, log_error, log_info, log_warning
@@ -876,17 +583,6 @@ No ``core`` import found.
    [cortex] core.prompt_engine: load_json_instructions
    [util] core.time_zone_utils: format_day_month, format_dual_time, get_local_timezone, parse_local_to_utc, utc_to_local
    [registration] core.validation_registry: ValidationRule, get_validation_registry
-
-``plugins/facial_expression_plugin``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [karada] core.animation_handler: get_karada_state_server
-   [karada] core.facial_expression_parser: FacialExpressionEvent, parse_facial_expressions
-   [log] core.logging_utils: log_debug
-   [karada] core.persona_manager: get_persona_manager
-   [registration] core.plugin_base: PluginBase
 
 ``plugins/goals``
 ~~~~~~~~~~~~~~~~~
@@ -903,6 +599,7 @@ No ``core`` import found.
 
 .. code-block:: text
 
+   [unmapped] core.action_tiers: register_state_actions
    [registration] core.ai_plugin_base: AIPluginBase
    [interfaces] core.auto_response: request_llm_delivery
    [interfaces] core.chat_history_cache: get_last_message, load_chat_history
@@ -935,19 +632,6 @@ No ``core`` import found.
 
 No ``core`` import found.
 
-``plugins/home_assistant``
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [config] core.config_manager: config_registry
-   [registration] core.core_initializer: register_plugin
-   [log] core.logging_utils: log_debug, log_info, log_warning
-   [files] core.outbound_file_utils: allowed_file_roots, resolve_safe_outbound_path
-   [registration] core.plugin_base: PluginBase
-   [util] core.time_zone_utils: set_house_timezone
-   [config] core.variables_engine: register_exposed_var
-
 ``plugins/iris_base``
 ~~~~~~~~~~~~~~~~~~~~~
 
@@ -973,37 +657,6 @@ No ``core`` import found.
 
 No ``core`` import found.
 
-``plugins/live_engines``
-~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [config] core.config_manager: config_registry
-   [cortex] core.genai_client_utils: harden_genai_client_for_async_close
-   [log] core.logging_utils: log_error, log_info, log_warning
-
-``plugins/mate_engine``
-~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [karada] core.animation_uploads: promote_upload
-   [log] core.logging_utils: log_info, log_warning
-   [ui] core.webui: SynthWebUIInterface, synth_webui_interface
-
-``plugins/memory_search``
-~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [interfaces] core.auto_response: request_llm_delivery
-   [config] core.config_manager: config_registry
-   [registration] core.core_initializer: register_plugin
-   [storage] core.db: _get_db_type, get_conn_ctx
-   [engines] core.live_session_manager: LiveSessionManager
-   [log] core.logging_utils: log_debug, log_error, log_info, log_warning
-   [config] core.variables_engine: register_exposed_var
-
 ``plugins/message_map``
 ~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -1028,37 +681,8 @@ No ``core`` import found.
    [cortex] core.external_endpoints.models: EndpointProtocol
    [interfaces] core.interface_path_utils: resolve_registered_interface_path
    [interfaces] core.interface_paths: touch_interface_path
+   [unmapped] core.interface_traits: traits_for
    [log] core.logging_utils: log_debug, log_error, log_info, log_warning
-
-``plugins/pdf_voice``
-~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [config] core.config: get_vox_language_override_async
-   [config] core.config_manager: config_registry
-   [registration] core.core_initializer: INTERFACE_REGISTRY, PLUGIN_REGISTRY, register_plugin
-   [interfaces] core.interface_path_utils: parse_interface_path
-   [log] core.logging_utils: log_info, log_warning
-   [files] core.outbound_file_utils: resolve_safe_outbound_path
-   [registration] core.plugin_base: PluginBase
-   [config] core.variables_engine: register_exposed_var
-
-``plugins/radio_host``
-~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [files] core.app_paths: app_root, persistent_media_dir, usable_container_dir
-   [config] core.config_manager: config_registry
-   [registration] core.core_initializer: PLUGIN_REGISTRY, register_plugin
-   [storage] core.db: DictCursor, _get_db_type, get_conn_ctx
-   [log] core.logging_utils: log_debug, log_error, log_info, log_warning
-   [util] core.media_url_utils: get_vox_output_dir
-   [interfaces] core.message_queue: PRIORITY_RADIO, enqueue_low_priority
-   [karada] core.persona_manager: get_persona_manager
-   [config] core.variables_engine: register_exposed_var
-   [ui] core.webui: synth_webui_interface
 
 ``plugins/recent_chats``
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1075,18 +699,22 @@ No ``core`` import found.
 
 .. code-block:: text
 
+   [unmapped] core.action_tiers: optional_action_briefs, tiering_enabled
    [interfaces] core.chat_context_manager: _resolve_context_path
    [interfaces] core.chat_history_cache: load_chat_history, load_global_chat_history
    [config] core.config: get_active_cortex_engine
    [config] core.config_manager: config_registry
-   [registration] core.core_initializer: PLUGIN_REGISTRY
+   [registration] core.core_initializer: PLUGIN_REGISTRY, core_initializer
    [cortex] core.cortex_registry: get_cortex_registry
    [interfaces] core.interface_aliases: to_display_path
    [interfaces] core.interface_path_utils: is_vessel_history_entry, is_vessel_interface_path
    [interfaces] core.interface_paths: describe_active_interfaces, find_channel_groups, get_recent_interface_paths
    [log] core.logging_utils: log_debug, log_error, log_info, log_warning
    [util] core.media_extract: YouTubeFetchResult, extract_audio_from_video, fetch_youtube, is_youtube_url
+   [cortex] core.prompt_engine: _SYSTEM_ONLY_ACTION_NAMES
+   [soul] core.soul.service: SoulService
    [soul] core.synth_core_memory: search_memories
+   [unmapped] core.time_window: parse_time_window
    [interfaces] core.transport_layer: extract_json_from_text
    [config] core.variables_engine: register_exposed_var
    [vessel] core.vessel_focus: is_vessel_turn
@@ -1097,36 +725,30 @@ No ``core`` import found.
 .. code-block:: text
 
    [registration] core.ai_plugin_base: AIPluginBase
-   [karada] core.animation_handler: KaradaStateServer, get_karada_state_server
+   [karada] core.animation_handler: get_karada_state_server
    [interfaces] core.chat_context_manager: add_message_to_context, get_or_create_chat_context, get_or_create_perception_context
    [interfaces] core.chat_history_cache: load_chat_history
    [config] core.config: get_active_cortex_engine
    [config] core.config_manager: config_registry
-   [registration] core.core_initializer: INTERFACE_REGISTRY, PLUGIN_REGISTRY, core_initializer, register_plugin
+   [registration] core.core_initializer: INTERFACE_REGISTRY, core_initializer, register_plugin, register_plugin_requirements
    [cortex] core.cortex_registry: get_cortex_registry
    [storage] core.db: _get_db_type, get_conn_ctx
-   [karada] core.facial_expression_parser: parse_facial_expressions
    [interfaces] core.interface_path_utils: build_interface_path
-   [karada] core.karada_transport: KaradaTransport
    [log] core.logging_utils: log_debug, log_error, log_info, log_warning
    [interfaces] core.mention_utils: get_message_text
-   [interfaces] core.message_queue: PRIORITY_AMBIENT, PRIORITY_BACKGROUND, PRIORITY_GENERAL, PRIORITY_HIGH, PRIORITY_LOW, _clear_item_in_flight, _supersede_pending_vessel_beats, consumer_idle_seconds, enqueue, snapshot_queue
-   [karada] core.persona_manager: <module>, get_persona_manager
+   [interfaces] core.message_queue: _supersede_pending_vessel_beats
    [registration] core.plugin_base: PluginBase
-   [stats] core.stats_registry: get_stats, incr, observe, reset_for_tests
    [config] core.variables_engine: register_exposed_var
-   [vessel] core.vessel_beat: BODY_BUSY_MAX_SEC, POLL_WAITING_SEC, adaptive_idle_interval, build_idle_prompt, idle_beat_due, is_idle_beat_enabled, resolve_idle_arrival_interval, resolve_idle_arrival_window, resolve_idle_engine_rest_sec, resolve_idle_interval, resolve_idle_max_interval, resolve_idle_quiet_sec
    [vessel] core.vessel_diary_compactor: compact_activity_recap, load_activity_rows
    [vessel] core.vessel_registry: VESSEL_REGISTRY, register_vessel_connector
    [vessel] core.vessel_session_manager: vessel_session_manager
-   [ui] core.webui: SynthWebUIInterface, synth_webui_interface
-   [ui] core.webui_auth: websocket_authorized
 
 ``plugins/soul_plugin``
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: text
 
+   [unmapped] core.chat_context: resolve_chat_kind
    [config] core.config_manager: config_registry
    [storage] core.db: _get_db_type, build_runtime_postgres_dsn, get_conn_ctx
    [log] core.logging_utils: log_debug, log_error, log_info, log_warning
@@ -1138,19 +760,13 @@ No ``core`` import found.
    [soul] core.soul.models: EmotionalEvent, EmotionalProfile, EmotionalState, MemCell, MemCellRecall
    [soul] core.soul.repository: InMemorySoulRepository, PostgresSoulRepository, SoulRepository
    [soul] core.soul.roleplay: is_roleplay_turn, strip_roleplay_lines
+   [soul] core.soul.service: SoulService, is_housekeeping_session, on_demand_session_prefixes, source_base
    [soul] core.soul.situational: is_same_circumstance, subject_tokens
    [soul] core.soul.strategies: RuleBasedDspExtractor, RuleBasedMemCellExtractor
    [soul] core.soul.time_resolution: TemporalRenderer
    [util] core.user_utils: get_user_display_name
    [config] core.variables_engine: register_exposed_var
    [vessel] core.vessel_focus: is_vessel_turn
-
-``plugins/terminal_deprecated``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [log] core.logging_utils: log_warning
 
 ``plugins/time_plugin``
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -1172,24 +788,15 @@ No ``core`` import found.
    [config] core.config_manager: config_registry
    [registration] core.core_initializer: INTERFACE_REGISTRY, register_plugin
    [interfaces] core.interface_path_utils: parse_interface_path
+   [unmapped] core.interface_traits: traits_for
    [log] core.logging_utils: log_debug, log_error, log_info, log_warning
    [config] core.variables_engine: register_exposed_var
+   [unmapped] core.voice_delivery: send_speech
 
 ``plugins/vox_base``
 ~~~~~~~~~~~~~~~~~~~~
 
 No ``core`` import found.
-
-``plugins/vox_engines``
-~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [config] core.config_manager: config_registry
-   [log] core.logging_utils: log_debug, log_error, log_info, log_warning
-   [files] core.model_manager: MODEL_MANAGER, ModelSpec, VoiceSpec
-   [config] core.variables_engine: exposed_vars, register_exposed_var
-   [engines] core.vox_registry: register_vox_engine
 
 ``plugins/vox_plugin``
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -1203,27 +810,13 @@ No ``core`` import found.
    [calls] core.call_manager: get_call_manager
    [config] core.config: get_vox_fallback_engines_async, get_vox_language_override_async
    [config] core.config_manager: config_registry
-   [registration] core.core_initializer: INTERFACE_REGISTRY, PLUGIN_REGISTRY, register_plugin
+   [registration] core.core_initializer: INTERFACE_REGISTRY, register_plugin
    [karada] core.facial_expression_parser: FacialExpressionEvent, parse_facial_expressions
    [interfaces] core.interface_path_utils: parse_interface_path, resolve_registered_interface_path
    [log] core.logging_utils: log_debug, log_error, log_info, log_warning
-   [karada] core.persona_manager: get_persona_manager
    [stats] core.stats_registry: track_engine
+   [unmapped] core.voice_delivery: send_speech
    [engines] core.vox_registry: VOX_REGISTRY
-
-``plugins/weather_plugin``
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: text
-
-   [interfaces] core.auto_response: request_llm_delivery
-   [config] core.config: get_trainer_id
-   [config] core.config_manager: ConfigVar, config_registry
-   [registration] core.core_initializer: INTERFACE_REGISTRY, register_plugin
-   [storage] core.db: delete_scheduled_events_by_created_by, get_due_events_by_created_by, insert_scheduled_event, mark_event_delivered
-   [log] core.logging_utils: log_debug, log_error, log_info, log_warning
-   [util] core.time_zone_utils: get_local_location, utc_to_local
-   [config] core.variables_engine: register_exposed_var
 
 ``plugins/web_search``
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -1231,6 +824,7 @@ No ``core`` import found.
 .. code-block:: text
 
    [interfaces] core.auto_response: NO_SELF_INTRODUCTION_RULE
+   [interfaces] core.chat_history_cache: load_chat_history
    [config] core.config: get_active_cortex_engine
    [config] core.config_manager: config_registry
    [registration] core.core_initializer: INTERFACE_REGISTRY, core_initializer

@@ -91,6 +91,8 @@ Contents
    dependency_analysis
    api_inventory
    api_matrix
+   karada_renderer_design
+   vessel_knowledge_design
    manifest_proposal
    repository_architecture
    security_analysis

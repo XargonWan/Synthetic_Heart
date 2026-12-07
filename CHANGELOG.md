@@ -1,3 +1,88 @@
+### feat(extensions): Minecraft is an extension (`official/minecraft`), with Node.js and the bridge's packages fetched at install
+
+Minecraft was a 6,000-line Rift Vessel sub-plugin of the Core, with its own Node.js provisioner (`interface/node_runtime.py` downloaded Node at the first use, `interface/minecraft_provisioner.py` ran `npm install` and the bridge) and its own tables of bases and quests. It is now an extension of the official plugins repository (`extensions/minecraft`) on the Vessel's API: its goals are `ctx.goals` (now with `set_plan` and `set_step`), its bases and the Ender Dragon questline `bases.*` and `quests.*` (same scope as before, so what is stored is found as it is), the log of a visit `vessel.activity`, cancelling the beats a turn made obsolete `vessel.supersede_beats`, the Vessel's tunables `vessel.settings`, and the consulting of minecraft.wiki the Vessel's (the connector only says what its world is). The manifest declares `[[requires.runtimes]] node` with the bridge's lockfile: the Core downloads the pinned Node.js, installs the packages with `npm ci --ignore-scripts`, and removes them when nothing uses them; the extension starts the bridge when she enters the world and stops it with the visit. Its 11 settings are the extension's own (`ctx.config`, `[config.KEY]`); the skin upload (`MINECRAFT_SKIN_FILE`, `/api/plugins/minecraft_vessel/skin.png`), its public base URL and the single command template are gone (the skin is `MINECRAFT_SKIN_URL`). The legacy migration fetches it when a history under `vessel/minecraft` exists or the server address was changed, and carries the settings over (a history-judged component now also counts a changed key). The shared walk and combat modules are in `synth_sdk` (`exploration`, `combat`).
+
+**Found while porting.** The step auto-advance read an `ok` key the Goals answer never had (it answers `status`), so it never advanced; `subject_terms` read an attribute of a dict. Both fixed and tested.
+
+**Removed.** `plugins/rift_vessel/minecraft/`, `interface/minecraft_provisioner.py`, `interface/node_runtime.py`, the `/minecraft provision` command, the Minecraft config keys and the skin route of the Core, the Core tests that moved with the extension (`extensions/minecraft/tests`). The Goals tab of the WebUI and the Vessel debrief now work for any world. commit `0182e501` (`git log --diff-filter=D -- plugins/rift_vessel/minecraft/minecraft.py`) holds the old code, RetroXR's included.
+
+**Location.** `core/extensions/{legacy,goals,vessels,vessel_records}.py`, `core/{webui,webui_auth,command_registry,core_initializer}.py`, `plugins/rift_vessel/`, `plugins/debrief/debrief_action_intent.py`, `interface/vessel_interface.py`, `docs/{rift_vessel.rst,plugin_platform/*}`, the official plugins repository `extensions/minecraft/`.
+
+**Not tried against a real Minecraft server** (only fake bridges, and the bridge's own Node test): see the manual checklist.
+
+### feat(vessel): the Vessel consults what a world knows, the connector says what its world is
+
+The consulting of game knowledge was half in the Vessel and half in each connector (a MediaWiki-only `WikiSource`, Minecraft's own `wiki_client` and `lookup_knowledge`), so an adapter in an extension had no way to explain its world. It is now one mechanism of the Vessel (`knowledge_client.consult`: cache keyed by connector and game version → the game itself → curated notes → wikis → the web; a note is distilled once and says where it came from) and a connector only says, as data: a **world card** (`describe_world()`: the game, its version, the kinds of thing, the sources, a line of style), a **subject** (`{name, kind, id?, origin?}`), `subject_terms(subject)` for how its world titles a thing and `inspect(subject)` for what the game itself says live (the only source for a mod). `lookup_knowledge` is the Vessel's own core verb, offered to a world whose card has sources; the automatic beats fill `extra["knowledge"]` from the cache only, from the subjects the connector names in `extra["subjects"]`. An extension's connector reaches only the hosts its manifest declares. Minecraft keeps one card and the naming of its ids; its consulting code and `wiki_client.py` are gone. **This design is in evolution** (`docs/plugin_platform/vessel_knowledge_design.rst`): other roads may be taken later.
+
+**Location.** `plugins/rift_vessel/{knowledge_client,vessel_base,vessel_plugin}.py`, `plugins/rift_vessel/minecraft/minecraft.py`, `core/extensions/vessels.py`, `synth_sdk/vessel.py`, `tests/test_vessel_knowledge.py`, `tests/test_extensions_vessels.py`, `docs/plugin_platform/{vessel_knowledge_design,extension_runtime,remaining_work}.rst`, `docs/rift_vessel.rst`, `AGENTS.md`.
+
+### feat(karada): the avatar payloads are named for the avatar, not the model format (`vrm_*` to `avatar_*`)
+
+Karada's wire payloads carried the model format in their names, which a renderer for Inochi2D or Live2D could not use. `vrm_animation_v2` is now `avatar_animation`, `vrm_face` `avatar_face`, `vrm_expression_set` / `vrm_expression_clear` `avatar_expression_set` / `avatar_expression_clear`, `vrm_presence` `avatar_presence`, `vrm_preload` `avatar_preload` and `vrm_model` `avatar_model` (also in `/api/karada/state`), and the model payload says its `format` (`"vrm"`). It changed once and everywhere, with no compatibility names: the Core, the WebUI's socket handler, the Karada API, the RetroXR extension and the RetroXR mod (rebuilt and installed). **An older mod, or a client written against the old names, must be updated.**
+
+**Location.** `core/{animation_handler,karada_transport,karada_api,webui}.py`, `core/webui_templates/base.html`, `plugins/rift_vessel/embodiment_assets.py`, the RetroXR extension and mod, `docs/{animation_system,api_endpoints}.rst`, `docs/plugin_platform/karada_renderer_design.rst`.
+
+### feat(extensions): the bases and quests of a world are Vessel APIs any connector can use (`bases.*`, `quests.*`)
+
+A world's bases (a home, an outpost) and quests are not a game's, so the Vessel's stores (`vessel_bases`, `vessel_quests`) are now offered to extensions the way the Goals are, one operation per call: `bases.list/nearest/set/update/abandon/delete` (capability `bases.manage`) and `quests.register/active/list/complete/record_kill/evaluate` (`quests.manage`), in the scope of a connector the extension declared (`vessel / <connector> / <world>`, the one Minecraft always used, so what is stored is what an extension finds). A base is changed or deleted only if it is in the scope of the call. SDK: `ctx.bases`, `ctx.quests`.
+
+**Location.** `core/extensions/{vessel_records,runtime}.py`, `plugins/rift_vessel/vessel_bases.py`, `synth_sdk/runtime.py`, `tests/test_extensions_vessel_records.py`, `tests/test_vessel_bases.py`.
+
+### feat(extensions): an extension declares the frameworks it runs on and the Core provides them (`[[requires.runtimes]]`)
+
+An extension that needs Node.js (Minecraft's Mineflayer bridge) had to ship it or fetch it itself. It now declares `[[requires.runtimes]]` (`name`, a version specifier, an optional `lockfile`) and the Core downloads the framework from the official address and SHA-256 it has pinned (the manifest cannot name a download address), once, into `<root>/runtimes/<name>/<version>/`, shared by every extension that needs it and removed when the last one is uninstalled, updated away from it or rolled back. The install names what it does in the Store's progress bar ("Downloading node 22.23.5", "Installing the node packages of ..."), and a framework that cannot be had stops it before anything changes. The framework's packages come from the extension's lockfile with `npm ci --ignore-scripts`, only from the npm registry and only with integrity hashes. The extension process gets `SYNTH_RUNTIME_<NAME>` (`ctx.runtime("node")`).
+
+**Location.** `core/extensions/repo/runtimes.py`, `core/extensions/{manifest,launcher,sandbox}.py`, `core/extensions/repo/{installer,progress}.py`, `synth_sdk/runtime.py`, `tests/test_extensions_runtimes.py`, `docs/plugin_platform/{extension_runtime,manifest_proposal,remaining_work}.rst`.
+
+### feat(migration): an installation that visited a RetroXR room gets `official/retroxr`
+
+RetroXR has no setting, so the settings migration could not tell who used it. It now counts as used when a chat history exists under `vessel/retroxr` (the Vessel writes one per world it visited, shown in the WebUI); the adapter is fetched once, and the mod stays a separate product.
+
+**Location.** `core/extensions/{legacy,legacy_port}.py`, `tests/test_extensions_legacy.py`.
+
+### feat(extensions): RetroXR is an extension (`official/retroxr`)
+
+RetroXR (the VR retro-gaming room, through the Synthetic Heart Rift Summoner of the `xenu.synth_rift` mod) was a sub-plugin of the Rift Vessel in the Core, with its own WebSocket route, its own Karada transport and calls into Vox, Auris, Goals and the plugin registry. It is now an extension of the official plugins repository (experimental, not installed by default) that talks to the Core only through the API. The Core gained what a world that opens the door itself needs: `vessel.enter` / `vessel.leave` (a visit that the world starts), `vessel.describe_body` (with her name), `vessel.busy`, `vessel.forget_chat`, the idle-beat facts of a body in the connector snapshot (`idle_settled_since`, `idle_act_starts`, `body`; the estimate of when the body is done stays in the Core), and `voice.play` now makes her face follow the `[em_*]` tags of what she says. The exploration module moved to `synth_sdk.exploration` (shared by Minecraft and the extensions) and a finished walk is handed over by the host (`_explore_deliver`), so it no longer imports the Core. Her aims keep their scope (`vessel / retroxr`), so the ones already stored are still there.
+
+**The mod's address changed**: `/x/official/retroxr/ws/rift` instead of `/api/vessel/retroxr/ws` (same token gate). The mod was rebuilt and installed (`xenu.synth_rift.zip`, previous zip kept as `.bak-2026-12-07`). A voice clip the player records is limited to about 420 kB (the limit of a web socket frame) instead of 8 MB. The Core tests that used RetroXR as their example world are now generic (`tests/test_vessel_idle_beat.py`, `tests/test_vessel_world_verbs.py`, `tests/test_embodiment_assets.py`); the connector's own tests moved with the extension. The old code is removed from `plugins/rift_vessel/retroxr/`; `git log --diff-filter=D -- plugins/rift_vessel/retroxr/retroxr.py` finds it.
+
+**Location.** `core/extensions/vessels.py`, `synth_sdk/{vessel,runtime,exploration}.py`, `plugins/rift_vessel/vessel_plugin.py`, `plugins/vox_plugin/vox_plugin.py`, the plugins repository `extensions/retroxr/`, the mod repository `scripts/rift_protocol.gd`, `docs/rift_vessel.rst`, `docs/plugin_platform/{extension_runtime,remaining_work,manual_checklist}.rst`.
+
+### feat(plugins): a core component can require another; the Rift Vessel requires Goals
+
+`register_plugin_requirements("vessel_plugin", "goals")` is a hard requirement, unlike the advisory `depends_on`. At startup a plugin whose requirement is off stays off; enabling it from the WebUI says what is missing and asks (in-app dialog) whether to switch the required plugins on as well; disabling a plugin another enabled plugin needs is refused and names who needs it.
+
+**Location.** `core/core_initializer.py`, `core/webui.py` (`toggle_plugin`), `res/synth_webui/js/main.js`, `plugins/rift_vessel/vessel_plugin.py`, `tests/test_plugin_requirements.py`.
+
+### feat(extensions): the Vessel API for a world's adapter (`vessel.enter/leave/describe_body/busy`) and the Goals API (`goals.*`)
+
+A world that lives in an extension (RetroXR, Minecraft) needed to open and close the door into the world, describe the body it has there and report how long it was busy; it also needed the synth's goals. `vessel.enter`, `vessel.leave`, `vessel.describe_body` and `vessel.busy` are served by the Vessel plugin itself and counted in the Core's verb stats. The new capability `goals.manage` gives ten calls, one per operation (`goals.active`, `goals.list`, `goals.add`, `goals.note`, `goals.complete`, `goals.abandon`, `goals.retarget`, `goals.add_step`, `goals.complete_step`, `goals.remove_step`), with the scope fixed by the Core to the connector the extension declared (`vessel / <connector> / <world>`): it cannot read or write another's goals. A switched-off Goals plugin answers `UNAVAILABLE`. SDK: `ctx.vessels`, `ctx.goals`.
+
+**Location.** `core/extensions/{vessels,goals,runtime}.py`, `plugins/goals/goals.py`, `synth_sdk/runtime.py`, `tests/test_extensions_{vessels,goals}.py`, `tests/test_goals_plugin.py`.
+
+### minor(extensions): one call, one operation (`live.*`, `endpoints.*`, `interfaces.*`, `calls.open`)
+
+An API call no longer switches behaviour with a type, a mode or a flag; the rule is written in `docs/plugin_platform/api_inventory.rst` and `AGENTS.md`.
+
+- `live.event` (a `type` and a payload) is now `live.output_audio`, `live.transcript`, `live.tool_call`, `live.turn_complete`, `live.interrupted`, `live.session_state` and `live.error`.
+- `endpoints.ensure` (`only_if_no_cortex`, `update_base_url`) is now `endpoints.has_cortex`, `endpoints.add`, `endpoints.fill` and `endpoints.repoint`: "create it, or complete it" is the extension's own `get` plus the call it needs, and whether to add an endpoint behind an operator who has a model is its decision. Zen, KittenTTS and Vosk are adapted.
+- `interfaces.inbound` (`backlog`, `wait_reply`, `history`, `reply_timeout`, `attachments_are_quoted`) is now `interfaces.inbound` (deliver), `interfaces.backlog` (file a late message in the history, no turn, no media) and `interfaces.request` (request/response: wait for the turn's text). The media of the message replied to travel as `reply_to["attachments"]`; a message carries its own media or the quoted ones, not both. A parameter that does not belong to a call is refused, not ignored. Telegram, Telegram userbot, Discord and the OpenAI API extension are adapted.
+- `calls.open` loses `announce`: the answering tone is always played.
+
+**Location.** `core/extensions/{live,endpoints,interfaces,calls}.py`, `synth_sdk/{runtime,live}.py`, `docs/plugin_platform/{extension_runtime,api_inventory}.rst`, the official plugins `zen`, `vox_kitten`, `auris_vosk`, `telegram`, `telegram_bot`, `discord`, `openai_api`.
+
+### chore(plugins): ai_diary and emotion_manager stay Core
+
+Both are woven into the Core: the diary is tied to GRILLO and the cortex, the emotion state is read in seven places (prompts, SOUL) and drives the avatar's face. Moving them out needed either the call that runs the model as a bare text processor, which the platform deliberately does not offer, or an emotion provider that would only have hidden the same code behind a call. They stay core components the operator can switch off.
+
+**Location.** `docs/plugin_platform/extraction_needs.rst`.
+
+### feat(bio): the Debrief plugin learns the profile of the person who wrote the turn
+
+Bio profiles stayed empty on a live store: the participants were registered, but the persona almost never emitted `bio_update`, so nothing was ever learned. The Debrief plugin that already extracts the situational notes (`debrief_situational_notes`) now asks, in the same model call, for what the turn taught about the person and files it in their Bio profile: lasting facts into `information` (one sentence per line, the oldest rotated out past `BIO_DEBRIEF_INFORMATION_MAX`, the first line always kept), `likes`, `not_likes`, `known_as`, dated `past_events`, and the persona's `feelings` towards them (a feeling of a known type takes the new intensity; the most recent five are kept). It profiles only the person who wrote the turn (never a bot or an interface's pseudo-user), shows the model the stored profile so it reports only what is new, and files nothing from an exchange the model judges confidential. Its writes go through `replace_bio_fields` in Bio Manager, a function of its own: the final value of each field is stored as given (an outdated entry can be retired, which a union cannot do), without the guards of the model's `bio_update` (one hour between updates, three fields, the location word list), and `last_update` is kept, so the persona's own `bio_update` is not locked out afterwards. Settings: `BIO_DEBRIEF_ENABLED`, `BIO_DEBRIEF_MAX_FACTS`, `BIO_DEBRIEF_INFORMATION_MAX`.
+
+**Location.** `plugins/debrief/{debrief_situational_notes,bio_profile}.py`, `plugins/bio_manager/bio_manager.py`, `tests/test_debrief_bio.py`, `docs/plugins.rst`, `docs/plugin_platform/manual_checklist.rst`.
+
 ### feat(extensions): an extension can deliver to a chat the operator named (`chats.deliver`)
 
 An extension that is not an interface (a weather report, a web search, a document read aloud) could not tell a person anything: `turns.request` only reaches the extension's own interfaces. The new capability `chats.deliver` gives it `chats.send` (text, files it made, optionally as a voice message) and `chats.turn` (a background turn whose answer goes to the chat), **without letting it choose the chat**: the destination is a setting of the extension marked `chat = true` in its manifest, which the operator fills in with a path (`telegram_bot/12345`) or an interface id (its trainer). The extension names the setting; the Core reads what the operator wrote and delivers through the model's own `send_message`, so the file sandbox, history, aliases and voice conversion all apply. A manifest with a chat setting must declare the capability and the other way round. Rate-limited to 20 a minute per extension.

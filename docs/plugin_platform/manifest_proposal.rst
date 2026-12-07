@@ -207,6 +207,13 @@ exists:
    version = ">=1"
    optional = true
 
+   # A framework the extension runs on: the Core fetches it from its pinned official source,
+   # once, shared; ``lockfile`` pins the framework's own packages (npm: package-lock.json).
+   [[requires.runtimes]]
+   name = "node"
+   version = ">=22,<23"
+   lockfile = "bridge/package-lock.json"
+
    [permissions]
    capabilities = ["interfaces.register", "interfaces.inbound", "storage", "config", "stats", "web.static", "web.routes", "web.ws", "chats.deliver"]
    network = ["api.example.org:443"]

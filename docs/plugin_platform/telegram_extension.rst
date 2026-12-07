@@ -97,7 +97,7 @@ Core feature reached through Telegram objects.
    * - Reply-to-media promotion (a reply to a photo carries that photo)
      - Ported (userbot and bot): when a reply has no media of its own, the media of the message it
        replies to (photo, sticker, voice note, video note, video, file; up to 10 MB) is downloaded
-       and sent with the reply, with ``attachments_are_quoted``, so Iris and the transcription see
+       and sent inside ``reply_to`` (``reply_to["attachments"]``), so Iris and the transcription see
        it and what they see is filed under the quoted message's id. The extension cannot tell
        whether the reply is meant for the synth (a name call is the Core's to detect), so it
        always fetches within that limit; the Core drops the message, and the files, if it was not

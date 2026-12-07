@@ -182,7 +182,7 @@ With the radio extension (`official/radio_host`, fetched from the official repos
 </div>
 
 ### Rift Vessel
-Embodiment into external game/virtual worlds through pluggable connectors, while identity, memory and personality persist across worlds and chat interfaces. Minecraft and [RetroXR](https://retroxr.app/) (both in VR and Desktop) ships today (with autonomous play. Synth wanders, sets its own goals and pursues them); Skyrim, VRChat and Hytale might be coming next.
+Embodiment into external game/virtual worlds through pluggable connectors, while identity, memory and personality persist across worlds and chat interfaces. Minecraft and [RetroXR](https://retroxr.app/) (both in VR and Desktop) are available today as extensions (with autonomous play. Synth wanders, sets its own goals and pursues them); Skyrim, VRChat and Hytale might be coming next.
 
 <div align="center">
    <figure>

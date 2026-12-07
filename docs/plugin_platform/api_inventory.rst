@@ -29,6 +29,45 @@ maintainers, who may add an API; there is no other way in. An official extension
 that cannot be built on the public API is either given a new API or is a
 candidate to join the Core.
 
+Rules for a new API call
+------------------------
+
+An API is the Core's contract with code it does not control, so it is kept small and
+literal. These rules apply to every new call (and are why ``live.event`` was split into
+``live.output_audio``, ``live.transcript``, ``live.tool_call``, ``live.turn_complete``,
+``live.interrupted``, ``live.session_state`` and ``live.error``, and the Goals API is one
+call per operation).
+
+#. **One call, one operation.** The name says what it does (``goals.complete_step``,
+   ``vessel.enter``). A call that does something different depending on a ``type``, ``kind``
+   or ``mode`` argument is several calls: split it.
+#. **No flag that changes what the call is.** An optional argument may refine *how much*
+   (a ``limit``, a ``world`` inside a scope) or add a *piece of data*; it must not switch
+   behaviour on or off (``force``, ``reviewed``, ``raw``, ``quoted``). If a boolean makes the
+   rest of the arguments mean something else, it is a second call.
+#. **Parameters belong to the operation.** Every parameter is meaningful in every use of
+   the call. If half of the parameters only matter for some of the uses, those are separate
+   calls with their own, smaller, parameter lists. A call with many parameters is
+   acceptable only when it describes one thing that has that many attributes (an inbound
+   message), never when it unions several operations.
+#. **Each call has its own validation, limits and permission.** A call that needs a
+   different rate limit, size cap or capability from its siblings is not the same call.
+#. **The answer is the same shape every time**, and an ordinary refusal (nothing to
+   complete, a step out of range) is an answer the caller can read, not an error of the
+   call. Errors are for a call that was wrong or could not be served.
+#. **Scope is fixed by the Core, not chosen by the extension.** The extension names the
+   thing it owns (an interface id, a connector it declared); the Core derives the rest
+   (``vessel / <connector> / <world>``). An argument that lets the caller pick a scope
+   outside what it declared is a hole.
+#. **The Core's own component owns the operation.** An API exposes what a core component already
+   does (the Goals component's ``complete_step``); the gateway only checks, scopes and
+   forwards. A component that is switched off answers ``UNAVAILABLE``.
+#. **A required component is declared, not assumed.** A core component another core component cannot
+   run without says so (``register_plugin_requirements``); the operator is asked before
+   both are switched on.
+#. **Test the refusals** (another connector's name, a missing grant, a bounded list, the
+   component being off) as carefully as the success.
+
 Existing APIs and the proposed public contract
 ----------------------------------------------
 

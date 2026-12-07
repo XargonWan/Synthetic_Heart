@@ -7,8 +7,9 @@ or in a browser. It covers the whole platform plan, from the first milestone to 
 piece built, and it is **kept up to date as work lands**: when something is built that only a
 person can check, it is added here in the same change.
 
-Status as of 2026-11-28. Items marked **new** came with the last work (Discord, the duplex
-audio API, Gemini Live); the rest is older. Use a **test** Discord bot and server and a test
+Status as of 2026-12-07. Items marked **new** came with the Discord, duplex-audio and Gemini Live
+work; the Rift Vessel section holds the RetroXR and Minecraft extensions, the frameworks, the
+Karada ``avatar_*`` rename and the split API calls; the rest is older. Use a **test** Discord bot and server and a test
 Gemini key, never the real ones.
 
 Reminders before you start
@@ -72,8 +73,8 @@ First start and migration
 #. Radio: the old ``radio_activity_log`` rows are **not** carried over (the last 40 remarks
    start empty); check nothing else of the old plugin is expected.
 #. SearXNG is its own container (``synth-searxng``, started by ``docker compose up``); a
-   stored ``SEARXNG_URL`` of ``http://127.0.0.1:8888`` is moved to it. Minecraft's first start
-   downloads Node.js into ``/config/node`` (pinned version, a wrong hash is refused).
+   stored ``SEARXNG_URL`` of ``http://127.0.0.1:8888`` is moved to it. (Node.js is no longer fetched
+   at Minecraft's first start: the Minecraft extension has it installed with it.)
 #. The image no longer has S6: ``tini`` is PID 1 and ``container/entrypoint.sh`` starts the
    Core. Stop, restart and ``docker logs`` behave.
 #. Zen: no endpoint is seeded by the Core; the extension registers its own, and an
@@ -312,18 +313,90 @@ Extensions that were Core code
    face, nothing happens when nobody watches, and disabling a plugin no longer turns the
    face off. The server-drawn face in a call follows the Karada face and no longer shakes
    its head by itself.
+#. **Bio profiles are learned** (the Debrief plugin ``debrief_situational_notes``, same call
+   as the notes): tell her in a normal chat something lasting about yourself ("I work as a
+   nurse", "I can't stand coriander"), wait for the turn to end, then open the People tab
+   (or ask for ``bio_full_request``): the sentence is under *information*, the taste under
+   *likes* / *not_likes*, and after a warm or a tense exchange her feeling towards you
+   changes. Say the same thing again: nothing is added twice. Say something in confidence:
+   nothing is filed. Check that her own ``bio_update`` still works right after (the Debrief
+   write does not start the one-hour wait) and that a private profile stays private.
 
 Rift Vessel
 -----------
 
-#. The Vessel connector API (``provides.vessels``, ``vessel.connector``) exists, but **no
-   connector is an extension yet**: RetroXR and Minecraft are still Core code. Check that
-   they and their goals, quests and stats still work after the Core clean-ups (a visit shows
-   under its world in Activities, once; Minecraft is offered by ``vessel_connect``; she can
-   join a named Minecraft server). Two RetroXR tests are timing-dependent on this machine.
-#. When RetroXR becomes an extension (not done): the mod's URL changes to
-   ``/x/<id>/ws/...``, in the mod and in the RetroXR checkout; her goals are not carried
-   over; the stats series are prefixed. This needs the real mod, with you present.
+#. **RetroXR is an extension** (``official/retroxr``, experimental): install it, switch on the
+   Rift Vessel **and** Goals, and in RetroXR use the mod built on 2026-12-07 (it connects to
+   ``/x/official/retroxr/ws/rift``; the old ``/api/vessel/retroxr/ws`` no longer exists). The
+   mod is built and installed as ``~/retroxr/mods/xenu.synth_rift.zip`` (the previous zip is
+   ``xenu.synth_rift.zip.bak-2026-12-07``). Switch the Summoner on and check, in this order:
+   she enters (a visit shows under RetroXR in Activities, once); she speaks aloud and in
+   writing, in sentences, with her face following her words; the player's voice from the mic
+   becomes a chat line (a clip is now limited to about a dozen seconds); walk away, switch the
+   Summoner off by leaving the room and come back inside the grace: the session resumes; ``forget``
+   in the pod's menu clears the chat; she picks up, hands over, follows, explores and sets
+   herself an aim, and her old aims are still there (same scope as before). Not tried against
+   the real mod by the author: ``tests/rift_harness.py`` was rewritten for the extension but
+   could not be run here (the mod is not a folder in the RetroXR checkout).
+#. **Minecraft is an extension** (``official/minecraft``): on an installation that visited Minecraft
+   (a chat history under ``vessel/minecraft``) or whose server address was changed, the first start
+   fetches it (Store bar: "Downloading node 22.x", then the bridge's packages), carries the
+   ``MINECRAFT_*`` settings over (check them in the extension's settings; ``MINECRAFT_SKIN_FILE``
+   is not carried: set ``MINECRAFT_SKIN_URL``) and an installation that never used it gets nothing.
+   With a real server (``online-mode=false``): ``vessel_connect`` offers ``minecraft``; she enters
+   (the bridge starts on demand; ``bridge.log`` is in the extension's data folder), moves, mines,
+   crafts, builds a base, and her old goals, bases and the Ender Dragon quest are still there (same
+   scope). Check the skin with ``MINECRAFT_SKIN_URL`` and that changing it while she is in applies
+   at once; ``MINECRAFT_BRIDGE_RUN_AT_START`` starts the bridge at boot; stopping the extension
+   stops the bridge and leaves no Node process; uninstalling it removes ``<root>/runtimes/node``
+   if nothing else uses it. ``/minecraft provision`` is gone. Not tried against a real server by the
+   author (fake bridges only).
+#. **Minecraft migration, the cases that must not install anything**: on a synth with no
+   ``vessel/minecraft`` history and the server address untouched (``127.0.0.1`` / ``44383``), the
+   first start does not fetch ``official/minecraft`` and Node.js is not downloaded. Change only
+   ``MINECRAFT_SERVER_HOST`` and restart: now it is fetched and the new address is in the
+   extension's settings. A synth whose history is under ``vessel/minecraft`` but whose
+   ``PLUGIN_ENABLED__minecraft`` was off gets it installed but **off**.
+#. **Goals tab and debrief work for every world**: with the Vessel in Minecraft *and* in RetroXR,
+   the WebUI Goals tab lists the active aim of each, with the world's own group; finishing a visit
+   writes the debrief of the newest active vessel goal, not only a Minecraft one. A world that is
+   neither (a test connector) shows its goal too. The old skin route (``/api/vessel/minecraft/skin.png``)
+   answers 404; the skin comes from ``MINECRAFT_SKIN_URL`` only.
+#. **Vessel connector calls** (``vessel.activity``, ``vessel.supersede_beats``, ``vessel.settings``,
+   ``vessel.forget_chat``): in Minecraft and RetroXR the visit appears once under Activities, an
+   older pending idle/will beat is replaced by the newer one (no two beats about the same moment in
+   the queue), a change of the extension's settings reaches her within about 10 seconds without a
+   restart, and "forget" clears that world's chat only. ``goals.set_plan`` / ``set_step``: ask her
+   to re-plan an active goal and move to step 2; the goal shows the new steps and current step.
+#. **The split endpoint/interface/call APIs on the Core's side** (this branch bumped zen 0.1.3,
+   vox_kitten 0.1.3, auris_vosk 0.1.3, openai_api 0.1.3, telegram_bot 0.1.6, telegram 0.1.6,
+   discord 0.2.5): update each from the Store and check the version shown; then one turn each:
+   Zen (the default endpoint is added once and *not* again when another endpoint exists,
+   ``endpoints.has_cortex``; its model list fills), Kitten (a spoken reply), Vosk (a voice note
+   transcribed), OpenAI API (``/v1/chat/completions``, SSE and ``/v1/models``), Telegram bot,
+   userbot and Discord (text, a reply to a photo, a call that is picked up and answered). The log
+   has no "unknown method" or "unknown call" line from the gateway. Changing an extension without
+   bumping its version makes the *check-release* job fail: try it once on a branch.
+#. **The exploration module moved** to ``synth_sdk/exploration.py`` (shared by Minecraft and the
+   extensions): a Minecraft walk (``explore``) still ends with one ``explore_done`` event.
+
+#. **Karada payloads renamed** (``vrm_*`` to ``avatar_*``): open the classic WebUI and talk to her: the
+   avatar loads (``avatar_model``), moves between states (``avatar_animation``), moves her mouth and
+   expressions (``avatar_face``, ``avatar_expression_*``) and the model upload/switch still works. In
+   RetroXR (with the mod built on 2026-12-07) she still follows the same states and her face reacts.
+   An older mod, or any client of ``/api/karada`` written against the old names, must be updated.
+#. **Frameworks** (``[[requires.runtimes]]``): ``official/minecraft`` is the first to declare one
+   (Node.js 22). Installing it, the Store's bar names "Downloading node 22.x" and the extension
+   starts with ``SYNTH_RUNTIME_NODE`` set; uninstalling the last user removes ``<root>/runtimes/node``.
+
+#. **The Vessel consults what the world knows** (still an evolving design): in Minecraft, ask her to
+   look something up (``vessel_minecraft_lookup_knowledge``, for example "iron ore, stone pickaxe"):
+   she gets short notes, each saying where it came from (``wiki``, ``web``), the first time live and
+   the next from the cache (``<data>/vessel_knowledge/minecraft/any/``). With the network off, or
+   ``VESSEL_KNOWLEDGE_LIVE_FETCH`` off, she gets what is cached and nothing breaks. In her idle and
+   will beats the "Game knowledge" block still appears when pages are cached, and a goal she sets
+   is still expanded into sub-steps by consulting. The notes cached by the old Minecraft client
+   (``plugins/rift_vessel/minecraft/wiki/cache``, gone with the move) are not read any more: they are fetched again.
 
 Publication
 -----------
@@ -333,8 +406,29 @@ Publication
    machine. Check that a package contains no ``tests/`` folder (tests live inside each
    extension and are not shipped) and that ``gemini_live`` and ``discord`` are published but
    not installed by default.
+#. **mod.io only from main**: when the plugins repositories are merged from ``develop`` to
+   ``main``, set the repository VARIABLE ``MODIO_PUBLISH_DEVELOP`` to ``false`` (Settings >
+   Secrets and variables > Actions > Variables) in the official plugins repository. The publish
+   workflow has the switch (it is on while the variable is unset, so nothing changed before the
+   merge); after it only the ``main`` release is published on mod.io and a ``latest-develop``
+   build never is. Check the run's "Publish on mod.io" step is skipped on a develop push.
 #. The pipeline's test step runs ``ext_tests/`` **and** ``extensions/`` (each extension's own
    ``tests/``): a failing test in either stops the release.
+
+#. **The Rift Vessel needs Goals**: in Plugins, switch Goals off (it is refused while the Vessel
+   is on, and the message names it), switch the Vessel off, then try to switch the Vessel on:
+   an in-app dialog says Goals is required and offers to switch both on. Decline: nothing
+   changes. Restart with Goals off and the Vessel on in the settings: the Vessel stays off.
+#. **API calls split (one call, one operation)**: with the plugins repository's current
+   builds installed, check that nothing of the old shape is left: (a) Telegram, bot and
+   userbot: reply to someone's photo with a question; she describes the photo (the media
+   now travels in ``reply_to``); (b) the Telegram userbot after a pause: the messages that
+   arrived meanwhile are in the chat history and she does **not** answer them
+   (``interfaces.backlog``); (c) the OpenAI API extension: a ``/v1/chat/completions`` call
+   answers with her text (``interfaces.request``); (d) a Telegram or Discord call: the
+   answering tone still plays when the call is picked up; (e) a fresh install with no
+   model still gets the Zen endpoint, and one where you already added an endpoint does not
+   (``endpoints.has_cortex``).
 
 Decisions still open (not tests)
 --------------------------------
@@ -348,9 +442,8 @@ Decisions still open (not tests)
    them.
 #. Known flaky tests on this machine, unrelated to the platform work: the Telegram userbot's
    process tests (``extensions/telegram/tests/test_extension_telegram_user.py``, a different
-   test fails in about half of the runs, also in the layout before the tests moved) and two
-   RetroXR tests (a walk simulation that finishes before the drop). A real race is possible
-   in the userbot's start-up: worth a look when you test Telegram by hand.
-#. Not built: moving RetroXR and Minecraft to extensions (needs the mod, a storage API use
-   for goals and bases, and the Node bridge as a subprocess), and the renderer-agnostic
-   Karada with the VRM renderer as an extension.
+   test fails in about half of the runs, also in the layout before the tests moved). A real race is
+   possible in the userbot's start-up: worth a look when you test Telegram by hand.
+#. Not built: the renderer-agnostic Karada with the VRM renderer as an extension (``official/vrm_renderer``,
+   a chat-page slot, and the RetroXR dependency on it). Skin choice stays in the Core; the 3D view and
+   the model loading are what moves. It needs a browser session to build and check.

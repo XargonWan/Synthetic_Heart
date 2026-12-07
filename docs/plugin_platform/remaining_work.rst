@@ -37,21 +37,16 @@ needs first. Status as of 2026-11-28.
        context while the *interface* is still playing (only while the model is still
        generating), the avatar's mouth.
    * - Rift Vessel adapters (M8b)
-     - The connector API and the Karada API for extensions exist (``provides.vessels``,
-       ``karada.subscribe``/``karada.presence``). Reading RetroXR for the move found what is
-       still missing: (1) the mod's socket (``/api/vessel/retroxr/ws``) has to become an
-       extension WebSocket route (``/x/<id>/ws/...``), so the mod (``retroxr-mod-synth``,
-       and its copy in the RetroXR checkout) changes its URL; (2) hearing for the player's recorded
-       clips (done: ``voice.transcribe``); (3) the connector keeps her goals
-       through the Core's Goals plugin (``plugins.goals.goals``): in an extension they go to its
-       own storage, and the goals already stored for RetroXR are not carried over; (4) the
-       series it records (``body.busy_seconds``, ``vessel.verb.*``) are read back by
-       ``core/vessel_stats.py`` under their bare names, but the gateway prefixes an extension's
-       series; (5) the session handling of ``VesselInterface`` (``paused``, ``session_token``,
-       the disconnect grace) lives half in the connector: it has to be written down as part of
-       the contract. Its 2,450 lines of tests move with it. Minecraft additionally needs the
-       goals, bases and quests tables through the storage API, the Node bridge as a subprocess
-       of the extension and its 6,000 lines.
+     - **RetroXR is an extension** (``official/retroxr``): connector API, the Vessel API
+       (``vessel.enter/leave/describe_body/busy/forget_chat``), Goals API, voice, Karada
+       transport and an extension WebSocket route carry it; the mod connects to
+       ``/x/official/retroxr/ws/rift``. The exploration module moved to ``synth_sdk``. What
+       stays Core is what is not RetroXR's: the idle beat, the session and the goals.
+     - **Minecraft is an extension** too (``official/minecraft``): the Vessel keeps its goals,
+       bases, quests and the consulting of the wiki; Node.js and the bridge's packages are
+       fetched by the Core at install (``[[requires.runtimes]]``). VRChat and Skyrim do not
+       exist yet. RetroXR against the real mod and Minecraft against a real server
+       (:doc:`manual_checklist`).
    * - VRM renderer, format-agnostic Karada (M8c)
      - The Karada payloads (``vrm_model``, ``vrm_animation_v2``, ``vrm_face``,
        ``vrm_expression_*``) are modelled on VRM.
@@ -66,12 +61,32 @@ needs first. Status as of 2026-11-28.
        are built around them.
      - A decision from the maintainers, not work.
 
+Decisions that block Karada
+---------------------------
+
+The Karada piece is large and needs choices only the maintainers can make; the facts are in
+:doc:`karada_renderer_design`.
+
+**Minecraft as an extension: done (2026-12-07).** ``official/minecraft`` (``extensions/minecraft`` of
+the official plugins repository) is the old 6,000-line connector on the Vessel's API: its bases and
+quests are the Vessel's (``bases.*``, ``quests.*``, same scope as before, so what is stored is found
+as it is), its goals the Goals API's (``goals.*``, with ``set_plan`` and ``set_step``), the visit's
+log ``vessel.activity``, the cancelling of obsolete beats ``vessel.supersede_beats``, the Vessel's
+tunables ``vessel.settings``, the consulting of minecraft.wiki the Vessel's (the connector only
+says what its world is: :doc:`vessel_knowledge_design`, still evolving), and its 11 settings are
+the extension's own (``[config.KEY]`` in its manifest, ``ctx.config``). Node.js and the bridge's
+packages come from ``[[requires.runtimes]]`` (:doc:`extension_runtime`, "Frameworks"). The settings
+of the old component are carried over by the legacy migration (the extension is fetched when a
+history under ``vessel/minecraft`` exists or the server address was changed). ``plugins/rift_vessel/minecraft/``,
+``interface/minecraft_provisioner.py``, ``interface/node_runtime.py`` and the ``/minecraft provision``
+command left the Core; ``git log --diff-filter=D -- plugins/rift_vessel/minecraft/minecraft.py`` finds
+them. **Not tried against a real Minecraft server** (only fake bridges): see the manual checklist.
+
 Order
 -----
 
 #. Duplex streaming API, then Live, then Discord (text, actions, calls, Live).
-#. Vessel adapters, one at a time (retroxr, vrchat, skyrim, minecraft), on the connector API
-   that exists now (``provides.vessels``): they also need a Karada API for extensions (frames,
-   presence) and the storage API for goals and bases.
+#. Vessel adapters, one at a time (retroxr, minecraft: done; vrchat, skyrim), on the connector API
+   (``provides.vessels``) with the Vessel, Goals and Karada APIs.
 #. Karada logical state, then the VRM renderer.
 #. Retire the legacy LLM engines and the old ``plugins/``/``interface/`` scans.
