@@ -15,6 +15,7 @@ does not start the database or the configuration system.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from core.extensions.db_storage import SqlStorage
@@ -77,12 +78,19 @@ class CoreConfig:
                 "component": f"ext:{extension_id}",
                 "sensitive": field.sensitive,
                 "safety": field.safety,
+                "advanced": field.advanced,
                 # A setting read once at start: changing it restarts the extension (the
                 # runtime registers the handler for ``ext:<id>``, see ExtensionRuntime).
                 "needs_component_reload": field.restart,
                 "allow_env_override": False,
             },
         )
+
+    def declare(self, extension_id: str, fields: Iterable[ConfigField]) -> None:
+        """Register every setting the manifest declares, so the extension's page lists all
+        of them (and the Advanced ones) before the extension has read any."""
+        for field in fields:
+            self.get(extension_id, field)
 
     def get(self, extension_id: str, field: ConfigField) -> Any:
         from core.config_manager import config_registry

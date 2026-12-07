@@ -46,7 +46,7 @@ _MOUNTED: tuple[Installer, Callable[[], ExtensionRuntime | None]] | None = None
 
 def installed_overview() -> dict[str, dict[str, Any]]:
     """Every installed extension that is not a skin pack, as the Plugins list needs it:
-    ``{id: {name, description, version, enabled, interfaces, ungranted, state, error}}``.
+    ``{id: {name, description, version, enabled, interfaces, ungranted, state, error, guide}}``.
 
     ``ungranted`` is what the manifest declares and nobody granted (a new version asking for
     more, or an install whose permissions were declined): nothing of that works until the
@@ -90,8 +90,18 @@ def installed_overview() -> dict[str, dict[str, Any]]:
             ],
             "state": str(running.get("state") or ""),
             "error": str(running.get("last_error") or ""),
+            "guide": _read_guide(installer.install_dir(ext_id)),
         }
     return found
+
+
+def _read_guide(directory: Path) -> str:
+    """The extension's own ``guide.md`` (empty when it ships none), shown at the bottom of
+    its page."""
+    try:
+        return (directory / "guide.md").read_text(encoding="utf-8")
+    except OSError:
+        return ""
 
 
 #: What each capability lets an extension do, in words for the permissions list.

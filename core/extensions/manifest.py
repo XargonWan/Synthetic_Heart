@@ -371,6 +371,9 @@ class ConfigField:
     #: Changing this setting restarts the extension (a token, an address, a port: read once
     #: at start). Declared on the setting itself, so the Core needs no list of its own.
     restart: bool = False
+    #: Shown under the collapsed "Advanced" heading of the extension's page, not among the
+    #: everyday settings: a timeout, a port, a tuning knob most people never touch.
+    advanced: bool = False
 
 
 @dataclass(frozen=True)
@@ -1283,6 +1286,7 @@ def _parse_config(data: Mapping[str, Any], c: _Collector) -> tuple[ConfigField, 
                     "chat",
                     "safety",
                     "restart",
+                    "advanced",
                 }
             ),
             path,
@@ -1322,6 +1326,7 @@ def _parse_config(data: Mapping[str, Any], c: _Collector) -> tuple[ConfigField, 
                 chat=chat,
                 safety=safety,
                 restart=c.boolean(item, "restart", path),
+                advanced=c.boolean(item, "advanced", path),
             )
         )
     return tuple(fields)

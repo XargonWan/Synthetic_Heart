@@ -268,6 +268,15 @@ Core keeps the flag on the exposed variable (``needs_component_reload``, compone
 ``ext:<id>``); the runtime registers the reload handler for every extension that has one, at
 start and when an extension is installed, updated or switched on.
 
+Advanced settings and the guide
+-------------------------------
+
+Every ``[config.KEY]`` is listed on the extension's page as soon as the extension is loaded,
+whether or not it has read the key yet. ``advanced = true`` puts a setting under the collapsed
+**Advanced** heading (a timeout, a port, a tuning knob), so the everyday ones stay on top; the
+Core keeps it as the ``advanced`` flag of the exposed variable. The extension's ``guide.md`` is
+shown at the bottom of its page.
+
 Implemented in M1
 -----------------
 

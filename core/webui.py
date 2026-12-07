@@ -12731,6 +12731,16 @@ class SynthWebUIInterface:
                     entry["disable_allowed"] = True
                     entry["enabled"] = found["enabled"]
                     entry["version"] = found["version"]
+                    # The guide of what is installed, not of a folder the Core reflects.
+                    entry["guide"] = found["guide"] or entry.get("guide") or ""
+                    # Its settings are listed under the extension, whatever name the
+                    # plugin or interface it provides goes by.
+                    entry["config_components"] = sorted(
+                        {
+                            *(entry.get("config_components") or [entry["name"]]),
+                            f"ext:{entry['extension_id']}",
+                        }
+                    )
             for ext_id, found in sorted(overview.items()):
                 if ext_id in represented:
                     continue
@@ -12762,7 +12772,7 @@ class SynthWebUIInterface:
                         "disable_allowed": True,
                         "has_icon": True,
                         "icon_url": f"/api/extensions/store/icon/{ext_id}",
-                        "guide": "",
+                        "guide": found["guide"],
                         "extension_id": ext_id,
                         "version": found["version"],
                         "ungranted": found["ungranted"],

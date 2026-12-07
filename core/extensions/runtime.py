@@ -140,6 +140,7 @@ class ExtensionRuntime:
                 f"extension API {method} failed: {type(exc).__name__}"
             ),
         )
+        self._config_port = ports.config
         register_core_api(self.gateway, ports)
         self.launcher = Launcher(
             self.gateway,
@@ -268,6 +269,7 @@ class ExtensionRuntime:
             except Exception as exc:  # noqa: BLE001 - housekeeping must not block start-up
                 self._warn(f"[extensions] attachment cleanup failed: {exc}")
         for manifest in list(self.manager.manifests.values()):
+            self._declare_settings(manifest)
             self._bind_restart(manifest)
         resolution = self.manager.resolve()
         for ext_id, issues in sorted(resolution.excluded.items()):
@@ -314,6 +316,7 @@ class ExtensionRuntime:
             return "its manifest could not be read"
         if manifest.entry is None:
             return "it has no entry point"
+        self._declare_settings(manifest)
         self._bind_restart(manifest)
         if not self.installed.is_enabled(extension_id):
             return "it is switched off"
@@ -327,6 +330,18 @@ class ExtensionRuntime:
         return str(self.supervisor.status()[extension_id]["last_error"] or state.value)
 
     # ------------------------------------------- settings that restart an extension
+
+    def _declare_settings(self, manifest: Manifest) -> None:
+        """Make every setting the manifest declares known to the Core now, so the
+        extension's page lists all of them, the Advanced ones included, whether or not the
+        extension has read them yet."""
+        declare = getattr(self._config_port, "declare", None)
+        if declare is None or not manifest.config:
+            return
+        try:
+            declare(manifest.id, manifest.config)
+        except Exception as exc:  # noqa: BLE001 - a setting that cannot be listed is not fatal
+            self._warn(f"[extensions] {manifest.id}: settings not listed: {exc}")
 
     def _bind_restart(self, manifest: Manifest) -> None:
         """If a setting of ``manifest`` is marked ``restart``, changing it restarts it."""
