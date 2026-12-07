@@ -1096,6 +1096,11 @@ class AnimationHandler {
             console.debug('[AnimationHandler] applyAnimationState START', state);
             // detect previous action so we can react to transitions (e.g., think -> write)
             const prevAction = (this._lastAnimationState && this._lastAnimationState.action) ? String(this._lastAnimationState.action).toLowerCase() : null;
+            // Whether the state we are leaving was holding the eyes shut. Any state that
+            // forces them closed must release them when it ends, with no explicit
+            // "open" declared by the next state.
+            const prevHeldEyesClosed = !!(this._stateHasPersistentEyesClosed(this._lastAnimationState)
+                || (this._eyesState && this._eyesState.locked && this._eyesState.value > 0.5));
             const incomingActionName = (state && state.action) ? String(state.action).toLowerCase() : null;
             const incomingPhase = (state && state.phase) ? String(state.phase).toLowerCase() : null;
             const incomingPhaseAuthoritative = !!(state && state.phase_authoritative === true);
@@ -1340,8 +1345,8 @@ class AnimationHandler {
                         // after the async persona load, ensure eyes are open now to avoid
                         // persona_override re-closing them after a force-open earlier.
                         try {
-                            if (prevAction === 'think' && newAction !== 'think') {
-                                console.debug('[AnimationHandler] Transitioned out of think after persona overrides; forcing eyes open');
+                            if (prevHeldEyesClosed && !holdsEyesClosed) {
+                                console.debug('[AnimationHandler] Left a state that held the eyes closed; forcing eyes open');
                                 try { this._forceOpenEyes(); } catch (e) { /* ignore */ }
                             }
                         } catch (e) { /* ignore */ }
@@ -1349,10 +1354,9 @@ class AnimationHandler {
                     .catch(() => { });
             } catch (e) { }
 
-            // If we transitioned out of 'think', ensure eyes are open immediately
+            // If the state we left held the eyes closed and this one does not, open them now.
             try {
-                const newAction = (state && state.action) ? String(state.action).toLowerCase() : null;
-                if (prevAction === 'think' && newAction !== 'think') {
+                if (prevHeldEyesClosed && !this._stateHasPersistentEyesClosed(state)) {
                     try { this._forceOpenEyes(); } catch (e) { }
                 }
             } catch (e) { }

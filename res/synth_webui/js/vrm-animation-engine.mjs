@@ -549,6 +549,11 @@ function _scheduleBaseIdleFloorDrop(targetWeight = BASE_IDLE_FLOOR_WEIGHT,
     baseIdleFloorTimer = setTimeout(() => {
         baseIdleFloorTimer = null;
         try {
+            // The base idle is also the foreground action whenever the incoming idle is the
+            // same clip (the server alternates Idle and Idle2): the mixer hands back the one
+            // cached action. Lowering it then would leave it as the only driver at the floor
+            // weight, and the rest of the weight falls to the bind pose: arms out, T-pose.
+            if (currentAction === baseIdleAction) return;
             if (baseIdleAction && typeof baseIdleAction.setEffectiveWeight === 'function') {
                 baseIdleAction.setEffectiveWeight(targetWeight);
             }
@@ -711,6 +716,11 @@ function transitionToIdle(idleClipParam) {
     currentStartedAtKey = null;
     animationStartedAt = Date.now();
     animationClock = 0;
+
+    // Tell the AnimationHandler the state ended. Without this its last state
+    // stays on the finished action, so whatever that state held (e.g. think's
+    // forced closed eyes) is never released when the engine falls back to idle.
+    _forwardDescriptorExpressions(IDLE_FALLBACK_STATE, null, animationStartedAt);
 }
 
 /**
