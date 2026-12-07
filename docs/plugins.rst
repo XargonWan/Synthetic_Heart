@@ -59,6 +59,19 @@ The ``bio_manager`` plugin provides persistent storage and retrieval of user bio
         update_count INT DEFAULT 0
     );
 
+**Learning the profile**: the persona is asked to emit ``bio_update`` when it learns
+something, but in practice it almost never does. The Debrief plugin
+``plugins/debrief/debrief_situational_notes.py`` therefore asks the model, in the same call
+that extracts the situational notes, what the finished turn taught about the person, and
+``plugins/debrief/bio_profile.py`` files it: lasting facts into ``information`` (one
+sentence per line, oldest rotated out past ``BIO_DEBRIEF_INFORMATION_MAX``, the first line
+kept), ``likes``, ``not_likes``, ``known_as``, dated ``past_events`` and the persona's
+``feelings`` towards the person. It only profiles the person who wrote the turn (never a
+bot or an interface's pseudo-user), shows the model the current profile so it reports only
+what is new, and files nothing from an exchange the model judges confidential. Settings:
+``BIO_DEBRIEF_ENABLED``, ``BIO_DEBRIEF_MAX_FACTS``, ``BIO_DEBRIEF_INFORMATION_MAX``. Its
+writes do not count toward the persona's own one-hour spacing between ``bio_update`` calls.
+
 **Performance Optimizations**:
 
 - **Table Initialization Cache**: Prevents repeated ``_ensure_table()`` calls that caused timeouts
@@ -93,7 +106,7 @@ The ``emotion_manager`` plugin manages SyntH's emotional state with sophisticate
 The emotion engine consists of three main components:
 
 1. **EmotionState Class**: Represents individual emotions with intensity and decay
-2. **EmotionManager Plugin**: Core plugin handling all emotion operations
+2. **EmotionManager Plugin**: core component handling all emotion operations
 3. **Database Layer**: Persistent storage with automatic cleanup
 
 **Emotion State Model:**

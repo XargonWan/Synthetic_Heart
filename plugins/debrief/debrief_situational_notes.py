@@ -11,8 +11,12 @@ extraction, SOUL owns the model, the persistence and the prompt injection. When
 the SOUL plugin is absent the extraction is skipped and the debrief continues —
 removing either plugin never breaks the other.
 
-Stable biographical facts are explicitly out of scope: those belong to the DSP
-user profile, which is compiled separately.
+Stable biographical facts are not situational notes. The same model call returns
+them too, under ``"bio"``, and :mod:`bio_profile` files them in the person's Bio
+Manager profile (likes, dislikes, nicknames, who they are, the persona's feelings
+towards them): one Debrief plugin, one call, everything the turn taught about the
+person. A Synth without the SOUL plugin still learns profiles, and one without Bio
+Manager still keeps notes.
 """
 
 from __future__ import annotations
@@ -33,9 +37,10 @@ from core.soul.retraction_flow import (
     source_reference,
 )
 from core.transport_layer import extract_json_from_text, run_corrector_middleware
+from plugins.debrief import bio_profile
 
 
-display_name = "Debrief Situational Notes"
+display_name = "Debrief Situational Notes and Bio"
 
 
 try:
@@ -60,6 +65,49 @@ try:
         value_type=int,
         ui_type="number",
         description="Maximum number of situational notes stored per turn",
+        scope="agent",
+        component="debrief_situational_notes",
+        advanced=True,
+        needs_component_reload=False,
+    )
+    register_exposed_var(
+        "BIO_DEBRIEF_ENABLED",
+        label="Bio Debrief Enabled",
+        default=True,
+        value_type=bool,
+        ui_type="bool",
+        description=(
+            "After each turn, learn lasting facts about the person (likes, "
+            "dislikes, nicknames, who they are, the persona's feelings towards "
+            "them) and file them in their Bio profile"
+        ),
+        scope="agent",
+        component="debrief_situational_notes",
+        advanced=True,
+        needs_component_reload=False,
+    )
+    register_exposed_var(
+        "BIO_DEBRIEF_MAX_FACTS",
+        label="Bio Debrief Max Facts",
+        default=4,
+        value_type=int,
+        ui_type="number",
+        description="Maximum number of facts filed into one profile per turn",
+        scope="agent",
+        component="debrief_situational_notes",
+        advanced=True,
+        needs_component_reload=False,
+    )
+    register_exposed_var(
+        "BIO_DEBRIEF_INFORMATION_MAX",
+        label="Bio Debrief Information Max Chars",
+        default=800,
+        value_type=int,
+        ui_type="number",
+        description=(
+            "Longest the free-text 'information' of a profile may grow; the oldest "
+            "facts are dropped to make room for new ones"
+        ),
         scope="agent",
         component="debrief_situational_notes",
         advanced=True,
@@ -187,6 +235,23 @@ class DebriefSituationalNotesPlugin:
         except Exception:
             return True
 
+    @staticmethod
+    def _bio_enabled() -> bool:
+        try:
+            return bool(
+                config_registry.get_value("BIO_DEBRIEF_ENABLED", True, value_type=bool)
+            )
+        except Exception:
+            return True
+
+    @staticmethod
+    def _bio_limit(key: str, default: int, low: int, high: int) -> int:
+        try:
+            value = int(config_registry.get_value(key, default, value_type=int))
+        except Exception:
+            return default
+        return max(low, min(value, high))
+
     def _get_max_notes(self) -> int:
         try:
             value = int(
@@ -309,6 +374,15 @@ class DebriefSituationalNotesPlugin:
             parse_retractions(corrected),
             parse_lifted(corrected),
         )
+
+    @staticmethod
+    def _extract_bio(llm_text: str) -> Any:
+        """The ``"bio"`` object of the model's answer, or ``None``."""
+        try:
+            parsed = extract_json_from_text(llm_text, return_metadata=False)
+        except Exception:
+            return None
+        return parsed.get("bio") if isinstance(parsed, dict) else None
 
     @staticmethod
     def _extract_confidential(llm_text: str) -> bool:
@@ -776,7 +850,9 @@ class DebriefSituationalNotesPlugin:
         context: Dict,
         original_message: Any,
     ) -> Dict | None:
-        if not self._is_enabled():
+        notes_on = self._is_enabled()
+        bio_on = self._bio_enabled()
+        if not (notes_on or bio_on):
             return None
 
         if not isinstance(context, dict):
@@ -824,6 +900,15 @@ class DebriefSituationalNotesPlugin:
         claims_block = await self._known_false_block()
         if claims_block:
             user_prompt = f"{user_prompt}\n\n{claims_block}"
+        instructions = _EXTRACT_INSTRUCTIONS
+        person_id = (
+            bio_profile.person_of_turn(original_message, context) if bio_on else None
+        )
+        profile: Dict[str, Any] = {}
+        if person_id is not None:
+            profile = await bio_profile.load_profile(person_id)
+            user_prompt = f"{user_prompt}\n\n{bio_profile.profile_block(profile)}"
+            instructions = f"{instructions}\n{bio_profile.BIO_INSTRUCTIONS}"
 
         try:
             from core.config import derive_cortex_scope, get_active_cortex_engine
@@ -848,7 +933,7 @@ class DebriefSituationalNotesPlugin:
             llm_text = await asyncio.wait_for(
                 engine.generate_response(
                     [
-                        {"role": "system", "content": _EXTRACT_INSTRUCTIONS},
+                        {"role": "system", "content": instructions},
                         {"role": "user", "content": user_prompt},
                     ]
                 ),
@@ -876,13 +961,29 @@ class DebriefSituationalNotesPlugin:
             original_message, "interface_path", None
         ) or context.get("interface_path")
         private_session: str | None = None
-        if self._extract_confidential(llm_text):
+        confidential = self._extract_confidential(llm_text)
+        if confidential:
             private_session = self._mark_private(interface_path)
             log_info(
                 "[debrief_situational_notes] exchange judged confidential: its "
                 "memories and notes stay in this chat"
             )
 
+        # What the turn taught about the person goes to their profile unless it was
+        # shared in confidence; the notes below are filed independently of it.
+        if person_id is not None and not confidential:
+            await bio_profile.file_bio(
+                person_id,
+                self._extract_bio(llm_text),
+                profile,
+                max_facts=self._bio_limit("BIO_DEBRIEF_MAX_FACTS", 4, 1, 10),
+                information_max=self._bio_limit(
+                    "BIO_DEBRIEF_INFORMATION_MAX", 800, 200, 4000
+                ),
+            )
+
+        if not notes_on:
+            return None
         if not (candidates or ended_subjects or retracted or lifted):
             return None
 
