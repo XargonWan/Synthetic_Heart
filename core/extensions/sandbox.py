@@ -26,6 +26,7 @@ import os
 import stat
 import sys
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -107,6 +108,11 @@ class RuntimeLayout:
         return self.root / "data" / extension_id
 
     @property
+    def runtimes_dir(self) -> Path:
+        """The frameworks (Node.js...) the Core fetched, shared by the extensions that need them."""
+        return self.root / "runtimes"
+
+    @property
     def uid_file(self) -> Path:
         return self.root / "uids.json"
 
@@ -171,9 +177,16 @@ def effective_limits(policy: SandboxPolicy, *, dedicated_user: bool) -> Resource
 
 
 def build_environment(
-    extension_id: str, data_dir: Path, entry: str, limits: ResourceLimits
+    extension_id: str,
+    data_dir: Path,
+    entry: str,
+    limits: ResourceLimits,
+    runtimes: Mapping[str, Path] | None = None,
 ) -> dict[str, str]:
-    """The **whole** environment of an extension process. Nothing is inherited."""
+    """The **whole** environment of an extension process. Nothing is inherited.
+
+    ``runtimes`` are the frameworks it declared: ``SYNTH_RUNTIME_<NAME>`` is the folder of each
+    (``ctx.runtime("node")`` in the SDK)."""
     env = {
         "PATH": _BASE_PATH,
         "LANG": "C.UTF-8",
@@ -187,6 +200,8 @@ def build_environment(
         "SYNTH_EXTENSION_ENTRY": entry,
         "SYNTH_EXT_LIMITS": limits.to_json(),
     }
+    for name, folder in (runtimes or {}).items():
+        env[f"SYNTH_RUNTIME_{name.upper().replace('-', '_')}"] = str(folder)
     if sys.platform == "win32":  # pragma: no cover - secondary platform
         for name in _WINDOWS_PASSTHROUGH:
             if name in os.environ:

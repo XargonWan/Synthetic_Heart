@@ -38,6 +38,7 @@ from core.extensions.manifest import (
     load_manifest,
 )
 from core.extensions.repo import progress
+from core.extensions.repo.runtimes import RuntimeProvisionError, RuntimeStore
 from core.extensions.repo.config import (
     OFFICIAL_NAME,
     RAINE_NAME,
@@ -185,6 +186,9 @@ class Installer:
         self.core_api_version = core_api_version
         self._transport_for = transport_for or self._default_transport
         self.cache = self.root / "cache"
+        #: The frameworks extensions run on (Node.js...): fetched from official sources,
+        #: shared, removed with the last extension that needs them.
+        self.runtimes = RuntimeStore(self.root / "runtimes")
 
     # -------------------------------------------------------------- layout
 
@@ -519,6 +523,17 @@ class Installer:
         plan = self.plan(
             extension_id, version=version, repo=repo, allow_untrusted=allow_untrusted
         )
+        # What the extensions run on is fetched first, by name, while the bar still counts bytes:
+        # a framework that cannot be had stops the install before anything is changed.
+        for candidate, _path, manifest in plan:
+            record = self.state.load().extensions.get(manifest.id)
+            if record is not None and record.sha256 == candidate.entry.sha256:
+                continue
+            for requirement in manifest.requires.runtimes:
+                try:
+                    self.runtimes.fetch(requirement)
+                except RuntimeProvisionError as exc:
+                    raise InstallError(f"{manifest.name}: {exc}") from exc
         progress.placing(len(plan))
         result = InstallResult()
         for candidate, path, manifest in plan:
@@ -589,6 +604,14 @@ class Installer:
         )
         try:
             self._extract(archive, staging)
+            for requirement in manifest.requires.runtimes:
+                try:
+                    runtime_dir = self.runtimes.fetch(requirement)
+                    self.runtimes.install_packages(
+                        requirement, runtime_dir, staging, title=manifest.name
+                    )
+                except RuntimeProvisionError as exc:
+                    raise InstallError(f"{manifest.name}: {exc}") from exc
             state = self.state.load()
             old = state.extensions.get(manifest.id)
             kept = self.previous_dir(manifest.id)
@@ -618,6 +641,11 @@ class Installer:
         state.extensions[manifest.id] = record
         self.state.save(state)
         self.sync_skins()
+        self.prune_runtimes()  # the version that was replaced may have needed another build
+
+    def prune_runtimes(self) -> list[str]:
+        """Remove the frameworks no installed extension needs any more."""
+        return self.runtimes.prune(self._installed_manifests().values())
 
     # -------------------------------------------------------------- removal
 
@@ -652,6 +680,7 @@ class Installer:
             )  # a default someone removed stays removed
         self.state.save(state)
         self.sync_skins()
+        self.prune_runtimes()  # a framework the last user of is gone goes with it
 
     # ------------------------------------------------------ on/off, updates
 
@@ -723,6 +752,16 @@ class Installer:
             raise InstallError(
                 f"there is no previous version of {extension_id} to go back to"
             )
+        from core.extensions.manifest import load_manifest
+
+        try:
+            previous = load_manifest(kept / "synth-extension.toml")
+            for requirement in previous.requires.runtimes:
+                self.runtimes.fetch(requirement)
+        except (ManifestError, OSError) as exc:
+            raise InstallError(f"the previous version cannot be read: {exc}") from exc
+        except RuntimeProvisionError as exc:
+            raise InstallError(f"{extension_id}: {exc}") from exc
         target = self.install_dir(extension_id)
         swap = target.with_name(target.name + ".swap")
         shutil.rmtree(swap, ignore_errors=True)
@@ -740,6 +779,7 @@ class Installer:
         record.sha256, record.previous_sha256 = record.previous_sha256, record.sha256
         self.state.save(state)
         self.sync_skins()
+        self.prune_runtimes()
         return record.version
 
     # ---------------------------------------------------------- permissions

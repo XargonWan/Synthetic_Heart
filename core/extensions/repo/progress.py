@@ -81,6 +81,13 @@ def advance(size: int) -> None:
         operation.done_bytes += max(0, size)
 
 
+def phase(text: str) -> None:
+    """Say what is being done now (a step with no bytes to count)."""
+    operation = _current.get()
+    if operation is not None:
+        operation.phase = text
+
+
 def placing(steps: int) -> None:
     """All the packages are here: ``steps`` of them are about to be put in place."""
     operation = _current.get()

@@ -247,6 +247,7 @@ VESSEL_CAPABILITIES = frozenset(
     {"movement", "chat", "perception", "interaction", "local"}
 )
 MAX_VESSELS = 4
+MAX_RUNTIMES = 4
 VESSEL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 
 
@@ -313,11 +314,28 @@ class ExtensionDependency:
 
 
 @dataclass(frozen=True)
+class RuntimeRequirement:
+    """A framework the extension runs on (Node.js, ...) that the Core fetches for it.
+
+    The Core downloads it from the official source it has pinned (never from an address the
+    extension names), once, into a folder shared by every extension that needs it, and removes
+    it when the last of them is uninstalled. ``version`` is a PEP 440 specifier; ``lockfile``
+    (optional) is a file of the package that pins the framework's own packages (``package-lock.json``
+    for Node.js): the Core installs exactly those, without running their install scripts.
+    """
+
+    name: str
+    version: str = ""
+    lockfile: str = ""
+
+
+@dataclass(frozen=True)
 class Requires:
-    """Other extensions and external services the extension needs."""
+    """Other extensions, frameworks and external services the extension needs."""
 
     extensions: tuple[ExtensionDependency, ...] = ()
     services: tuple[str, ...] = ()
+    runtimes: tuple[RuntimeRequirement, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1121,7 +1139,7 @@ def _parse_requires(data: Mapping[str, Any], c: _Collector, own_id: str) -> Requ
     table = c.table(data.get("requires"), "requires")
     if table is None:
         return Requires()
-    c.unknown_keys(table, frozenset({"extensions", "services"}), "requires")
+    c.unknown_keys(table, frozenset({"extensions", "services", "runtimes"}), "requires")
     deps: list[ExtensionDependency] = []
     raw = table.get("extensions", [])
     if not isinstance(raw, list):
@@ -1151,7 +1169,45 @@ def _parse_requires(data: Mapping[str, Any], c: _Collector, own_id: str) -> Requ
         c.add("requires.extensions", f"dependency {dup!r} is declared twice")
     services = c.string_list(table, "services", "requires")
     c.matching(services, IDENT_RE, "requires.services", "service name")
-    return Requires(extensions=tuple(deps), services=services)
+    return Requires(
+        extensions=tuple(deps),
+        services=services,
+        runtimes=_parse_runtimes(table, c),
+    )
+
+
+def _parse_runtimes(
+    table: Mapping[str, Any], c: _Collector
+) -> tuple[RuntimeRequirement, ...]:
+    raw = table.get("runtimes", [])
+    if not isinstance(raw, list):
+        c.add("requires.runtimes", "must be a list of tables ([[requires.runtimes]])")
+        return ()
+    found: list[RuntimeRequirement] = []
+    for index, item in enumerate(raw[:MAX_RUNTIMES]):
+        path = f"requires.runtimes[{index}]"
+        if not isinstance(item, Mapping):
+            c.add(path, "must be a table with a 'name'")
+            continue
+        c.unknown_keys(item, frozenset({"name", "version", "lockfile"}), path)
+        name = c.string(item, "name", path, required=True)
+        if name and not IDENT_RE.match(name):
+            c.add(f"{path}.name", f"must be a lowercase identifier, got {name!r}")
+        spec = c.string(item, "version", path)
+        if spec and not _valid_specifier(spec):
+            c.add(f"{path}.version", f"is not a valid version specifier: {spec!r}")
+        lockfile = c.string(item, "lockfile", path)
+        if lockfile and (
+            lockfile.startswith("/") or ".." in Path(lockfile).parts or "\\" in lockfile
+        ):
+            c.add(f"{path}.lockfile", "must be a relative path inside the package")
+        found.append(RuntimeRequirement(name or "", spec or "", lockfile or ""))
+    if len(raw) > MAX_RUNTIMES:
+        c.add("requires.runtimes", f"at most {MAX_RUNTIMES} frameworks")
+    names = [r.name for r in found]
+    for dup in sorted({n for n in names if names.count(n) > 1}):
+        c.add("requires.runtimes", f"framework {dup!r} is declared twice")
+    return tuple(found)
 
 
 def _parse_permissions(data: Mapping[str, Any], c: _Collector) -> Permissions:

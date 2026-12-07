@@ -23,6 +23,7 @@ from synth_sdk.rpc import MAX_MESSAGE_BYTES, RpcError
 
 from core.extensions.gateway import Gateway, Session
 from core.extensions.manifest import Manifest
+from core.extensions.repo.runtimes import RuntimeStore
 from core.extensions.sandbox import (
     SDK_DIR,
     RuntimeLayout,
@@ -185,11 +186,22 @@ class Launcher:
         prepare_data_dir(data_dir, uid)
 
         entry = f"{manifest.entry.module}:{manifest.entry.function}"
+        store = RuntimeStore(self.layout.runtimes_dir)
+        runtimes: dict[str, Path] = {}
+        for requirement in manifest.requires.runtimes:
+            folder = store.path(requirement)
+            if folder is None:
+                raise LaunchError(
+                    f"{manifest.id} needs {requirement.name} {requirement.version or ''}".rstrip()
+                    + " which is not installed: reinstall the extension to fetch it"
+                )
+            runtimes[requirement.name] = folder
         env = build_environment(
             manifest.id,
             data_dir,
             entry,
             effective_limits(self.policy, dedicated_user=uid is not None),
+            runtimes,
         )
         command = [
             self.interpreter,

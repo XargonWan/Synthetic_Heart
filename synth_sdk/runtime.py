@@ -216,6 +216,52 @@ class Interfaces(_Namespace):
         )
         return bool(result["unregistered"])
 
+    @staticmethod
+    def _message_params(
+        interface_id: str,
+        path: str,
+        *,
+        text: str,
+        sender_id: str,
+        sender_name: str,
+        sender_full_name: str | None,
+        message_id: str | None,
+        chat_id: str | None,
+        thread_id: str | None,
+        chat_type: str,
+        chat_title: str | None,
+        sender_username: str | None,
+        chat_username: str | None,
+        reply_to: dict[str, Any] | None,
+        forwarded_from: dict[str, Any] | None,
+        timestamp: str | None,
+        human_count: int | None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "interface_id": interface_id,
+            "path": path,
+            "text": text,
+            "sender_id": str(sender_id),
+            "sender_name": sender_name,
+            "chat_type": chat_type,
+        }
+        for key, value in (
+            ("sender_full_name", sender_full_name),
+            ("message_id", None if message_id is None else str(message_id)),
+            ("chat_id", None if chat_id is None else str(chat_id)),
+            ("thread_id", None if thread_id is None else str(thread_id)),
+            ("timestamp", timestamp),
+            ("chat_title", chat_title),
+            ("sender_username", sender_username),
+            ("chat_username", chat_username),
+            ("reply_to", reply_to),
+            ("forwarded_from", forwarded_from),
+            ("human_count", human_count),
+        ):
+            if value is not None:
+                params[key] = value
+        return params
+
     async def inbound(
         self,
         interface_id: str,
@@ -238,13 +284,8 @@ class Interfaces(_Namespace):
         is_explicit_trigger: bool = False,
         is_voice_input: bool = False,
         timestamp: str | None = None,
-        backlog: bool = False,
-        wait_reply: bool = False,
-        history: list[dict[str, str]] | None = None,
-        reply_timeout: float = 0.0,
         human_count: int | None = None,
         attachments: list[dict[str, Any]] | None = None,
-        attachments_are_quoted: bool = False,
     ) -> dict[str, Any]:
         """Deliver a message received on the platform. Returns ``{"queued": True}``
         or ``{"handled": "command"}``.
@@ -253,49 +294,151 @@ class Interfaces(_Namespace):
         :meth:`Context.inbox_path`), each ``{"path", "filename", "mime_type"}``. The
         Core checks that every path is really inside your data directory, copies the
         file, and refuses the whole message otherwise. The files are yours to delete
-        as soon as this call returns. ``attachments_are_quoted`` says they are the media
-        of the message ``reply_to`` points at (a reply to a photo: hand over the photo, so
-        the model sees what the reply is about).
+        as soon as this call returns. The media of the message ``reply_to`` points at go in
+        ``reply_to["attachments"]`` (same shape; a reply to a photo hands over the photo, so
+        the model sees what the reply is about): a message carries its own attachments or
+        the quoted ones, not both.
 
         ``forwarded_from`` says who first said a forwarded message, for any kind of
         message: ``{"sender_id", "sender_name", "date"}`` (all optional). The Core
         tells the model it is not the user's own words, and a forwarded voice note is
         never taken as the user speaking."""
-        params: dict[str, Any] = {
-            "interface_id": interface_id,
-            "path": path,
-            "text": text,
-            "sender_id": str(sender_id),
-            "sender_name": sender_name,
-            "chat_type": chat_type,
-            "skip_mention_check": skip_mention_check,
-            "is_explicit_trigger": is_explicit_trigger,
-            "is_voice_input": is_voice_input,
-            "backlog": backlog,
-            "attachments_are_quoted": attachments_are_quoted,
-            "wait_reply": wait_reply,
-            "reply_timeout": reply_timeout,
-        }
-        for key, value in (
-            ("sender_full_name", sender_full_name),
-            ("message_id", None if message_id is None else str(message_id)),
-            ("chat_id", None if chat_id is None else str(chat_id)),
-            ("thread_id", None if thread_id is None else str(thread_id)),
-            ("timestamp", timestamp),
-            ("history", history),
-            ("chat_title", chat_title),
-            ("sender_username", sender_username),
-            ("chat_username", chat_username),
-            ("reply_to", reply_to),
-            ("forwarded_from", forwarded_from),
-            ("human_count", human_count),
-            ("attachments", attachments),
-        ):
-            if value is not None:
-                params[key] = value
+        params = self._message_params(
+            interface_id,
+            path,
+            text=text,
+            sender_id=sender_id,
+            sender_name=sender_name,
+            sender_full_name=sender_full_name,
+            message_id=message_id,
+            chat_id=chat_id,
+            thread_id=thread_id,
+            chat_type=chat_type,
+            chat_title=chat_title,
+            sender_username=sender_username,
+            chat_username=chat_username,
+            reply_to=reply_to,
+            forwarded_from=forwarded_from,
+            timestamp=timestamp,
+            human_count=human_count,
+        )
+        params.update(
+            skip_mention_check=skip_mention_check,
+            is_explicit_trigger=is_explicit_trigger,
+            is_voice_input=is_voice_input,
+        )
+        if attachments is not None:
+            params["attachments"] = attachments
+        return dict(await self._ctx.call("interfaces.inbound", **params))
+
+    async def backlog(
+        self,
+        interface_id: str,
+        path: str,
+        *,
+        text: str,
+        sender_id: str,
+        sender_name: str,
+        sender_full_name: str | None = None,
+        message_id: str | None = None,
+        chat_id: str | None = None,
+        thread_id: str | None = None,
+        chat_type: str = "private",
+        chat_title: str | None = None,
+        sender_username: str | None = None,
+        chat_username: str | None = None,
+        reply_to: dict[str, Any] | None = None,
+        forwarded_from: dict[str, Any] | None = None,
+        timestamp: str | None = None,
+        human_count: int | None = None,
+    ) -> dict[str, Any]:
+        """File a message that arrived while you were away (history delivered late): it
+        goes in the chat history under its own ``timestamp`` and nothing else happens, so
+        no command runs, no turn starts and no media is taken. Returns ``{"stored": True}``."""
+        params = self._message_params(
+            interface_id,
+            path,
+            text=text,
+            sender_id=sender_id,
+            sender_name=sender_name,
+            sender_full_name=sender_full_name,
+            message_id=message_id,
+            chat_id=chat_id,
+            thread_id=thread_id,
+            chat_type=chat_type,
+            chat_title=chat_title,
+            sender_username=sender_username,
+            chat_username=chat_username,
+            reply_to=reply_to,
+            forwarded_from=forwarded_from,
+            timestamp=timestamp,
+            human_count=human_count,
+        )
+        return dict(await self._ctx.call("interfaces.backlog", **params))
+
+    async def request(
+        self,
+        interface_id: str,
+        path: str,
+        *,
+        text: str,
+        sender_id: str,
+        sender_name: str,
+        sender_full_name: str | None = None,
+        message_id: str | None = None,
+        chat_id: str | None = None,
+        thread_id: str | None = None,
+        chat_type: str = "private",
+        chat_title: str | None = None,
+        sender_username: str | None = None,
+        chat_username: str | None = None,
+        reply_to: dict[str, Any] | None = None,
+        forwarded_from: dict[str, Any] | None = None,
+        is_explicit_trigger: bool = False,
+        is_voice_input: bool = False,
+        timestamp: str | None = None,
+        human_count: int | None = None,
+        attachments: list[dict[str, Any]] | None = None,
+        history: list[dict[str, str]] | None = None,
+        reply_timeout: float = 0.0,
+    ) -> dict[str, Any]:
+        """Deliver the message of a request/response interface (an HTTP API) and wait for
+        the turn: ``{"queued", "reply", "pending", "timed_out"}``, or
+        ``{"handled": "command", "reply", "pending"}`` for a ``/command``. ``history`` is
+        the conversation the caller sent along; ``reply_timeout`` bounds the wait (0 = the
+        Core's default). ``pending`` is true when the answer will arrive later, as a normal
+        delivery (an agent turn runs detached)."""
+        params = self._message_params(
+            interface_id,
+            path,
+            text=text,
+            sender_id=sender_id,
+            sender_name=sender_name,
+            sender_full_name=sender_full_name,
+            message_id=message_id,
+            chat_id=chat_id,
+            thread_id=thread_id,
+            chat_type=chat_type,
+            chat_title=chat_title,
+            sender_username=sender_username,
+            chat_username=chat_username,
+            reply_to=reply_to,
+            forwarded_from=forwarded_from,
+            timestamp=timestamp,
+            human_count=human_count,
+        )
+        params.update(
+            is_explicit_trigger=is_explicit_trigger,
+            is_voice_input=is_voice_input,
+            reply_timeout=reply_timeout,
+        )
+        if attachments is not None:
+            params["attachments"] = attachments
+        if history is not None:
+            params["history"] = history
         # A turn can take minutes: wait as long as the Core is allowed to hold the call.
-        patient = (reply_timeout or 900.0) + 60.0 if wait_reply else None
-        return dict(await self._ctx.call("interfaces.inbound", patient, **params))
+        patient = (reply_timeout or 900.0) + 60.0
+        return dict(await self._ctx.call("interfaces.request", patient, **params))
 
     def on_send_message(
         self,
@@ -652,20 +795,18 @@ class Calls(_Namespace):
         *,
         kind: str = "audio",
         languages: list[str] | None = None,
-        announce: bool = True,
     ) -> dict[str, Any]:
         """A call began. Returns ``{"call_id", "kind", "degraded", "video", "mode"}``
         where ``video`` is ``{"fps", "width", "height"}`` when the face can be shown and
         ``mode`` is ``"classic"`` (the Core answers with turns and :meth:`on_play`) or
         ``"live"`` (a Live engine holds the call: play what :meth:`on_stream` gives you
-        and drop it on :meth:`on_flush`; keep sending :meth:`audio`). With
-        ``announce`` the answering tone arrives as an :meth:`on_play` request *before*
-        this returns, so keep the play handler free to run while you wait."""
+        and drop it on :meth:`on_flush`; keep sending :meth:`audio`). The answering tone
+        arrives as an :meth:`on_play` request *before* this returns, so keep the play
+        handler free to run while you wait."""
         params: dict[str, Any] = {
             "path": path,
             "user_id": str(user_id),
             "kind": kind,
-            "announce": announce,
         }
         if languages:
             params["languages"] = languages
@@ -825,8 +966,8 @@ class Live(_Namespace):
             max_session_seconds=engine.max_session_seconds,
         )
 
-    async def _emit(self, params: dict[str, Any]) -> None:
-        await self._ctx.call("live.event", **params)
+    async def _emit(self, method: str, params: dict[str, Any]) -> None:
+        await self._ctx.call(method, **params)
 
     async def _open(self, params: dict[str, Any]) -> Any:
         session = LiveSession(
@@ -1145,6 +1286,56 @@ class Vessels(_Namespace):
         result = await self._ctx.call("vessel.perceive", name=name, event=event)
         return bool(result.get("accepted"))
 
+    async def enter(self, name: str) -> dict[str, Any]:
+        """Let her into your world when it is the world that opens the door (a client that
+        connected to her): the Vessel opens the session and calls your connector's ``connect``.
+        Returns ``{"ok", "detail", "session_id"}``. A connection that only drops is not a
+        leave: say it with ``is_connected = False`` and the Vessel keeps the session for its
+        grace period."""
+        return dict(await self._ctx.call("vessel.enter", name=name))
+
+    async def leave(self, name: str) -> dict[str, Any]:
+        """End the visit on purpose (the player sent her back): the recap is written once."""
+        return dict(await self._ctx.call("vessel.leave", name=name))
+
+    async def describe_body(
+        self, name: str, wanted_animations: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Her body as a world draws it: model, the animations of her skin you ask for, what
+        her skin lacks."""
+        return dict(
+            await self._ctx.call(
+                "vessel.describe_body", name=name, wanted_animations=wanted_animations
+            )
+        )
+
+    async def forget_chat(self, name: str) -> bool:
+        """The player asked her to forget the chat of your world: clear what the Vessel
+        remembers of it. Returns whether something was cleared."""
+        got = await self._ctx.call("vessel.forget_chat", name=name)
+        return bool(got.get("cleared"))
+
+    async def activity(self, name: str, session_id: str) -> list[dict[str, Any]]:
+        """What happened in one visit to your world, oldest first: the Vessel's log of it
+        (``{"event_type", "summary", "metadata", "created_at"}``), to match what she did by id."""
+        got = await self._ctx.call("vessel.activity", name=name, session_id=session_id)
+        return [dict(r) for r in got.get("rows", [])]
+
+    async def settings(self, name: str) -> dict[str, Any]:
+        """The Vessel's own settings (``VESSEL_*``: self-preservation, bases, quests...) that any
+        world's connector may follow, as the operator set them. Read only."""
+        got = await self._ctx.call("vessel.settings", name=name)
+        return dict(got.get("values", {}))
+
+    async def supersede_beats(self, name: str) -> None:
+        """Drop the autonomous beats of your world that are still waiting (a goal was just set:
+        they were built against a world that has moved on)."""
+        await self._ctx.call("vessel.supersede_beats", name=name)
+
+    async def busy(self, name: str, seconds: float, verb: str) -> None:
+        """Say how long ``verb`` kept her body busy (the Vessel's pacing statistics)."""
+        await self._ctx.call("vessel.busy", name=name, seconds=seconds, verb=verb)
+
     async def push_state(self, name: str) -> None:
         """Send the Core the answers it gives without asking, if they changed."""
         connector = self._connectors.get(name)
@@ -1196,6 +1387,7 @@ class Vessels(_Namespace):
             async def emit(event: dict[str, Any]) -> bool:
                 return await self.perceive(name, event)
 
+            connector._emit = emit
             ok = bool(await connector.connect(dict(args.get("settings") or {}), emit))
             if ok:
                 self._start_polling(name)
@@ -1232,6 +1424,321 @@ class Vessels(_Namespace):
         return result
 
 
+class Goals(_Namespace):
+    """What she wants to do in the world of a connector you declared (capability
+    ``goals.manage``). The aims are the Core's Goals plugin's and the Rift Vessel needs that
+    plugin, so while you serve a connector it is there. Every call names the connector (and
+    optionally a ``world`` inside it) and answers ``{"status": "ok", "goal": {...}}`` or
+    ``{"status": "error", "message": ...}``: a refusal such as ``no_active_goal`` is an answer,
+    not an exception. A goal has ``description``, ``note``, ``steps``, ``current_step``,
+    ``current_step_text``, ``steps_total``, ``destination``, ``target`` and ``status``."""
+
+    async def _ask(
+        self, method: str, name: str, world: str | None, **fields: Any
+    ) -> Any:
+        return await self._ctx.call(
+            method,
+            name=name,
+            world=world,
+            **{k: v for k, v in fields.items() if v is not None},
+        )
+
+    async def active(
+        self, name: str, world: str | None = None
+    ) -> dict[str, Any] | None:
+        """The aim she has now, or ``None``."""
+        goal = (await self._ask("goals.active", name, world)).get("goal")
+        return dict(goal) if isinstance(goal, dict) else None
+
+    async def recent(
+        self, name: str, world: str | None = None, limit: int = 10
+    ) -> list[dict[str, Any]]:
+        """Her recent aims, newest first, whatever their status (``goals.list``)."""
+        found = (await self._ask("goals.list", name, world, limit=limit)).get("goals")
+        return [dict(g) for g in found or [] if isinstance(g, dict)]
+
+    async def add(
+        self,
+        name: str,
+        description: str,
+        *,
+        world: str | None = None,
+        note: str | None = None,
+        steps: list[str] | None = None,
+        session_id: str | None = None,
+        destination: dict[str, float] | None = None,
+        target_kind: str | None = None,
+        target_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Adopt a new aim in her own words; the previous one of that world is let go. It may
+        already say where the body heads (a coordinate, or a block / entity)."""
+        return dict(
+            await self._ask(
+                "goals.add",
+                name,
+                world,
+                description=description,
+                note=note,
+                steps=steps,
+                session_id=session_id,
+                destination=destination,
+                target_kind=target_kind,
+                target_name=target_name,
+            )
+        )
+
+    async def note(
+        self, name: str, note: str, *, world: str | None = None
+    ) -> dict[str, Any]:
+        """How the aim is going, in her words."""
+        return dict(await self._ask("goals.note", name, world, note=note))
+
+    async def complete(
+        self, name: str, *, world: str | None = None, note: str | None = None
+    ) -> dict[str, Any]:
+        """The aim is done."""
+        return dict(await self._ask("goals.complete", name, world, note=note))
+
+    async def abandon(
+        self, name: str, *, world: str | None = None, note: str | None = None
+    ) -> dict[str, Any]:
+        """She lost interest or changed her mind."""
+        return dict(await self._ask("goals.abandon", name, world, note=note))
+
+    async def retarget(
+        self,
+        name: str,
+        *,
+        world: str | None = None,
+        destination: dict[str, float] | None = None,
+        target_kind: str | None = None,
+        target_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Re-aim where the body heads: a coordinate (``{"x", "z"}``), or a block / entity."""
+        return dict(
+            await self._ask(
+                "goals.retarget",
+                name,
+                world,
+                destination=destination,
+                target_kind=target_kind,
+                target_name=target_name,
+            )
+        )
+
+    async def add_step(
+        self,
+        name: str,
+        text: str,
+        *,
+        world: str | None = None,
+        position: int | None = None,
+    ) -> dict[str, Any]:
+        """Add a step to the plan: at the end, or at ``position`` (not behind the current one)."""
+        return dict(
+            await self._ask("goals.add_step", name, world, text=text, position=position)
+        )
+
+    async def complete_step(
+        self, name: str, *, world: str | None = None, note: str | None = None
+    ) -> dict[str, Any]:
+        """The current step is done. Completing the last one completes the aim
+        (``completed`` is then true in the answer)."""
+        return dict(await self._ask("goals.complete_step", name, world, note=note))
+
+    async def set_plan(
+        self, name: str, steps: list[str], *, world: str | None = None
+    ) -> dict[str, Any]:
+        """Replace her whole plan; she starts again from the first step."""
+        return dict(await self._ask("goals.set_plan", name, world, steps=steps))
+
+    async def set_step(
+        self, name: str, index: int, *, world: str | None = None
+    ) -> dict[str, Any]:
+        """Move her to a step of her plan (0-based); past the last one completes the aim."""
+        return dict(await self._ask("goals.set_step", name, world, index=index))
+
+    async def remove_step(
+        self, name: str, index: int, *, world: str | None = None
+    ) -> dict[str, Any]:
+        """Drop a step that is not done yet (0-based)."""
+        return dict(await self._ask("goals.remove_step", name, world, index=index))
+
+
+class Bases(_Namespace):
+    """The bases of the world of a connector you declared (capability ``bases.manage``): a place she
+    chose to build up, shelter in or respawn at. The Rift Vessel keeps them for every world; every
+    call names the connector (and optionally a ``world`` inside it). A base is
+    ``{"id", "name", "kind", "anchor": {x, y, z}, "box": {x1..z2}, "note", "status"}``; the calls
+    answer ``{"status": "ok", ...}`` or ``{"status": "error", "message": ...}``."""
+
+    async def _ask(
+        self, method: str, name: str, world: str | None, **fields: Any
+    ) -> Any:
+        return await self._ctx.call(
+            method,
+            name=name,
+            world=world,
+            **{k: v for k, v in fields.items() if v is not None},
+        )
+
+    async def all(
+        self, name: str, world: str | None = None, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        """The active bases, newest first."""
+        got = await self._ask("bases.list", name, world, limit=limit)
+        return [dict(b) for b in got.get("bases", [])]
+
+    async def nearest(
+        self, name: str, position: dict[str, float], world: str | None = None
+    ) -> dict[str, Any] | None:
+        """The active base nearest ``position`` (with its ``distance``), or ``None``."""
+        found = (await self._ask("bases.nearest", name, world, position=position)).get(
+            "base"
+        )
+        return dict(found) if isinstance(found, dict) else None
+
+    async def set(
+        self,
+        name: str,
+        base_name: str,
+        *,
+        world: str | None = None,
+        anchor: dict[str, float] | None = None,
+        box: dict[str, float] | None = None,
+        kind: str | None = None,
+        note: str | None = None,
+        session_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Register a base, or re-register the one of the same ``base_name``."""
+        return dict(
+            await self._ask(
+                "bases.set",
+                name,
+                world,
+                base_name=base_name,
+                anchor=anchor,
+                box=box,
+                kind=kind,
+                note=note,
+                session_id=session_id,
+            )
+        )
+
+    async def update(
+        self,
+        name: str,
+        base_id: int,
+        *,
+        world: str | None = None,
+        anchor: dict[str, float] | None = None,
+        box: dict[str, float] | None = None,
+        kind: str | None = None,
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        """Change what is given of a base; ``{"updated_count": 0}`` for one of another world."""
+        return dict(
+            await self._ask(
+                "bases.update",
+                name,
+                world,
+                base_id=base_id,
+                anchor=anchor,
+                box=box,
+                kind=kind,
+                note=note,
+            )
+        )
+
+    async def abandon(
+        self, name: str, base_id: int, *, world: str | None = None
+    ) -> dict[str, Any]:
+        """Retire a base without deleting it."""
+        return dict(await self._ask("bases.abandon", name, world, base_id=base_id))
+
+    async def delete(
+        self, name: str, base_id: int, *, world: str | None = None
+    ) -> dict[str, Any]:
+        """Delete a base."""
+        return dict(await self._ask("bases.delete", name, world, base_id=base_id))
+
+
+class Quests(_Namespace):
+    """The questline of the world of a connector you declared (capability ``quests.manage``). The
+    Rift Vessel keeps the quests and their progress for every world; what the quests *are* is the
+    adapter's. A quest is ``{"quest_id", "title", "description", "order_index", "objectives",
+    "status", "progress"}``."""
+
+    async def _ask(
+        self, method: str, name: str, world: str | None, **fields: Any
+    ) -> Any:
+        return await self._ctx.call(
+            method,
+            name=name,
+            world=world,
+            **{k: v for k, v in fields.items() if v is not None},
+        )
+
+    async def register(
+        self, name: str, quests: list[dict[str, Any]], *, world: str | None = None
+    ) -> dict[str, Any]:
+        """Register the questline; one already there is updated and keeps its progress."""
+        return dict(await self._ask("quests.register", name, world, quests=quests))
+
+    async def active(
+        self, name: str, world: str | None = None
+    ) -> dict[str, Any] | None:
+        """The quest she is on, or ``None``."""
+        found = (await self._ask("quests.active", name, world)).get("quest")
+        return dict(found) if isinstance(found, dict) else None
+
+    async def questline(
+        self, name: str, world: str | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        """The whole questline, in order."""
+        got = await self._ask("quests.list", name, world, limit=limit)
+        return [dict(q) for q in got.get("quests", [])]
+
+    async def complete(
+        self, name: str, quest_id: str, *, world: str | None = None
+    ) -> dict[str, Any]:
+        """A quest is done; the next one becomes the active one."""
+        return dict(await self._ask("quests.complete", name, world, quest_id=quest_id))
+
+    async def record_kill(
+        self, name: str, mob_kind: str, *, world: str | None = None, amount: int = 1
+    ) -> dict[str, Any]:
+        """Count kills of a kind of creature against the active quest."""
+        return dict(
+            await self._ask(
+                "quests.record_kill", name, world, mob_kind=mob_kind, amount=amount
+            )
+        )
+
+    async def evaluate(
+        self,
+        name: str,
+        *,
+        world: str | None = None,
+        inventory_counts: dict[str, int] | None = None,
+        dimension: str | None = None,
+        has_base: bool | None = None,
+        has_bed: bool | None = None,
+    ) -> dict[str, Any]:
+        """Which objectives of the active quest these facts satisfy: ``{"complete", "satisfied", "pending"}``."""
+        return dict(
+            await self._ask(
+                "quests.evaluate",
+                name,
+                world,
+                inventory_counts=inventory_counts,
+                dimension=dimension,
+                has_base=has_base,
+                has_bed=has_bed,
+            )
+        )
+
+
 class Endpoints(_Namespace):
     """External endpoints you front (capability ``endpoints.manage``). Only names your
     manifest declares in ``provides.endpoints``, and never an endpoint that holds an
@@ -1241,7 +1748,13 @@ class Endpoints(_Namespace):
         """``{"exists": False}`` or ``{"exists", "id", "base_url", "has_key"}``."""
         return dict(await self._ctx.call("endpoints.get", name=name))
 
-    async def ensure(
+    async def has_cortex(self) -> bool:
+        """Whether the operator has an enabled endpoint that serves the cortex (a voice or
+        hearing engine does not count)."""
+        got = await self._ctx.call("endpoints.has_cortex")
+        return bool(got.get("has_cortex"))
+
+    async def add(
         self,
         name: str,
         base_url: str,
@@ -1250,29 +1763,34 @@ class Endpoints(_Namespace):
         protocol: str = "openai",
         extra_config: dict[str, Any] | None = None,
         subsystem_map: dict[str, bool] | None = None,
-        only_if_no_cortex: bool = False,
-        update_base_url: bool = False,
-    ) -> dict[str, Any]:
-        """Create the endpoint, or fill in what an existing one lacks: ``extra_config``
-        keys the operator already set are left alone. ``only_if_no_cortex`` does not add
-        the endpoint when the operator already has an endpoint that serves the cortex (a
-        voice or hearing engine does not count); ``update_base_url`` also
-        repoints an existing one (use it to heal a known-stale URL, not to override the
-        operator). ``protocol`` is ``openai`` or a protocol this extension provides
+    ) -> int:
+        """Create the endpoint and return its id. It must not exist yet (``get`` first).
+        ``protocol`` is ``openai`` or a protocol this extension provides
         (``[[provides.protocols]]``); an engine that runs locally passes ``base_url=""``."""
-        return dict(
-            await self._ctx.call(
-                "endpoints.ensure",
-                name=name,
-                base_url=base_url,
-                display_label=display_label,
-                protocol=protocol,
-                extra_config=extra_config or {},
-                subsystem_map=subsystem_map or {},
-                only_if_no_cortex=only_if_no_cortex,
-                update_base_url=update_base_url,
-            )
+        got = await self._ctx.call(
+            "endpoints.add",
+            name=name,
+            base_url=base_url,
+            display_label=display_label,
+            protocol=protocol,
+            extra_config=extra_config or {},
+            subsystem_map=subsystem_map or {},
         )
+        return int(got["id"])
+
+    async def fill(self, name: str, extra_config: dict[str, Any]) -> list[str]:
+        """Add the ``extra_config`` keys the endpoint lacks; keys the operator already set
+        stay. Returns the keys added."""
+        got = await self._ctx.call(
+            "endpoints.fill", name=name, extra_config=extra_config
+        )
+        return [str(k) for k in got.get("added", [])]
+
+    async def repoint(self, name: str, base_url: str) -> bool:
+        """Change the base URL (to heal a known-stale one, not to override the operator).
+        Returns whether it changed."""
+        got = await self._ctx.call("endpoints.repoint", name=name, base_url=base_url)
+        return bool(got.get("changed"))
 
 
 @dataclass
@@ -1450,8 +1968,17 @@ class Context:
         self.recon = Recon(self)
         self.protocols = Protocols(self)
         self.vessels = Vessels(self)
+        self.goals = Goals(self)
+        self.bases = Bases(self)
+        self.quests = Quests(self)
         self.karada = Karada(self)
         self._handlers: dict[str, Callable[[dict[str, Any]], Awaitable[Any] | Any]] = {}
+
+    def runtime(self, name: str) -> Path | None:
+        """The folder of a framework you declared in ``[[requires.runtimes]]`` (the Core fetched
+        it): ``ctx.runtime("node") / "bin" / "node"``. ``None`` if you did not declare it."""
+        found = os.environ.get(f"SYNTH_RUNTIME_{name.upper().replace('-', '_')}")
+        return Path(found) if found else None
 
     def inbox_path(self, name: str = "file") -> Path:
         """A new, unique path under your data directory for a file you are about to
