@@ -150,6 +150,25 @@ def test_app_generated_clip_outside_the_roots_is_deliverable(
     assert ofu.resolve_safe_outbound_path(str(chunk))[1] is None
 
 
+def test_the_converted_voice_clip_is_the_producers_file_too(
+    sandbox: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chat that takes ogg/mp3/m4a gets the clip converted next to the wav: refusing it
+    dropped the voice message on Telegram while the WebUI played it."""
+    clips = tmp_path / "config_media_tts"
+    clips.mkdir()
+    monkeypatch.setenv("VOX_OUTPUT_DIR", str(clips))
+    for name in ("vox_1796661145.ogg", "vox_1.mp3", "vox_2.m4a"):
+        clip = clips / name
+        clip.write_bytes(b"\x00" * 16)
+        assert ofu.resolve_safe_outbound_path(str(clip))[1] is None, name
+    stray = clips / "other.ogg"
+    stray.write_bytes(b"\x00" * 16)
+    assert (
+        ofu.resolve_safe_outbound_path(str(stray))[1] == "Path is outside allowed roots"
+    )
+
+
 def test_app_generated_media_exemption_is_not_a_free_pass(
     sandbox: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

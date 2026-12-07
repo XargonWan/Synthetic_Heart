@@ -98,11 +98,20 @@ async def send_speech(
         "text": caption,
         "send_as_voice": True,
     }
+    shown = (converted or source).name
     try:
-        await target.send_message(payload)
+        delivered = await target.send_message(payload)
+        if delivered is False:
+            # The interface refused it (a file its sandbox does not accept, a chat that is
+            # gone): say so, instead of reporting a voice message that never arrived.
+            log_warning(
+                f"[voice_delivery] {interface_path} did not take {shown}: "
+                "the message was not delivered"
+            )
+        else:
+            log_debug(f"[voice_delivery] sent {shown} to {interface_path}")
     finally:
         if converted is not None:
-            log_debug(f"[voice_delivery] sent {converted.name} to {interface_path}")
             converted.unlink(missing_ok=True)
 
 

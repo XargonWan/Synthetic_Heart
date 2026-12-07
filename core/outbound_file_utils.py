@@ -131,8 +131,16 @@ _DENIED_DIR_PARTS: frozenset[str] = frozenset(
 # files out of it, and a new engine writing a different name is refused here
 # (visible in the interface log as "Path is outside allowed roots") rather than
 # silently widening the sandbox.
+#
+# The same clip in the format a chat takes as a voice message (``core.voice_delivery``
+# converts ``vox_<epoch>.wav`` next to itself) is the producer's file too: without it a
+# synthesised reply reaches a chat that needs ogg/mp3/m4a as "outside allowed roots", and
+# the voice message is dropped.
 _APP_GENERATED_MEDIA: tuple[tuple[str, str], ...] = (
     ("VOX_OUTPUT_DIR", "vox_*.wav"),
+    ("VOX_OUTPUT_DIR", "vox_*.ogg"),
+    ("VOX_OUTPUT_DIR", "vox_*.mp3"),
+    ("VOX_OUTPUT_DIR", "vox_*.m4a"),
     ("TTS_OUTPUT_DIR", "tts_*.wav"),
 )
 

@@ -66,6 +66,23 @@ async def test_speech_to_a_chat_that_wants_opus_is_converted_and_sent_as_a_voice
 
 
 @pytest.mark.asyncio
+async def test_a_refused_voice_message_is_reported_not_logged_as_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warnings: list[str] = []
+    monkeypatch.setattr(voice_delivery, "log_warning", warnings.append)
+
+    class Refusing:
+        async def send_message(self, payload: dict[str, Any]) -> bool:
+            return False
+
+    await voice_delivery.send_speech(
+        Refusing(), "plainchat", "plainchat/42", wav(tmp_path / "vox_1.wav"), None
+    )
+    assert any("did not take" in line for line in warnings)
+
+
+@pytest.mark.asyncio
 async def test_an_interface_that_declares_no_format_gets_the_clip_as_it_is(
     tmp_path: Path,
 ) -> None:
