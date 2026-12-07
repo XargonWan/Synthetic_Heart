@@ -204,7 +204,7 @@ Plugin: ``vox_plugin``
 
 *Text language detection*
 
-The core plugin performs language detection on the input text using
+The core component performs language detection on the input text using
 ``lingua-language-detector`` (a much more accurate replacement for the old
 ``lingua-language-detector``).  The detected ISO-639-1 code (``"en"``, ``"it"`` etc)
 is logged and forwarded to the active Vox engine via a ``language`` keyword

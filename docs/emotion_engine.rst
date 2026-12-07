@@ -7,7 +7,7 @@ Emotion Engine
 Overview
 --------
 
-The Emotion Engine is a core plugin that manages SyntH's emotional state with sophisticated psychological modeling. It provides persistent emotional state storage, exponential decay over time, and Plutchik's wheel-based emotion balancing for realistic emotional behavior.
+The Emotion Engine is a core component that manages SyntH's emotional state with sophisticated psychological modeling. It provides persistent emotional state storage, exponential decay over time, and Plutchik's wheel-based emotion balancing for realistic emotional behavior.
 
 **Key Features:**
 
@@ -23,7 +23,7 @@ Architecture
 The emotion engine consists of three main components:
 
 1. **EmotionState Class**: Represents individual emotions with intensity and decay
-2. **EmotionManager Plugin**: Core plugin handling all emotion operations
+2. **EmotionManager Plugin**: core component handling all emotion operations
 3. **Database Layer**: Persistent storage with automatic cleanup
 
 Emotion State Model

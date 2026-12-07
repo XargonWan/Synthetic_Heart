@@ -2,7 +2,7 @@
 """Base class for Vox TTS (text-to-speech / output) engines.
 
 All Vox engines must subclass ``VoxEngineBase`` and implement at minimum
-``generate_tts``.  The Vox core plugin handles the entire output pipeline:
+``generate_tts``.  The Vox core component handles the entire output pipeline:
 writing the audio file, managing lip-sync, choosing the right interface
 dispatcher, and fallback-to-text logic.  An engine only needs to produce bytes.
 
@@ -30,7 +30,7 @@ from typing import Any
 class VoxEngineBase(ABC):
     """Abstract base for all Vox TTS engines.
 
-    The Vox core plugin calls ``generate_tts`` and then handles everything
+    The Vox core component calls ``generate_tts`` and then handles everything
     else (lip-sync, file I/O, dispatch, fallback, animation state, etc.).
     """
 

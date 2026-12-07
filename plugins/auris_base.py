@@ -49,7 +49,7 @@ class AurisTranscriptResult:
 class AurisEngineBase(ABC):
     """Abstract base for all Auris STT engines.
 
-    The Auris core plugin calls these methods and handles everything else
+    The Auris core component calls these methods and handles everything else
     (chain injection, VAD orchestration, session tracking, etc.).
     """
 

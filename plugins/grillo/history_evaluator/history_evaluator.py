@@ -6,7 +6,7 @@ Provides evaluate_history(interface_path, entries) to format the last N chat
 messages into a concise 'spunto di riflessione' that Grillo can include into prompts.
 
 This plugin intentionally is non-LLM and implemented as a standard PluginBase,
-so it is registered under `plugins/` and available via the core plugin registry.
+so it is registered under `plugins/` and available via the core component registry.
 """
 
 from typing import Optional

@@ -2,7 +2,7 @@
 """
 Emotion Manager - Centralized Emotional State Management for SyntH
 
-This core plugin manages the digital persona's emotional state with:
+This core component manages the digital persona's emotional state with:
 - Persistent emotional state storage in DB with timestamps
 - Exponential decay of emotions over time
 - Plutchik's wheel for opposite emotion balancing
