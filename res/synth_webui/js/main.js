@@ -4132,9 +4132,13 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         const flushPara = () => {
                             if (paraBuf.length) { out.push('<p>' + inline(paraBuf.join(' ')) + '</p>'); paraBuf = []; }
                         };
+                        // Each item is {ordered, text}: "1. step" makes a numbered list, "- item"
+                        // a bulleted one, each on its own line. An indented line under an item
+                        // continues it.
                         const flushList = () => {
                             if (listBuf.length) {
-                                out.push('<ul>' + listBuf.map(li => '<li>' + inline(li) + '</li>').join('') + '</ul>');
+                                const tag = listBuf[0].ordered ? 'ol' : 'ul';
+                                out.push(`<${tag}>` + listBuf.map(li => '<li>' + inline(li.text) + '</li>').join('') + `</${tag}>`);
                                 listBuf = [];
                             }
                         };
@@ -4184,8 +4188,18 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             }
                             const h = line.match(/^(#{1,6})\s+(.*)$/);
                             if (h) { flushPara(); flushList(); flushTable(); const lvl = h[1].length; out.push(`<h${lvl}>${inline(h[2])}</h${lvl}>`); continue; }
-                            const li = line.match(/^\s*[-*]\s+(.*)$/);
-                            if (li) { flushPara(); flushTable(); listBuf.push(li[1]); continue; }
+                            const li = line.match(/^\s*([-*]|\d+[.)])\s+(.*)$/);
+                            if (li) {
+                                flushPara(); flushTable();
+                                const ordered = /\d/.test(li[1]);
+                                if (listBuf.length && listBuf[0].ordered !== ordered) flushList();
+                                listBuf.push({ ordered, text: li[2] });
+                                continue;
+                            }
+                            if (listBuf.length && /^\s{2,}\S/.test(line)) {
+                                listBuf[listBuf.length - 1].text += ' ' + line.trim();
+                                continue;
+                            }
                             if (line.trim() === '') { flushPara(); flushList(); flushTable(); continue; }
                             flushList();
                             paraBuf.push(line.trim());
@@ -4386,9 +4400,16 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         // Long guides are collapsed to their first block (preview) with a
                         // "▶ More" toggle (styled like the Advanced section) that expands
                         // the rest inline. Short guides render in full with no toggle.
+                        let guideBox = null;
                         if (item.guide) {
                             const guideWrap = document.createElement('div');
-                            guideWrap.className = 'plugin-detail-guide';
+                            guideWrap.className = 'plugin-detail-guide ext-section';
+                            const guideTitle = document.createElement('div');
+                            guideTitle.className = 'ext-section-title';
+                            guideTitle.textContent = 'Guide';
+                            guideWrap.appendChild(guideTitle);
+                            const guideBody = document.createElement('div');
+                            guideWrap.appendChild(guideBody);
 
                             const GUIDE_COLLAPSE_THRESHOLD = 600; // chars of raw markdown
                             const fullMd = String(item.guide || '');
@@ -4417,7 +4438,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                 if (rest) {
                                     const previewEl = document.createElement('div');
                                     previewEl.innerHTML = renderGuideMarkdown(preview);
-                                    guideWrap.appendChild(previewEl);
+                                    guideBody.appendChild(previewEl);
 
                                     const restEl = document.createElement('div');
                                     restEl.style.display = 'none';
@@ -4439,15 +4460,15 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                         moreIcon.style.transform = open ? '' : 'rotate(90deg)';
                                         moreLabel.textContent = open ? 'More' : 'Less';
                                     });
-                                    guideWrap.appendChild(moreHeader);
-                                    guideWrap.appendChild(restEl);
+                                    guideBody.appendChild(moreHeader);
+                                    guideBody.appendChild(restEl);
                                 } else {
-                                    guideWrap.innerHTML = renderGuideMarkdown(fullMd);
+                                    guideBody.innerHTML = renderGuideMarkdown(fullMd);
                                 }
                             } else {
-                                guideWrap.innerHTML = renderGuideMarkdown(fullMd);
+                                guideBody.innerHTML = renderGuideMarkdown(fullMd);
                             }
-                            pane.appendChild(guideWrap);
+                            guideBox = guideWrap; // shown last, below the settings and the actions
                         }
 
                         // Exposed variables (basic + Advanced collapsible), reusing the
@@ -4478,13 +4499,13 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         });
                         if (cfgItems.length) {
                             const section = document.createElement('div');
-                            section.className = 'plugin-vars-section';
+                            section.className = 'plugin-vars-section ext-section';
                             const normalCfg = cfgItems.filter(ci => !ci.advanced);
                             const advancedCfg = cfgItems.filter(ci => ci.advanced);
 
                             if (normalCfg.length) {
                                 const hh = document.createElement('div');
-                                hh.style.cssText = 'font-size:0.8rem; font-weight:600; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); margin-bottom:8px;';
+                                hh.className = 'ext-section-title';
                                 hh.textContent = 'Settings';
                                 section.appendChild(hh);
                                 normalCfg.forEach(ci => section.appendChild(makeCfgRow(ci, item)));
@@ -4523,27 +4544,29 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         const hasDebriefHook = item.has_debrief === true;
                         if (regActions.length || hasReconHook || hasDebriefHook) {
                             const actSection = document.createElement('div');
-                            actSection.className = 'plugin-actions-section';
-                            actSection.style.cssText = 'margin-top:14px; padding-top:12px; border-top:1px solid var(--border, #444);';
+                            actSection.className = 'plugin-actions-section ext-section';
 
                             const secTitle = document.createElement('div');
-                            secTitle.style.cssText = 'font-size:0.8rem; font-weight:600; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); margin-bottom:10px;';
+                            secTitle.className = 'ext-section-title';
                             secTitle.textContent = 'Registered actions';
                             actSection.appendChild(secTitle);
 
-                            const makeSubGroup = (label, names) => {
+                            const makeSubGroup = (label, names, tagClass = '') => {
                                 const grp = document.createElement('div');
-                                grp.style.cssText = 'margin-bottom:10px;';
+                                grp.className = 'ext-tag-group';
                                 const gl = document.createElement('div');
-                                gl.style.cssText = 'font-size:0.72rem; font-weight:600; color:var(--muted); margin-bottom:4px;';
+                                gl.className = 'ext-tag-group-label';
                                 gl.textContent = label;
                                 grp.appendChild(gl);
+                                const tags = document.createElement('div');
+                                tags.className = 'ext-tags';
                                 names.forEach((n) => {
-                                    const code = document.createElement('code');
-                                    code.textContent = n;
-                                    code.style.cssText = 'display:block; font-size:0.82rem; padding:2px 0;';
-                                    grp.appendChild(code);
+                                    const tag = document.createElement('span');
+                                    tag.className = 'ext-tag' + (tagClass ? ' ' + tagClass : '');
+                                    tag.textContent = n;
+                                    tags.appendChild(tag);
                                 });
+                                grp.appendChild(tags);
                                 return grp;
                             };
 
@@ -4560,7 +4583,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             // their tools remotely and are not re-wrapped as synth_*.
                             if (!item.is_mcp && actionNames.length) {
                                 const mcpNames = actionNames.map(n => `synth_${n}`);
-                                actSection.appendChild(makeSubGroup('MCP tools', mcpNames));
+                                actSection.appendChild(makeSubGroup('MCP tools', mcpNames, 'ext-tag-soft'));
                             }
 
                             // Recon / debrief hooks — not actions from
@@ -4571,11 +4594,12 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             if (hasReconHook) hookNames.push('recon (brief)');
                             if (hasDebriefHook) hookNames.push('debrief');
                             if (hookNames.length) {
-                                actSection.appendChild(makeSubGroup('Hooks', hookNames));
+                                actSection.appendChild(makeSubGroup('Hooks', hookNames, 'ext-tag-soft'));
                             }
 
                             pane.appendChild(actSection);
                         }
+                        if (guideBox) pane.appendChild(guideBox);
                     };
 
                     // Renders a category "detail" (title + description) into the detail

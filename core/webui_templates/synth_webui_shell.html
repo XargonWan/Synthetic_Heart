@@ -1294,9 +1294,19 @@
             border: 1px solid var(--border); background: var(--surface-alt);
         }
         .ext-section-title {
-            margin: 0 0 0.6rem; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.09em;
-            text-transform: uppercase; color: var(--muted, #8b8ca8);
+            margin: 0 0 0.7rem; font-size: 0.9rem; font-weight: 700; letter-spacing: 0.08em;
+            text-transform: uppercase; color: var(--accent);
         }
+        .ext-tag-group { margin: 0 0 0.7rem; }
+        .ext-tag-group:last-child { margin-bottom: 0; }
+        .ext-tag-group-label { margin: 0 0 0.35rem; font-size: 0.72rem; font-weight: 600; color: var(--muted, #8b8ca8); }
+        .ext-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+        .ext-tag {
+            display: inline-block; padding: 0.2rem 0.65rem; border-radius: 999px;
+            font: 600 0.76rem ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all;
+            color: var(--accent); border: 1px solid var(--accent); background: rgba(255, 255, 255, 0.04);
+        }
+        .ext-tag.ext-tag-soft { color: var(--text-soft); border-color: var(--border-strong); }
         .ext-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0 0 1rem; }
         .ext-fact { padding: 0.65rem 0.85rem; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-alt); }
         .ext-fact-label { font-size: 0.68rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted, #8b8ca8); }
@@ -1368,6 +1378,8 @@
             padding-top: 0.75rem;
             margin-top: 0.5rem;
         }
+        /* In the page of an extension the guide is a box like Permissions. */
+        .plugin-detail-guide.ext-section { padding: 0.9rem 1rem; margin: 0 0 1rem; border-top: 1px solid var(--border); }
         /* The guide is reference text: small, with headings that do not shout. */
         .plugin-detail-guide { font-size: 0.82rem; line-height: 1.45; }
         .plugin-detail-guide h1,
@@ -1377,6 +1389,9 @@
         .plugin-detail-guide h2 { font-size: 0.95rem; }
         .plugin-detail-guide h3 { font-size: 0.88rem; }
         .plugin-detail-guide p, .plugin-detail-guide li { margin: 0.25rem 0; }
+        .plugin-detail-guide ul, .plugin-detail-guide ol { margin: 0.4rem 0 0.6rem; padding-left: 1.4rem; }
+        .plugin-detail-guide li { padding-left: 0.2rem; }
+        .plugin-detail-guide li::marker { color: var(--accent); font-weight: 700; }
         .plugin-detail-guide code, .plugin-detail-guide pre { font-size: 0.78rem; }
         .plugin-detail-guide code {
             background: rgba(255, 255, 255, 0.08);

@@ -163,6 +163,16 @@ Plugins, store and the WebUI
    and the extension is running again with the new value (a wrong token: the log says Telegram
    refused it, a right one: it connects). Change two of them in a row: one restart. A setting
    without the flag (a voice, a language) does not restart anything.
+#. **Settings, Advanced and the guide on an extension's page** (Plugins > Installed, open each
+   one: Telegram bot, Telegram, Discord, Fluxer, Matrix, OpenAI API, Radio host, Weather, Minecraft,
+   Home Assistant, agpeer, Gemini Live): every ``[config.KEY]`` of the manifest is listed, also the
+   ones the extension never read; the tuning ones (timeouts, ports, addresses, limits) are under a
+   collapsed **Advanced** heading, the everyday ones above it; the extension's own ``guide.md``
+   (rendered Markdown) is at the bottom, and its keys are the ones named in the settings (the
+   Telegram bot guide says ``BOTFATHER_TOKEN``). Numbered steps (Discord, Matrix) and bullet lists
+   each sit on their own line, with the number or bullet in the highlight colour. The Guide, Settings,
+   Permissions and Registered actions are boxes with a larger title in the highlight colour; the
+   actions are tags.
 #. **Every installed extension can be switched off, not only uninstalled** (Plugins > Installed):
    Telegram bot, Discord and the others have the switch, also when they are idle (no token) or
    crashed. Off: the process stops, the LED goes grey, the entry stays in the list; on: it starts
