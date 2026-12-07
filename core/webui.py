@@ -896,9 +896,6 @@ class SynthWebUIInterface:
         self.app.get("/api/components")(self.components_summary)
         self.app.post("/api/components/reload")(self.reload_component)
         self.app.get("/api/plugins/{name}/icon")(self.plugin_icon)
-        # Minecraft Vessel skin: served as a real image/png (inline, .png path)
-        # so server-side skin providers (SkinRestorer / SkinsRestorer) accept it.
-        self.app.get("/api/plugins/minecraft_vessel/skin.png")(self.minecraft_skin_png)
         self.app.post("/api/components/toggle")(self.toggle_plugin)
         self.app.post("/api/system/restart")(self.restart_system)
         self.app.get("/api/config")(self.config_summary)
@@ -3658,11 +3655,12 @@ class SynthWebUIInterface:
                 full_state = await self.animation_handler.get_full_state()
 
                 # 1) VRM model
-                vrm = full_state.get("vrm_model", {})
+                vrm = full_state.get("avatar_model", {})
                 if vrm.get("url"):
                     await websocket.send_json(
                         {
-                            "type": "vrm_model",
+                            "type": "avatar_model",
+                            "format": vrm.get("format"),
                             "name": vrm.get("name"),
                             "url": vrm.get("url"),
                             "hash": vrm.get("hash"),
@@ -3674,7 +3672,7 @@ class SynthWebUIInterface:
                 if anim.get("descriptor"):
                     await websocket.send_json(
                         {
-                            "type": "vrm_animation_v2",
+                            "type": "avatar_animation",
                             "state": anim.get("state", "idle"),
                             "descriptor": anim.get("descriptor"),
                             "started_at": anim.get("started_at"),
@@ -3695,7 +3693,7 @@ class SynthWebUIInterface:
                     )
                     await websocket.send_json(
                         {
-                            "type": "vrm_face",
+                            "type": "avatar_face",
                             "values": resolve(face) if callable(resolve) else face,
                         }
                     )
@@ -8631,73 +8629,75 @@ class SynthWebUIInterface:
             return []
 
     @staticmethod
+    def _world_goal_store() -> Any:
+        """The Goals component's module, or ``None`` when it is switched off."""
+        try:
+            from plugins.goals import goals as goals_store
+
+            return goals_store
+        except Exception:
+            return None
+
+    @staticmethod
     def _resolve_world_goal_reader(world: str):
         """Return an ``async (limit) -> list[dict]`` goal reader for ``world``.
 
-        Only worlds that ship a goal store are supported; today that is
-        Minecraft. Returns ``None`` for worlds with no goal store so the caller
-        skips them. Structural dispatch — no keyword/trigger logic.
+        Every world's goals are filed by the Goals component under the Vessel's scope
+        (``vessel`` / ``<world>`` / the server), whoever adapts the world, so any world has
+        them. Returns ``None`` when the Goals component is off. Structural dispatch - no
+        keyword/trigger logic.
         """
-        if world == "minecraft":
-            try:
-                from plugins.rift_vessel.minecraft import goals as mc_goals
+        store = SynthWebUIInterface._world_goal_store()
+        if store is None or not world:
+            return None
 
-                return mc_goals.list_all_goals
-            except Exception:
-                return None
-        return None
+        async def read(limit: int = 50) -> list[dict[str, Any]]:
+            every = await store.list_all_goals(limit=limit)
+            return [
+                g
+                for g in every
+                if g.get("scope") == "vessel" and g.get("game") == world
+            ]
+
+        return read
 
     @staticmethod
     def _resolve_world_goal_deleter(world: str):
         """Return an ``async (goal_id) -> dict`` goal deleter for ``world``.
 
-        Mirrors :meth:`_resolve_world_goal_reader`. Only worlds with a goal
-        store are supported (today: Minecraft). Returns ``None`` otherwise so
-        the caller can respond with a clean error. Structural dispatch — no
-        keyword/trigger logic.
+        Mirrors :meth:`_resolve_world_goal_reader`; ``None`` when Goals is off.
         """
-        if world == "minecraft":
-            try:
-                from plugins.rift_vessel.minecraft import goals as mc_goals
-
-                return mc_goals.delete_goal
-            except Exception:
-                return None
-        return None
+        store = SynthWebUIInterface._world_goal_store()
+        if store is None or not world:
+            return None
+        return store.delete_goal
 
     @staticmethod
     def _resolve_world_goal_clearer(world: str):
         """Return an ``async () -> dict`` abandoned-goal clearer for ``world``.
 
-        Mirrors :meth:`_resolve_world_goal_reader`. Only worlds with a goal
-        store are supported (today: Minecraft). Returns ``None`` otherwise.
+        Mirrors :meth:`_resolve_world_goal_reader`; ``None`` when Goals is off.
         """
-        if world == "minecraft":
-            try:
-                from plugins.rift_vessel.minecraft import goals as mc_goals
-
-                return mc_goals.clear_abandoned_goals
-            except Exception:
-                return None
-        return None
+        store = SynthWebUIInterface._world_goal_store()
+        if store is None or not world:
+            return None
+        return store.clear_abandoned_goals
 
     @staticmethod
     def _resolve_world_goal_clearer_all(world: str):
         """Return an ``async () -> dict`` full goal clearer for ``world``.
 
-        The "clear all" counterpart of :meth:`_resolve_world_goal_clearer`:
-        deletes active, done and abandoned goals alike so Synth gets a
-        completely clean attempt. Returns ``None`` for worlds with no goal
-        store. Structural dispatch — no keyword/trigger logic.
+        The "clear all" counterpart of :meth:`_resolve_world_goal_clearer`: deletes active,
+        done and abandoned goals of the world (every server) so Synth gets a clean attempt.
         """
-        if world == "minecraft":
-            try:
-                from plugins.rift_vessel.minecraft import goals as mc_goals
+        store = SynthWebUIInterface._world_goal_store()
+        if store is None or not world:
+            return None
 
-                return mc_goals.clear_all_goals
-            except Exception:
-                return None
-        return None
+        async def clear() -> dict[str, Any]:
+            return await store.clear_all_goals(scope="vessel", game=world)
+
+        return clear
 
     async def delete_vessel_goal(self, request: Request):
         """Delete a single non-active goal for a world (Goals sub-tab)."""
@@ -8834,7 +8834,7 @@ class SynthWebUIInterface:
                     "scope": scope,
                     "game": game,
                     "world": world,
-                    "player": self._resolve_goal_group_player(game),
+                    "player": "",  # the in-world name is the adapter's, not the Core's
                     "goals": [],
                 }
                 order.append(key)
@@ -8842,37 +8842,6 @@ class SynthWebUIInterface:
 
         groups = [buckets[key] for key in order]
         return JSONResponse({"success": True, "groups": groups})
-
-    @staticmethod
-    def _resolve_goal_group_player(game: str) -> str:
-        """Return the in-world character name for a goal group, or ``""``.
-
-        Embodiment goals belong to Synth playing under an in-world nickname; the
-        Goals card shows it next to the world. The name is a config fact (the
-        bot username), not stored on the goal, so it is resolved here fail-safe
-        and works even when no session is live. Only Minecraft ships a concrete
-        identity today; other games/scopes get an empty name (no player line).
-        Structural dispatch — no keyword/trigger logic.
-        """
-        if game != "minecraft":
-            return ""
-        try:
-            from core.config_manager import config_registry
-
-            override = str(
-                config_registry.get_value(
-                    "MINECRAFT_BOT_USERNAME_OVERRIDE",
-                    "",
-                    group="plugins",
-                    component="minecraft_vessel",
-                )
-                or ""
-            ).strip()
-            if override:
-                return override
-            return str(config_registry.get_value("SYNTH_NAME", "") or "").strip()
-        except Exception:  # pragma: no cover - defensive
-            return ""
 
     async def delete_goal(self, request: Request):
         """Delete a single non-active goal by id (generic Goals view)."""
@@ -11205,9 +11174,9 @@ class SynthWebUIInterface:
             if self.animation_handler:
                 vrm_url = f"/avatars/{candidate.name}"
                 await self.animation_handler.set_vrm_model(vrm_url, candidate.name)
-                log_debug(f"{LOG_PREFIX} Broadcast vrm_model: {candidate.name}")
+                log_debug(f"{LOG_PREFIX} Broadcast avatar_model: {candidate.name}")
         except Exception as vrm_exc:
-            log_warning(f"{LOG_PREFIX} Failed to broadcast vrm_model: {vrm_exc}")
+            log_warning(f"{LOG_PREFIX} Failed to broadcast avatar_model: {vrm_exc}")
 
         # Restart idle animation (broadcast to all sessions)
         try:
@@ -11321,7 +11290,7 @@ class SynthWebUIInterface:
                 if self.animation_handler:
                     vrm_url = "/avatars/model.vrm"
                     await self.animation_handler.set_vrm_model(vrm_url, "model.vrm")
-                    log_debug(f"{LOG_PREFIX} Broadcast vrm_model: model.vrm")
+                    log_debug(f"{LOG_PREFIX} Broadcast avatar_model: model.vrm")
                 if self.persona_manager:
                     await self.persona_manager.set_animation_state("idle")
                     log_debug(f"{LOG_PREFIX} Started idle animation after VRM upload")
@@ -11455,46 +11424,6 @@ class SynthWebUIInterface:
             raise
         except Exception as exc:
             log_error(f"{LOG_PREFIX} Unexpected error in upload_exposed_file: {exc}")
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-    async def minecraft_skin_png(self) -> FileResponse:
-        """Serve the uploaded Minecraft skin as a real ``image/png`` (inline).
-
-        Server-side skin providers (SkinRestorer mod, SkinsRestorer plugin)
-        fetch the URL and validate the response as a PNG image. The generic
-        exposed-file endpoint serves ``application/octet-stream`` as an
-        attachment on an extension-less URL, which those providers reject. This
-        dedicated endpoint serves the same uploaded ``MINECRAFT_SKIN_FILE`` with
-        ``Content-Type: image/png`` inline on a ``.png`` path so the skin is
-        accepted out of the box.
-        """
-        try:
-            from core.variables_engine import exposed_vars
-
-            stored = exposed_vars.get_value("MINECRAFT_SKIN_FILE")
-            if not stored:
-                raise HTTPException(status_code=404, detail="No skin uploaded")
-
-            file_path = Path(str(stored))
-            if not file_path.exists() or not file_path.is_file():
-                raise HTTPException(status_code=404, detail="Skin file not found")
-
-            storage_root = Path(_app_paths.exposed_storage_root()).resolve()
-            file_path_resolved = file_path.resolve()
-            try:
-                file_path_resolved.relative_to(storage_root)
-            except Exception:
-                raise HTTPException(status_code=403, detail="Access denied")
-
-            return FileResponse(
-                str(file_path_resolved),
-                media_type="image/png",
-                headers={"Content-Disposition": 'inline; filename="skin.png"'},
-            )
-        except HTTPException:
-            raise
-        except Exception as exc:
-            log_error(f"{LOG_PREFIX} Unexpected error in minecraft_skin_png: {exc}")
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     async def get_exposed_file(self, key: str):
@@ -12603,9 +12532,9 @@ class SynthWebUIInterface:
         canonical_names: Dict[str, str] = {}
         # Every registration alias for a given plugin identity. A plugin can be
         # registered under more than one name (see case 1 above): the core loader
-        # registers it under its module short-name (e.g. ``minecraft``) while the
+        # registers it under its module short-name (e.g. ``weather``) while the
         # plugin author may also call ``register_plugin`` with an explicit name
-        # (e.g. ``minecraft_vessel``). The config registry is keyed on the
+        # (e.g. ``weather_plugin``). The config registry is keyed on the
         # explicit component name, so the WebUI must know EVERY alias to gather
         # this plugin's exposed variables regardless of which alias became the
         # canonical display name.
@@ -12664,7 +12593,7 @@ class SynthWebUIInterface:
             # All registration aliases (canonical + any explicit names). The
             # frontend unions the config items of every alias so a plugin whose
             # config lives under a non-canonical component name (e.g.
-            # ``minecraft_vessel`` while the card is named ``minecraft``) still
+            # ``weather_plugin`` while the card is named ``weather``) still
             # shows its exposed variables and the Advanced section.
             config_components = sorted(set(identity_aliases.get(identity, [name])))
 
@@ -13561,7 +13490,9 @@ class SynthWebUIInterface:
 
         try:
             if enabled:
-                result = await core_initializer.enable_plugin(name)
+                result = await core_initializer.enable_plugin(
+                    name, with_requirements=bool(data.get("with_requirements"))
+                )
             else:
                 result = await core_initializer.disable_plugin(name)
         except Exception as exc:
@@ -13569,6 +13500,13 @@ class SynthWebUIInterface:
             raise HTTPException(
                 status_code=500, detail=f"Toggle failed: {exc}"
             ) from exc
+
+        if result.get("error") in ("requires_plugins", "required_by_plugins"):
+            # Not a failure the page can only report: it asks the operator whether to
+            # switch the required plugins on too (and retries with ``with_requirements``).
+            return JSONResponse(
+                {"status": "needs_confirmation", **result}, status_code=409
+            )
 
         if not result.get("ok"):
             raise HTTPException(
@@ -14601,15 +14539,15 @@ class SynthWebUIInterface:
 
         # Broadcast the new model so connected clients reload it live. Without
         # this only clients that poll (legacy webui's refreshModels) notice the
-        # swap; the stage frontend relies entirely on the vrm_model broadcast.
+        # swap; the stage frontend relies entirely on the avatar_model broadcast.
         try:
             if self.animation_handler:
                 await self.animation_handler.set_vrm_model(
                     f"/avatars/{target.name}", target.name
                 )
-                log_debug(f"{LOG_PREFIX} Broadcast vrm_model: {target.name}")
+                log_debug(f"{LOG_PREFIX} Broadcast avatar_model: {target.name}")
         except Exception as vrm_exc:
-            log_warning(f"{LOG_PREFIX} Failed to broadcast vrm_model: {vrm_exc}")
+            log_warning(f"{LOG_PREFIX} Failed to broadcast avatar_model: {vrm_exc}")
 
         # Trigger skin_change animation so the avatar plays a transition animation
         # after the frontend reloads the VRM model.

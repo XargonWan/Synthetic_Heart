@@ -1,10 +1,8 @@
-"""Tests for the /vessel and /minecraft slash commands (no DB, no LLM)."""
+"""Tests for the /vessel slash command (no DB, no LLM)."""
 
 from __future__ import annotations
 
 import os
-from typing import Any, Dict
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -16,7 +14,7 @@ from core.command_registry import execute_command, list_commands
 def test_commands_registered() -> None:
     cmds = list_commands()
     assert "vessel" in cmds
-    assert "minecraft" in cmds
+    assert "minecraft" not in cmds  # a world has no command of the Core: it is an extension
 
 
 @pytest.mark.asyncio
@@ -42,60 +40,4 @@ async def test_vessel_status_default(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.asyncio
 async def test_vessel_bad_subcommand() -> None:
     out = await execute_command("vessel", "explode")
-    assert "Use:" in out
-
-
-@pytest.mark.asyncio
-async def test_minecraft_provision_status(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _FakeProv:
-        def status(self) -> Dict[str, Any]:
-            return {
-                "ok": True,
-                "enabled": True,
-                "installed": False,
-                "running": False,
-                "pid": None,
-            }
-
-    monkeypatch.setattr(
-        "interface.minecraft_provisioner.get_bridge_provisioner",
-        lambda: _FakeProv(),
-    )
-    out = await execute_command("minecraft", "provision", "status")
-    assert "Minecraft bridge" in out
-    assert "Enabled" in out
-
-
-@pytest.mark.asyncio
-async def test_minecraft_provision_start(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _FakeProv:
-        start = AsyncMock(return_value={"ok": True, "detail": "started"})
-
-    monkeypatch.setattr(
-        "interface.minecraft_provisioner.get_bridge_provisioner",
-        lambda: _FakeProv(),
-    )
-    out = await execute_command("minecraft", "provision", "start")
-    assert "✅" in out
-    assert "started" in out
-
-
-@pytest.mark.asyncio
-async def test_minecraft_provision_logs(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _FakeProv:
-        def logs(self, lines: int = 100) -> Dict[str, Any]:
-            return {"ok": True, "lines": ["a", "b"]}
-
-    monkeypatch.setattr(
-        "interface.minecraft_provisioner.get_bridge_provisioner",
-        lambda: _FakeProv(),
-    )
-    out = await execute_command("minecraft", "provision", "logs", "5")
-    assert "logs" in out
-    assert "a" in out
-
-
-@pytest.mark.asyncio
-async def test_minecraft_usage_without_provision() -> None:
-    out = await execute_command("minecraft", "foo")
     assert "Use:" in out

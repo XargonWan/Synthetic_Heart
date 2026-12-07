@@ -253,8 +253,13 @@ class TestDecisions:
 
 class FakePort:
     def __init__(
-        self, installed: set[str], *, install_error: str | None = None
+        self,
+        installed: set[str],
+        *,
+        install_error: str | None = None,
+        history: set[str] | None = None,
     ) -> None:
+        self.history = history or set()
         self.present = set(installed)
         self.install_error = install_error
         self.calls: list[tuple[Any, ...]] = []
@@ -273,6 +278,9 @@ class FakePort:
 
     def set_enabled(self, extension_id: str, enabled: bool) -> None:
         self.calls.append(("enabled", extension_id, enabled))
+
+    async def has_history(self, prefix: str) -> bool:
+        return prefix in self.history
 
     async def copy_setting(self, extension_id: str, key: str, value: str) -> bool:
         self.settings[(extension_id, key)] = value
@@ -585,3 +593,98 @@ def test_the_weather_is_fetched_with_its_settings_and_its_report_chat() -> None:
     for key in ("PLUGIN_ENABLED__weather_plugin", "PLUGIN_ENABLED__weather"):
         off = decide(component("official/weather"), {key: "false"})
         assert not off.install  # switched off: not fetched
+
+
+class TestAWorldTheSynthVisited:
+    """RetroXR has no setting: it was used if a chat history of a visit exists."""
+
+    RETROXR = next(c for c in COMPONENTS if c.extension_id == "official/retroxr")
+
+    def test_a_visited_world_gets_its_adapter(self) -> None:
+        decision = decide(self.RETROXR, {}, used_history=True)
+        assert decision.migrate and decision.install and not decision.switch_off
+
+    def test_a_world_never_visited_is_not_fetched(self) -> None:
+        decision = decide(self.RETROXR, {}, used_history=False)
+        assert (
+            not decision.migrate
+            and not decision.install
+            and "never visited" in decision.reason
+        )
+
+    def test_a_world_switched_off_is_not_fetched(self) -> None:
+        off = Component(
+            "official/retroxr",
+            {},
+            enabled_keys=("PLUGIN_ENABLED__retroxr",),
+            default_package=False,
+            history_prefix="vessel/retroxr",
+        )
+        assert not decide(
+            off, {"PLUGIN_ENABLED__retroxr": "false"}, used_history=True
+        ).migrate
+
+    @pytest.mark.asyncio
+    async def test_the_history_is_looked_up_under_the_worlds_path(self) -> None:
+        asked: list[str] = []
+
+        class Port:
+            def installed(self, ext: str) -> bool:
+                return ext in installed
+
+            def install(self, ext: str) -> str | None:
+                installed.add(ext)
+                return None
+
+            def set_enabled(self, ext: str, enabled: bool) -> None: ...
+
+            async def has_history(self, prefix: str) -> bool:
+                asked.append(prefix)
+                return True
+
+            async def copy_setting(self, ext: str, key: str, value: str) -> bool:
+                return True
+
+            async def copy_session(self, ext: str, key: str, value: str) -> bool:
+                return True
+
+        installed: set[str] = set()
+        report = await migrate({}, Port(), [self.RETROXR])
+        assert asked == ["vessel/retroxr"] and "official/retroxr" in installed
+        assert "installed (it was in use)" in report.lines[0]
+
+
+class TestMinecraftWasASubPlugin:
+    """Minecraft has settings and a history: either says she used it."""
+
+    MINECRAFT = next(c for c in COMPONENTS if c.extension_id == "official/minecraft")
+
+    def test_a_visit_brings_the_adapter_with_its_settings(self) -> None:
+        decision = decide(
+            self.MINECRAFT, {"MINECRAFT_SERVER_HOST": "10.0.0.2"}, used_history=True
+        )
+        assert decision.install and decision.settings == {
+            "MINECRAFT_SERVER_HOST": "10.0.0.2"
+        }
+
+    def test_a_server_she_was_pointed_at_brings_it_even_without_a_visit(self) -> None:
+        decision = decide(
+            self.MINECRAFT, {"MINECRAFT_SERVER_HOST": "10.0.0.2"}, used_history=False
+        )
+        assert decision.install and decision.migrate
+
+    def test_defaults_alone_do_not_bring_it(self) -> None:
+        decision = decide(
+            self.MINECRAFT,
+            {"MINECRAFT_SERVER_HOST": "127.0.0.1", "MINECRAFT_SERVER_PORT": "44383"},
+            used_history=False,
+        )
+        assert not decision.migrate and not decision.install
+
+    def test_switched_off_is_not_fetched(self) -> None:
+        decision = decide(
+            self.MINECRAFT,
+            {"PLUGIN_ENABLED__minecraft": "false", "MINECRAFT_SERVER_HOST": "h"},
+            used_history=True,
+        )
+        assert not decision.migrate and not decision.install

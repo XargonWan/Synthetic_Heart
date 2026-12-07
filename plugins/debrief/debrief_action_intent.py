@@ -494,9 +494,18 @@ class DebriefActionIntentPlugin:
         _active_goal_block: Dict[str, Any] | None = None
         if _is_vessel_debrief:
             try:
-                from plugins.rift_vessel.minecraft.goals import get_active_goal
+                from plugins.goals.goals import list_all_goals
 
-                goal = await get_active_goal()
+                # The world she is in is the adapter's (an extension's): the newest active
+                # goal filed under the Vessel's scope is the one she is pursuing.
+                goal = next(
+                    (
+                        g
+                        for g in await list_all_goals(limit=50)
+                        if g.get("scope") == "vessel" and g.get("status") == "active"
+                    ),
+                    None,
+                )
                 if isinstance(goal, dict) and goal:
                     steps = goal.get("steps")
                     steps_total = len(steps) if isinstance(steps, list) else 0

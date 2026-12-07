@@ -12,8 +12,11 @@ game/virtual worlds (Minecraft, and — architecturally — Skyrim, VRChat,
 Hytale) through pluggable **connectors**, while its identity, memory, and
 personality persist across every world and every chat interface.
 
-The first shipped connector is a **Minecraft** connector built on a
-Node.js `Mineflayer <https://github.com/PrismarineJS/mineflayer>`_ bridge.
+No world ships in this repository: every world is an **extension** (``official/retroxr``,
+``official/minecraft``) that provides a connector (``[[provides.vessels]]``) and uses the
+Vessel's API for sessions, goals, bases and quests, knowledge and her body. Minecraft is built on a
+Node.js `Mineflayer <https://github.com/PrismarineJS/mineflayer>`_ bridge that the extension starts
+(see *Minecraft* below).
 
 Design constraints
 ------------------
@@ -119,15 +122,6 @@ File                                            Role
                                                 outbound actions → connector. Scheduler closes
                                                 idle sessions **and** fires the slow will beat +
                                                 the fast motor tick.
-``plugins/rift_vessel/minecraft/minecraft.py``  Minecraft connector (HTTP
-                                                client to the bridge). Self-registers at import.
-``plugins/rift_vessel/minecraft/goals.py``      Minecraft **goal store** — persists and recalls
-                                                Synth's own free-text goals (no catalogue; see
-                                                *Autonomous play* below).
-``plugins/rift_vessel/minecraft/minecraft_bridge.js``  Node.js Mineflayer ↔ HTTP
-                                                bridge.
-``interface/minecraft_provisioner.py``          ``BridgeProvisioner`` — installs and
-                                                controls the bridge subprocess.
 ==============================================  =============================================
 
 Normalised schema
@@ -341,9 +335,8 @@ the reserved word ``timestamp``.
   The legacy ``minecraft_goals`` table is renamed to ``goals`` (and the scope
   columns backfilled) by a startup migration
   (``core/migrations.py::_migrate_goals_table``); seeded in ``init-db.sql``.
-  The Minecraft connector reaches the store through a thin compatibility shim
-  (``plugins/rift_vessel/minecraft/goals.py``) that forwards every call with the
-  Minecraft scope tuple pinned.
+  A world's extension reaches the store through the Goals API (``ctx.goals``), which pins the
+  scope tuple to ``vessel`` / the connector / the server.
 
 Configuration keys
 -------------------
@@ -351,193 +344,106 @@ Configuration keys
 Registered eagerly in :mod:`core.core_initializer` (group/component
 ``vessel``):
 
-==============================  =========================================
-Key                             Purpose
-==============================  =========================================
-``ACTIVE_VESSEL``               Selected connector (``"disabled"`` default)
-``VESSEL_SETTINGS``             JSON connector settings blob
-``VESSEL_SESSION_COOLDOWN_SEC`` Idle seconds before a session flushes (3600)
-``VESSEL_AUTONOMY_ENABLED``     Enable autonomous play — all three beats (``False`` default)
-``VESSEL_WILL_INTERVAL_SEC``    Seconds between slow volition/will beats (45, clamped 10–3600; falls back to legacy ``VESSEL_BEAT_INTERVAL_SEC``)
-``VESSEL_ACTION_BEAT_ENABLED``  Enable the middle "idea → concrete step" action beat (``True`` default)
-``VESSEL_ACTION_INTERVAL_SEC``  Seconds between action beats — LLM Fast-Lane turn (20, clamped 3–300)
-``VESSEL_MOTOR_ENABLED``        Enable the fast motorics reflex (``True`` default)
-``VESSEL_MOTOR_INTERVAL_SEC``   Seconds between fast motor ticks — no LLM (3, clamped 1–60)
-``VESSEL_REFLECTION_ENABLED``   Enable the deliberate reflection pause (``True`` default)
-``VESSEL_REFLECTION_DURATION_SEC``  Reflection window seconds — will/action beats held off, motor keeps moving (15, clamped 3–300)
-``VESSEL_REFLECTION_MIN_INTERVAL_SEC``  Anti-thrash floor between two reflection pauses (60, clamped 10–3600)
-``VESSEL_SELF_PRESERVATION_ENABLED``  Enable the fast survival reflex on the motor tick (``True`` default)
-``VESSEL_SP_LOW_OXYGEN``        Drowning threshold on the 0..20 air-bubble scale (6); NOT air ticks
-``VESSEL_SP_LOW_HEALTH``        Health at/below which a fight escalates from defend to flee (6)
-``VESSEL_SP_HOSTILE_DIST``      Distance (blocks) within which a hostile mob triggers the reflex (8)
-``VESSEL_SP_FIGHT_BACK``        Fight nearby aggressors (``attack``/``shoot``) before fleeing (``True`` default)
-``VESSEL_SP_FIGHT_MAX_FAILS``   Consecutive failed fight attempts before escalating to flee (8 — health-primary, keeps fighting while healthy)
-``VESSEL_SP_USE_RANGED``        Use a carried bow/crossbow (with ammo) against a distant aggressor via ``shoot`` (``True`` default)
-``VESSEL_SP_RANGED_MIN_DIST``   Target distance (blocks) at/above which the reflex prefers ranged over melee (5.0)
-``VESSEL_SP_APPRAISAL_ENABLED``  Enable the post-damage appraisal will beat — a ``PRIORITY_URGENT`` Fast-Lane LLM turn on taking damage (``True`` default)
-``VESSEL_SP_ENGAGE_RATIO``      Minimum ``own_power / mob_power`` at/above which an **armed** Synth engages instead of fleeing (1.0, clamp 0.2–5.0)
-``VESSEL_SP_WEAK_MOB_POWER``    Power floor below which a **disarmed** Synth still punches out a mob bare-handed instead of fleeing (6.0)
-``VESSEL_SP_NIGHT_SHELTER``     Enable the priority-6 night-shelter reflex — fully enclose (roofed bed → seal → dig-in) at night with hostiles near (``True`` default)
-``VESSEL_SP_SHELTER_DIST``      Distance (blocks) within which a hostile mob at night triggers the shelter reflex (16.0 — wider than ``VESSEL_SP_HOSTILE_DIST`` so the body walls in before a mob closes)
-``VESSEL_MORNING_EXIT_ENABLED``  Enable the priority-7 morning surface-exit reflex — if buried with no reachable base, dig a jumpable ``climb_staircase`` back to daylight at day with no open sky (``True`` default)
-``VESSEL_GOAL_DEBRIEF_ENABLED``  Enable the goal debrief — a slow structural postflight check that auto-completes a satisfied goal and arms a stall cue (``True`` default)
-``VESSEL_GOAL_DEBRIEF_USE_HISTORY``  Also confirm goal completion from the session's ``vessel_activity_log`` (place/mine/kill/craft) when it leaves no lasting inventory trace — structural id match, fail-safe (``True`` default)
-``VESSEL_GOAL_DEBRIEF_INTERVAL_SEC``  Seconds between goal-debrief checks (30, clamped 5–3600)
-``VESSEL_GOAL_DEBRIEF_STALL_TICKS``  Consecutive unchanged debrief checks before arming a will-beat stall cue (4, clamped 2–100)
-``MINECRAFT_BRIDGE_RUN_AT_START``  Optional boot pre-warm (False). The bridge starts **on demand** by default, only when Synth enters the world.
-``MINECRAFT_BRIDGE_HOST``       Bridge bind host (``127.0.0.1``)
-``MINECRAFT_BRIDGE_PORT``       Bridge HTTP port (``8137``)
-``MINECRAFT_SERVER_HOST``       Target MC server host (``127.0.0.1``)
-``MINECRAFT_SERVER_PORT``       Target MC server port (``44383``)
-``MINECRAFT_BOT_USERNAME_OVERRIDE``  Optional in-world bot name (advanced); empty falls back to ``SYNTH_NAME``
-``MINECRAFT_SKIN_FILE``         Uploaded skin texture PNG (file upload in the plugin card), served over HTTP and applied at spawn (needs a server skin plugin)
-``MINECRAFT_SKIN_MODEL``        Skin model variant (dropdown): ``classic`` (Steve) or ``slim`` (Alex)
-``MINECRAFT_SKIN_PUBLIC_BASE_URL``  Public base URL the MC server uses to fetch the skin (advanced); empty auto-derives from the WebUI host, substituting the machine's LAN IP for a loopback host
-``MINECRAFT_SKIN_COMMAND_TEMPLATES``  Newline-separated list of chat commands tried at spawn (advanced); empty tries both built-in provider syntaxes
-``MINECRAFT_SKIN_COMMAND_TEMPLATE``  Legacy single-command override (advanced); empty by default
-==============================  =========================================
+========================================  =============================================================================================================================================================================================
+Key                                       Purpose
+========================================  =============================================================================================================================================================================================
+``ACTIVE_VESSEL``                         Selected connector (``"disabled"`` default)
+``VESSEL_SETTINGS``                       JSON connector settings blob
+``VESSEL_SESSION_COOLDOWN_SEC``           Idle seconds before a session flushes (3600)
+``VESSEL_AUTONOMY_ENABLED``               Enable autonomous play — all three beats (``False`` default)
+``VESSEL_WILL_INTERVAL_SEC``              Seconds between slow volition/will beats (45, clamped 10–3600; falls back to legacy ``VESSEL_BEAT_INTERVAL_SEC``)
+``VESSEL_ACTION_BEAT_ENABLED``            Enable the middle "idea → concrete step" action beat (``True`` default)
+``VESSEL_ACTION_INTERVAL_SEC``            Seconds between action beats — LLM Fast-Lane turn (20, clamped 3–300)
+``VESSEL_MOTOR_ENABLED``                  Enable the fast motorics reflex (``True`` default)
+``VESSEL_MOTOR_INTERVAL_SEC``             Seconds between fast motor ticks — no LLM (3, clamped 1–60)
+``VESSEL_REFLECTION_ENABLED``             Enable the deliberate reflection pause (``True`` default)
+``VESSEL_REFLECTION_DURATION_SEC``        Reflection window seconds — will/action beats held off, motor keeps moving (15, clamped 3–300)
+``VESSEL_REFLECTION_MIN_INTERVAL_SEC``    Anti-thrash floor between two reflection pauses (60, clamped 10–3600)
+``VESSEL_SELF_PRESERVATION_ENABLED``      Enable the fast survival reflex on the motor tick (``True`` default)
+``VESSEL_SP_LOW_OXYGEN``                  Drowning threshold on the 0..20 air-bubble scale (6); NOT air ticks
+``VESSEL_SP_LOW_HEALTH``                  Health at/below which a fight escalates from defend to flee (6)
+``VESSEL_SP_HOSTILE_DIST``                Distance (blocks) within which a hostile mob triggers the reflex (8)
+``VESSEL_SP_FIGHT_BACK``                  Fight nearby aggressors (``attack``/``shoot``) before fleeing (``True`` default)
+``VESSEL_SP_FIGHT_MAX_FAILS``             Consecutive failed fight attempts before escalating to flee (8 — health-primary, keeps fighting while healthy)
+``VESSEL_SP_USE_RANGED``                  Use a carried bow/crossbow (with ammo) against a distant aggressor via ``shoot`` (``True`` default)
+``VESSEL_SP_RANGED_MIN_DIST``             Target distance (blocks) at/above which the reflex prefers ranged over melee (5.0)
+``VESSEL_SP_APPRAISAL_ENABLED``           Enable the post-damage appraisal will beat — a ``PRIORITY_URGENT`` Fast-Lane LLM turn on taking damage (``True`` default)
+``VESSEL_SP_ENGAGE_RATIO``                Minimum ``own_power / mob_power`` at/above which an **armed** Synth engages instead of fleeing (1.0, clamp 0.2–5.0)
+``VESSEL_SP_WEAK_MOB_POWER``              Power floor below which a **disarmed** Synth still punches out a mob bare-handed instead of fleeing (6.0)
+``VESSEL_SP_NIGHT_SHELTER``               Enable the priority-6 night-shelter reflex — fully enclose (roofed bed → seal → dig-in) at night with hostiles near (``True`` default)
+``VESSEL_SP_SHELTER_DIST``                Distance (blocks) within which a hostile mob at night triggers the shelter reflex (16.0 — wider than ``VESSEL_SP_HOSTILE_DIST`` so the body walls in before a mob closes)
+``VESSEL_MORNING_EXIT_ENABLED``           Enable the priority-7 morning surface-exit reflex — if buried with no reachable base, dig a jumpable ``climb_staircase`` back to daylight at day with no open sky (``True`` default)
+``VESSEL_GOAL_DEBRIEF_ENABLED``           Enable the goal debrief — a slow structural postflight check that auto-completes a satisfied goal and arms a stall cue (``True`` default)
+``VESSEL_GOAL_DEBRIEF_USE_HISTORY``       Also confirm goal completion from the session's ``vessel_activity_log`` (place/mine/kill/craft) when it leaves no lasting inventory trace — structural id match, fail-safe (``True`` default)
+``VESSEL_GOAL_DEBRIEF_INTERVAL_SEC``      Seconds between goal-debrief checks (30, clamped 5–3600)
+``VESSEL_GOAL_DEBRIEF_STALL_TICKS``       Consecutive unchanged debrief checks before arming a will-beat stall cue (4, clamped 2–100)
+========================================  =============================================================================================================================================================================================
 
-.. note::
-
-   The Minecraft connector no longer has a dedicated ``MINECRAFT_BRIDGE_ENABLED``
-   switch. The bridge provisioner is gated by the Minecraft Vessel plugin's own
-   enable toggle (``PLUGIN_ENABLED__minecraft``) — enable/disable the
-   whole connector from its card in the WebUI Plugins tab.
-
-.. note::
-
-   The Mineflayer bridge is **not** started at boot. It launches automatically
-   the first time the connector connects (i.e. when Synth actually enters the
-   world) via ``BridgeProvisioner``, and stays up for the session. Set
-   ``MINECRAFT_BRIDGE_RUN_AT_START = True`` only to pre-warm the bridge before
-   the first session.
+The settings of a world (its server address, a skin...) are the extension's, declared in its
+manifest and set in its own settings page; the keys above are the ones every world follows.
 
 Minecraft
 ---------
 
-The bridge is a small Node.js process (Mineflayer) exposing a local HTTP API:
+Minecraft is an **extension** (``official/minecraft``, ``extensions/minecraft`` of the official
+plugins repository; it was a sub-plugin of this component, with its code in
+``plugins/rift_vessel/minecraft/`` and ``interface/minecraft_provisioner.py``; commit ``0182e501``; ``git log --diff-filter=D -- plugins/rift_vessel/minecraft/minecraft.py`` finds them). It provides the
+connector ``minecraft`` and drives a bot through a local `Mineflayer
+<https://github.com/PrismarineJS/mineflayer>`_ bridge, a small Node.js process the extension starts
+when she enters the world and ends when she leaves or the extension stops, exposing a local HTTP
+API (``/health``, ``/events``, ``/cmd``, ``/connect``, ``/disconnect``).
 
-* ``GET /health`` → ``{ok, connected, username, environment, mineflayer}``
-* ``GET /events`` → ``{events}`` (drains the event buffer)
-* ``POST /cmd`` ``{action, payload}`` — ``say``/``move``/``look``/``use``/``attack``/``follow``/``unfollow``/``respawn``/``status``/``skin`` plus the autonomous-play verbs ``goto``/``scan``/``mine``/``place``/``inventory``/``wander`` (``follow``/``goto``/``mine`` need ``mineflayer-pathfinder`` and ``minecraft-data``; without them the action fails gracefully; ``respawn`` calls Mineflayer ``bot.respawn()`` and is guarded to no-op when the bot is already alive). The ``worldSnapshot`` helper feeds ``get_world_state`` (entities, blocks, inventory, time).
-* ``POST /connect`` / ``POST /disconnect``
+**The framework comes with the extension, not with the image.** The manifest declares
+``[[requires.runtimes]] name = "node"`` and a lockfile; at install SyntH downloads the pinned
+official Node.js (see :doc:`plugin_platform/extension_runtime`, *Frameworks*), installs the
+bridge's packages from the lockfile, and removes both when nothing uses them. The extension finds
+Node through ``ctx.runtime("node")``. The old ``interface/node_runtime.py``, which fetched Node at
+the first use, is gone.
 
-``BridgeProvisioner`` manages its lifecycle as a **non-root** subprocess inside
-the same container (single-container), gated by the Minecraft Vessel plugin's
-enable toggle (``PLUGIN_ENABLED__minecraft``).
-The Docker image carries **no Node.js**. When the Vessel needs it and ``node`` is not on the
-PATH, ``interface/node_runtime.py`` downloads the pinned official build (version and SHA-256 in
-the source; Linux x64 and arm64) into the data volume (``<data>/node/``, ``/config/node`` in
-Docker) and uses it from then on; a download that does not match the pinned hash is refused.
-A Node.js already on the PATH is used as it is. On other platforms install Node yourself.
+**What the Vessel keeps.** Her goals (Goals API), her bases and the Ender Dragon questline
+(``bases.*`` and ``quests.*``, scope ``vessel / minecraft / <server>``, the same rows as before),
+the log of a visit, the Vessel's tunables (``vessel.settings``) and the consulting of
+minecraft.wiki (the connector only says what Minecraft is: a *world card*, and how it names an
+item) are all the Vessel's. The extension keeps what is Minecraft's alone: the Mineflayer bridge,
+the reflexes (survival, exploring, mining, crafting), how a base is built and what the quests are.
 
-The offline auth mode (``MC_AUTH=offline``) is used; real
-Microsoft/XBL auth and multiplayer sync are out of scope.
+**Settings** (the extension's own, in its manifest): ``MINECRAFT_SERVER_HOST`` / ``_PORT`` /
+``_VERSION``, ``MINECRAFT_BRIDGE_HOST`` / ``_PORT`` / ``_RUN_AT_START``,
+``MINECRAFT_BOT_USERNAME_OVERRIDE``, ``MINECRAFT_KNOWN_PLAYERS``, and the skin:
+``MINECRAFT_SKIN_URL`` (a direct link to a PNG that the server can open), ``MINECRAFT_SKIN_MODEL``
+and ``MINECRAFT_SKIN_COMMAND_TEMPLATES``. The skin upload (``MINECRAFT_SKIN_FILE``, served by
+the WebUI at ``/api/plugins/minecraft_vessel/skin.png``), its public base URL and the single
+command template were removed with the move; an existing installation's settings are carried
+over on the first start (see :doc:`plugin_platform/remaining_work`, *Settings of the old
+components*).
 
-Server setup (accepting non-Microsoft accounts)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The bot has no Microsoft or Mojang account, so the server must accept
-offline-mode logins **before** Synth can enter the world, and only then can a
-skin be applied. Configure the server as follows:
-
-* **``online-mode=false``** in ``server.properties`` (restart afterwards). With
-  ``online-mode=true`` the server rejects the bot's login. If the world sits
-  behind a proxy (Velocity or BungeeCord), set the same flag on the proxy too
-  (``online-mode`` in ``velocity.toml``, ``online_mode`` in BungeeCord's
-  ``config.yml``).
-* **``enforce-secure-profile=false``** on 1.19.1 and newer, since an offline
-  client has no signed profile key and the server may otherwise refuse it.
-* **Whitelist** (only if ``white-list=true``): add the bot's name with
-  ``/whitelist add <name>``. The name is ``MC_BOT_USERNAME`` / ``SYNTH_NAME``
-  (16 characters maximum, letters, digits and underscores only).
-* **Avoid password-login plugins** (AuthMe, LimboAuth and similar) unless they
-  exempt the bot. The bridge never sends ``/login`` or ``/register``, so the bot
-  would stay stuck at the login screen.
-
-Recommended server-side plugins:
-
-* **SkinsRestorer** (Paper, Spigot, Purpur, Velocity, BungeeCord) — the
-  recommended skin provider. It works on offline-mode servers and is supported
-  out of the box (see *Skin* below). Install it on the **backend** that the bot
-  joins.
-* **SkinRestorer** by Lionarius (Fabric, Forge, NeoForge, Quilt) — the mod
-  equivalent, for modded servers.
-* **LuckPerms** (optional) — if SkinsRestorer's ``/skin`` commands are ignored
-  for the bot, grant its name the SkinsRestorer permissions (or op it) here.
-  Plugins that are only needed for Bedrock clients (such as Floodgate) are not
-  required.
-
-Skin
-~~~~
-
-A real client-side skin upload is **not possible** for an offline-mode
-Mineflayer bot: the skin is not carried by the client, it is decided by the
-server (by username/UUID or a skin-management plugin). Mineflayer exposes only
-read-only skin data and cape/sleeve *visibility* toggles — never the texture.
-
-The supported path is a **server-side skin provider**. Two are supported out of
-the box: the classic `SkinsRestorer <https://skinsrestorer.net/>`_ Bukkit/Spigot
-plugin (``/skin url <url>``) and the `SkinRestorer
-<https://modrinth.com/mod/skinrestorer>`_ Fabric/Forge/NeoForge/Quilt mod by
-Lionarius (``/skin set web <model> "<url>"`` — the URL **must** be wrapped in
-double quotes). When one is present, the connector applies the skin
-automatically at spawn by running the relevant chat command (``_apply_skin`` in
-the connector, forwarded to the bridge ``skin`` action which calls ``bot.chat``).
-The skin texture is **uploaded directly** from the plugin card
-(``MINECRAFT_SKIN_FILE``, a file-upload exposed variable): SyntH stores the PNG
-and serves it at ``<base>/api/config/MINECRAFT_SKIN_FILE/file``, where ``<base>``
-is ``MINECRAFT_SKIN_PUBLIC_BASE_URL`` if set, otherwise auto-derived from the
-WebUI host — with a loopback host (``127.0.0.1``/``localhost``/``0.0.0.0``)
-replaced by the machine's primary LAN IP so a same-LAN server can reach it.
-
-Because different providers use different command syntaxes, the connector
-**tries every configured command in turn** at spawn — the server accepts the one
-it understands and silently ignores the rest, so it works without any keyword
-logic. Resolution order (first non-empty wins): the newline-separated list
-``MINECRAFT_SKIN_COMMAND_TEMPLATES`` → the legacy single key
-``MINECRAFT_SKIN_COMMAND_TEMPLATE`` → the built-in defaults, which cover **both**
-providers (``/skin set web {model} "{url}"`` then ``/skin url {url}``). Each
-template substitutes the served URL for ``{url}`` and ``MINECRAFT_SKIN_MODEL``
-for ``{model}``. **The MC server must be able to reach that URL** to fetch the
-texture — set ``MINECRAFT_SKIN_PUBLIC_BASE_URL`` when the server runs on another
-host. Applying the skin is best-effort: if ``MINECRAFT_SKIN_FILE`` is empty no
-command is sent, and a failed/ignored command never breaks the session.
-
-.. important::
-
-   **A server-side skin provider is required.** On an offline-mode server the
-   only working path to a custom skin is a plugin/mod such as `SkinsRestorer
-   <https://skinsrestorer.net/>`_ or the `SkinRestorer
-   <https://modrinth.com/mod/skinrestorer>`_ mod (or any provider that
-   understands a ``/skin``-style command) installed **on the Minecraft server**.
-   Without it every ``/skin …`` command is silently ignored — the client
-   (Mineflayer) cannot set the texture. The connector logs ``skin command sent:
-   …`` for each attempt even when no provider is present, so those log lines do
-   *not* confirm the skin was applied.
-
-   Also make sure the server can actually **reach** the skin URL: when
-   ``MINECRAFT_SKIN_PUBLIC_BASE_URL`` is empty the base auto-derives from the
-   WebUI host, substituting the machine's LAN IP for a loopback host — which
-   covers a same-LAN server automatically but still cannot be opened by a server
-   on a different network (a different subnet, a VPN-only peer, a public host).
-   In that case set it to the SyntH host's VPN/public IP and verify with
-   ``curl -I http://<synth-host-ip>:<port>/api/config/MINECRAFT_SKIN_FILE/file``
-   (must return ``200``), then reconnect the Vessel to re-run the skin command.
+Server setup, the skin providers, the supported versions and the troubleshooting are in the
+extension's ``guide.md``. Offline auth only; real Microsoft/XBL auth and multiplayer sync are out
+of scope. The commands ``/minecraft provision ...`` were removed: the bridge starts and stops with
+the visit.
 
 RetroXR
 -------
 
-``plugins/rift_vessel/retroxr/retroxr.py`` is the second connector, for the
-`RetroXR <https://github.com/RetroXR/RetroXR>`_ VR retro-gaming room. It inverts
-Minecraft's direction: there is no bridge to start. The RetroXR mod
-``xenu.synth_rift`` opens a WebSocket to ``/api/vessel/retroxr/ws`` (same token
-gate as the WebUI) when the player switches on the *Synthetic Heart Rift
-Summoner*, and that socket is the embodiment. ``plugins/rift_vessel/retroxr/api.py``
-does the handshake and calls ``VesselPlugin.connect_world("retroxr")``, so the
-session, recap and autonomy beats are the ones every world uses; leaving the
-socket calls ``disconnect_world``. The wire protocol is in
-``plugins/rift_vessel/retroxr/guide.md``.
+RetroXR is the second world, and the first that is an **extension** (``official/retroxr``,
+``extensions/retroxr`` of the official plugins repository; it was a sub-plugin of this
+component). It is the `RetroXR <https://github.com/RetroXR/RetroXR>`_ VR retro-gaming room, and
+it inverts Minecraft's direction: there is no bridge to start. The RetroXR mod
+``xenu.synth_rift`` opens a WebSocket to ``/x/official/retroxr/ws/rift`` (an extension's
+WebSocket route, behind the same token as the WebUI) when the player switches on the *Synthetic
+Heart Rift Summoner*, and that socket is the embodiment. The extension does the handshake and
+asks the Vessel to let her in (``vessel.enter``, see :doc:`plugin_platform/extension_runtime`),
+so the session, recap and autonomy beats are the ones every world uses; a ``bye`` from the mod
+calls ``vessel.leave``. A socket that merely drops is not a leave: the connector reports
+``is_connected = False`` and the Vessel keeps the session for ``VESSEL_DISCONNECT_GRACE_SEC``,
+so a ``hello`` with ``resume`` picks it up again. Her aims live in the Goals component through
+the Goals API (scope ``vessel / retroxr``, the one the old connector used), her voice goes
+through ``voice.synthesize`` / ``voice.play``, the player's recorded clips through
+``voice.transcribe``, and her body follows Karada as a transport (``karada.subscribe``). The
+wire protocol and the links to the mod are in the extension's ``guide.md``. The mod is a separate
+product (`mod.io <https://mod.io/g/retroxr/m/synthetic-heart-rift>`_, `source
+<https://github.com/XargonWan/Synthetic_Heart_RetroXR_MOD>`_): SyntH ships the adapter, the guide
+points to the mod, and neither installs the other.
 
 **The body never plays.** ``act`` refuses any verb outside the core set
 (``say move look use follow unfollow status combine``) and the RetroXR verbs
@@ -570,7 +476,8 @@ later does not appear in worlds that never heard of it. The connector receives
 ``act("combine", {...})`` and does what its world does (a Minecraft connector would
 map it to crafting). A connector can also give some core verbs a description of
 its own (``core_verb_descriptions``): RetroXR says that ``follow`` takes no target,
-where the generic text promises one.
+where the generic text promises one. A connector that is an extension reports both in
+its snapshot (``core_verbs``, ``core_verb_descriptions``).
 
 Embodiment assets
 ~~~~~~~~~~~~~~~~~
@@ -588,12 +495,11 @@ WebUI (Karada's global ``AnimationState``) is never touched by a world's body.
 Commands
 --------
 
-Two slash commands (trainer-only) drive the subsystem:
+The trainer-only slash command ``/vessel`` drives the subsystem:
 
 .. code-block:: text
 
     /vessel status
-    /minecraft provision start|stop|status|logs [n]
 
 Autonomous play
 ---------------
@@ -802,7 +708,7 @@ flee, and every combat reason dict carries ``own_power`` / ``mob_power`` /
 Before the power gate runs, ``_survival_threat`` calls
 ``apply_combat_strategy(ENVIRONMENT, target, extra)``; a non-``None`` result
 short-circuits the reflex with a mob-specific tactic. The **mechanism** is the
-world-agnostic core module ``plugins/rift_vessel/vessel_combat_strategy.py`` — it
+world-agnostic module ``synth_sdk/combat.py`` (shared with the extensions) — it
 mirrors ``core/vessel_registry.py``: a ``CombatStrategyRegistry`` keyed
 ``{world: {entity_id: strategy}}``, a module-level singleton
 ``combat_strategy_registry``, and the wrappers ``register_combat_strategy`` /
@@ -884,7 +790,7 @@ input, fail-safe autonomy gating, interval clamp/failsafe on both
 ``resolve_will_interval`` and ``resolve_motor_interval``, ``is_motor_enabled``)
 so it is fully unit-tested without a DB, bridge, or LLM
 (``tests/test_vessel_beat.py``); ``MinecraftConnector.motor_step``'s structural
-rules are unit-tested in ``tests/test_vessel_minecraft_motor.py``.
+rules are unit-tested with the extension (``extensions/minecraft/tests/test_motor.py``).
 
 **Generic self-awareness — the ``observe`` verb.** The world-agnostic core set
 gains an ``observe`` verb: a Fast-Lane, ``external_effects``-free action that
@@ -906,10 +812,8 @@ same store backs any game world, a general planner, or the Synth pursuing a
 personal life goal — every goal set is isolated by a three-part **scope tuple**
 (``scope`` / ``game`` / ``world``). Minecraft goals are pinned to
 ``scope="vessel"`` / ``game="minecraft"`` / ``world="none"``; a personal goal uses
-``scope="none"``. The Minecraft connector reaches the store through a thin
-compatibility shim (``plugins/rift_vessel/minecraft/goals.py``) that forwards
-every call with the Minecraft scope tuple pinned, so the historical
-``mc_goals.<fn>(...)`` call surface is unchanged.
+``scope="none"``. The Minecraft extension reaches the store through the Goals API
+(``ctx.goals``), which pins the scope tuple (``vessel`` / ``minecraft`` / the server).
 
 During a will beat Synth reads its situation (``observe`` / inventory / world
 state) and authors a goal in its own words via ``vessel_minecraft_set_goal``
@@ -968,7 +872,7 @@ builds a small, fully-enclosed hollow-cube shelter (walls + roof + floor + one
 door gap + interior torch + crafting table, optional bed) from a deterministic,
 inventory-aware layout — a *model/reference*, not a scripted quest (the
 spontaneity rule holds). The layout recipe is
-``plugins/rift_vessel/minecraft/base_spec.py::derive_base_layout(origin,
+``mc_base_spec.derive_base_layout(origin,
 inventory_counts)`` (pure, bounded, structural id-only, fail-open): it emits the
 shell **bottom-up — floor → walls → roof** so every cell has a solid neighbour
 already placed to click against (the roof, placed last, anchors onto the finished
@@ -991,62 +895,49 @@ strictly **reference**: it states how the world works, it never tells Synth what
 to do — the spontaneity rule (self-authored goals, no catalogue) is fully
 preserved.
 
-* **World-agnostic mechanism + per-game sources.** The KB *mechanism* lives in
-  the core module ``plugins/rift_vessel/knowledge_client.py``
-  (``knowledge_client``) — search, cache, summarise and web-fallback are all
-  world-agnostic and driven entirely by adapter-supplied descriptors. A world
-  declares its own knowledge source(s) via ``WikiSource`` descriptors returned
-  from the connector's ``get_knowledge_wiki_sources()`` hook
-  (``VesselConnectorBase`` returns ``[]`` by default). A ``WikiSource`` carries
-  only structural, game-specific data: ``name``, ``api_url`` (a MediaWiki
-  ``api.php`` endpoint, or ``""`` for a web-only world), ``page_url`` (page-link
-  prefix), ``user_agent``, ``game`` (name substituted into the default summary
-  prompt) and an optional full ``summary_prompt`` override. **No wiki endpoint
-  is hardcoded in core code** — ``knowledge_client.lookup(cache_dir, sources,
-  query, limit, *, cache_only=False)`` takes the sources as a parameter.
-* **Local-first precedence.** The lookup consults, in order: (1) the **local
-  cache** first — offline-safe and instant, and the only tier read when
-  ``cache_only`` is set; (2) each **per-game wiki** in declared order — every
-  matching page is fetched, summarised once, and cached; (3) a **generic web
-  search** as a last resort, *only when no declared wiki matched* — reusing
-  ``plugins/web_search/search_engine.py::collect_valid_results``, gated by
-  ``VESSEL_KNOWLEDGE_WEB_FALLBACK`` (default ``True``), with results summarised
-  and cached exactly like a wiki page. Every tier writes back to ``cache_dir``
-  keyed by a slug of the title
-  (``{title, url, raw_extract, summary, fetched_at}``), so a fact is fetched at
-  most once. Each note is ``{title, text, url}``. Matching is keyword-free and
-  structural: the ``query`` is whitespace-joined game tokens (a goal
-  ``target_name``, block/item ids) matched against page-title slugs.
-* **Minecraft source — the live wiki, not a curated file.** The Minecraft
-  adapter ships ``plugins/rift_vessel/minecraft/wiki_client.py``, a thin shim
-  that declares the Minecraft ``WikiSource`` (the **live**
-  `minecraft.wiki <https://minecraft.wiki>`_ MediaWiki API, no auth) and
-  delegates to the core client. There is **no** hand-written fact file.
-  ``MinecraftConnector.get_knowledge_wiki_sources()`` returns that descriptor and
-  the cache lives at ``plugins/rift_vessel/minecraft/wiki/cache/<slug>.json``.
-* **Lookup verb.** The connector exposes a Fast-Lane, ``external_effects``-free
-  ``lookup_knowledge`` verb (namespaced ``vessel_minecraft_lookup_knowledge``,
-  ``required_fields: ["query"]``, ``optional_fields: ["limit"]``,
-  ``security_level: "low"``). ``MinecraftConnector.lookup_knowledge(query,
-  limit=5, *, cache_only=False)`` delegates to ``wiki_client.lookup`` and returns
-  the notes as ``{title, text, url}``. It is fully fail-safe — offline or on any
-  error the client returns whatever it has cached (possibly empty) and never
-  raises — so a Fast-Lane beat can never break.
-* **Beat vs verb split.** The automatic will/motor-beat path
-  (``_resolve_knowledge``) calls the lookup with **``cache_only=True``**, so a
-  ``WorldState`` build never blocks on the network or the LLM — it serves only
-  already-cached pages. The **explicit** ``lookup_knowledge`` verb and the
-  goal-expansion Drone use the default live path (``cache_only=False``), which is
-  allowed to fetch and summarise. Config:
-  ``VESSEL_KNOWLEDGE_LIVE_FETCH`` (bool, default ``True`` — set ``False`` to
-  disable all network and stay cache-only everywhere),
-  ``VESSEL_KNOWLEDGE_WEB_FALLBACK`` (bool, default ``True`` — allow the generic
-  web-search fallback when no declared wiki matched; ``cache_only`` beats always
-  skip it), ``VESSEL_KNOWLEDGE_FETCH_TIMEOUT_SEC`` (int, default 4, clamp 1–30)
-  and ``VESSEL_KNOWLEDGE_SUMMARY_MAX_CHARS`` (int, default 600, clamp 120–4000).
-  The
-  KB is fully offline-testable with the live API and the LLM mocked
-  (``tests/test_vessel_knowledge.py``).
+* **The Vessel consults, the connector explains.** *(The design is evolving: see*
+  :doc:`plugin_platform/vessel_knowledge_design` *.)* The mechanism is
+  ``plugins/rift_vessel/knowledge_client.py`` (``consult``): the order of the sources, the
+  cache, distilling a page once with the Cortex, the network and its limits, and where a
+  note came from. A connector says what its world *is*, as data: ``describe_world()``
+  returns a ``WorldCard`` (the game and its version, the kinds of thing in it, the
+  ``sources`` to consult and a line of ``style``); a ``Subject`` (``{name, kind, id?,
+  origin?}``) names a thing; ``subject_terms(subject)`` says how the world titles it; and
+  ``inspect(subject)`` is what the game itself says live (the only source for a mod).
+  **No wiki, game id or kind is hardcoded in the Vessel.**
+* **Sources and their order.** ``consult`` tries, until there are enough notes: (1) the
+  **cache** (offline-safe and instant, keyed by connector and game version, and the only
+  tier read when ``cache_only`` is set); (2) ``world``, the game itself; (3) ``notes``,
+  curated notes carried in the card (matched on tags and title, never on meaning);
+  (4) each ``mediawiki`` source in declared order (every page fetched, distilled once,
+  cached); (5) ``web_search`` as a last resort (the project's web search, gated by
+  ``VESSEL_KNOWLEDGE_WEB_FALLBACK``). Each note is ``{title, text, url, source}`` and
+  says whether it came from the game, the notes, a wiki or the web. Matching is
+  structural and the whole thing is fail-safe: offline or on any error it returns what is
+  cached and never raises.
+* **What an extension may reach.** A connector that lives in an extension reaches only the
+  hosts its manifest declares in ``permissions.network`` (https), and a source naming any
+  other host is ignored; the network and the model stay the Vessel's.
+* **Minecraft source — the live wiki.** ``WORLD_CARD`` in the Minecraft
+  extension's ``connector.py`` declares the **live**
+  `minecraft.wiki <https://minecraft.wiki>`_ (``mediawiki``, no auth) and the web; the
+  connector keeps only how Minecraft titles its things (``subject_terms``: ``oak_log`` is
+  the page "Oak Log"). The cache lives under ``<data>/vessel_knowledge/<connector>/<version>/``.
+* **Lookup verb.** ``lookup_knowledge`` is the Vessel's own core verb (namespaced
+  ``vessel_<world>_lookup_knowledge``, ``required_fields: ["query"]``, ``optional_fields:
+  ["kind", "limit"]``, ``security_level: "low"``), offered to a world whose card has
+  sources and never forwarded to the connector. It is live (the network, the game and the
+  model).
+* **Beat vs verb split.** The automatic will/motor-beat path never consults live: the
+  connector names the relevant subjects in ``WorldState.extra["subjects"]`` and the Vessel
+  fills ``extra["knowledge"]`` from the **cache only**, so a ``WorldState`` build never
+  blocks on the network or the LLM. The **explicit** verb and the goal-expansion Drone use
+  the live path. Config: ``VESSEL_KNOWLEDGE_LIVE_FETCH`` (bool, default ``True`` — set
+  ``False`` to disable all network and stay cache-only everywhere),
+  ``VESSEL_KNOWLEDGE_WEB_FALLBACK`` (bool, default ``True``),
+  ``VESSEL_KNOWLEDGE_FETCH_TIMEOUT_SEC`` (int, default 4, clamp 1–30) and
+  ``VESSEL_KNOWLEDGE_SUMMARY_MAX_CHARS`` (int, default 600, clamp 120–4000). It is fully
+  offline-testable with the live API and the LLM mocked (``tests/test_vessel_knowledge.py``).
 * **Prompt injection.** When a beat's ``WorldState.extra["knowledge"]`` is
   populated, ``core/vessel_beat.py::_fmt_knowledge`` renders it into both the
   will and the action prompts as a bulleted **"Game knowledge"** block, headed
@@ -1077,19 +968,17 @@ The Rift Vessel follows the same **core + attachable sub-plugins** shape as
 G.R.I.L.L.O.: the ``vessel_plugin`` *core* owns the generic ``vessel_*``
 actions and the **global** settings (``ACTIVE_VESSEL``, ``VESSEL_SETTINGS``,
 ``VESSEL_SESSION_COOLDOWN_SEC``), while each world ships as its own attachable
-sub-plugin under ``plugins/rift_vessel/<world>/``. A world sub-plugin gets its
+sub-plugin (today: an extension). A world sub-plugin gets its
 own WebUI banner, ``icon.<ext>``, ``guide.md``, and a **separate config
 namespace** so its world-specific options are not conflated with the global
-Rift Vessel entity. The Minecraft connector lives in
-``plugins/rift_vessel/minecraft/minecraft.py`` and ships **both**:
+Rift Vessel entity.
 
-* a ``CONNECTOR_CLASS`` (``MinecraftConnector``) that self-registers on
-  ``VESSEL_REGISTRY`` — the actual world driver; and
-* a ``PLUGIN_CLASS`` (``MinecraftVesselPlugin``) — a thin, action-less
-  ``PluginBase`` that surfaces Minecraft as a first-class, separately
-  toggleable WebUI entity and owns the Minecraft-specific config keys under the
-  ``minecraft_vessel`` component (``MINECRAFT_BRIDGE_*``, ``MINECRAFT_SERVER_*``,
-  ``MINECRAFT_BOT_USERNAME_OVERRIDE``, ``MINECRAFT_SKIN_*``).
+.. note::
+
+   That is the shape the first worlds had. Every world now ships as an **extension**
+   (``official/minecraft``, ``official/retroxr``): the manifest provides the connector, the
+   settings live in the extension, and the card is the extension's. See *Minecraft* and
+   *RetroXR* above.
 
 Skills and cross-world reuse
 ----------------------------
@@ -1112,14 +1001,14 @@ Three things are easy to confuse and must be kept apart:
   claim a base, follow a questline, look up the rules.
 * A **verb** is how a skill is exposed to cognition (``vessel_<world>_<verb>``).
 * **World content** is everything that belongs to one game: its item and entity
-  ids, recipes, maps, questline, wiki sources, special-creature tactics.
+  ids, recipes, maps, questline, the sources of its world card, special-creature tactics.
 
 The skill (mechanism plus a neutral verb contract) is what gets reused. The
 content is what each adapter supplies. The existing generic stores follow
 exactly this split: ``vessel_quests.py``, ``vessel_bases.py``,
-``vessel_combat_strategy.py`` and ``knowledge_client.py`` hold the mechanism in
+``synth_sdk/combat.py`` and ``knowledge_client.py`` hold the mechanism in
 the Vessel layer, while each adapter registers its own questline, base shape,
-creature tactics and ``WikiSource``.
+creature tactics and world card.
 
 Worked examples
 ~~~~~~~~~~~~~~~
@@ -1209,7 +1098,7 @@ Checklist for a new adapter
    ``enter_car``.
 4. **Keep content out of the mechanism.** Ids, recipes, maps, questlines and
    wiki sources are supplied by the adapter, like quests, bases, combat
-   strategies and ``WikiSource``.
+   strategies and world card.
 5. **Stay structural.** Never encode a skill with keyword or display-name
    matching; use ids and state the connector reports.
 6. **Respect the spontaneity rule.** Skills are affordances. They are never a
@@ -1230,50 +1119,40 @@ Anti-patterns
 * Treating "GTA is almost free" as "GTA needs no adapter work".
 
 Extending — new worlds
----------------------
+----------------------
 
-To add a world, create ``plugins/rift_vessel/<world>/<world>.py``. Provide a
-connector (world driver) and — to give the world its own WebUI banner and
-config namespace — a thin attachable sub-plugin:
+To add a world, write an **extension** (see :doc:`plugin_platform/extension_developer_guide`) that
+declares the connector in its manifest and serves it with the SDK; ``extensions/retroxr`` (a socket
+the game opens) and ``extensions/minecraft`` (a bot driven through a local bridge) are the two
+examples:
+
+.. code-block:: toml
+
+    [[provides.vessels]]
+    name = "myworld"
+    label = "My World"
+    capabilities = ["movement", "chat", "perception"]
+
+    [permissions]
+    capabilities = ["vessel.connector", "goals.manage"]   # and bases.manage, quests.manage...
 
 .. code-block:: python
 
-    from core.core_initializer import register_plugin
-    from core.plugin_base import PluginBase
-    from core.vessel_registry import register_vessel_connector
+    from synth_sdk.vessel import ActionResult, VesselConnector
 
-    class MyWorldConnector(VesselConnectorBase):
-        display_name = "My World"
-        ...
+    class MyWorldConnector(VesselConnector):
+        async def connect(self, settings, emit): ...
+        async def disconnect(self): ...
+        async def act(self, action, payload): ...
 
-    CONNECTOR_CLASS = MyWorldConnector
-    register_vessel_connector(
-        "myworld", __name__,
-        capabilities={"chat": True, "movement": True},
-        label="My World",
-    )
+    async def main(ctx):
+        ctx.vessels.serve("myworld", MyWorldConnector())
+        await ctx.stopping.wait()
 
-    class MyWorldVesselPlugin(PluginBase):
-        display_name = "My World Vessel"
-
-        def __init__(self) -> None:
-            super().__init__()
-            # register world-specific config under component="myworld_vessel"
-            register_plugin("myworld_vessel", self)
-
-        def get_metadata(self) -> dict:
-            return {
-                "name": "myworld_vessel",
-                "display_name": "My World Vessel",
-                "category": "Vessels",
-                "icon": "icon.svg",
-                "guide": "guide.md",
-            }
-
-        def get_supported_actions(self) -> dict:
-            return {}  # generic vessel_* actions live in the core plugin
-
-    PLUGIN_CLASS = MyWorldVesselPlugin
+The Vessel keeps what is not the world's: sessions and the recap, goals, bases and quests
+(``ctx.goals``, ``ctx.bases``, ``ctx.quests``), the log of a visit, the consulting of what the
+world knows (the connector only says what its world is) and her body. A framework the world
+needs (Node, for a bridge) is declared in ``[[requires.runtimes]]`` and fetched by the Core.
 
 The connector automatically inherits the Vessel's world-agnostic **core set**
 of verbs (``say``, ``move``, ``look``, ``observe``, ``use``, ``attack``,
@@ -1286,7 +1165,7 @@ exposure* below). To add **world-specific** verbs (e.g. Minecraft
 
 .. code-block:: python
 
-    class MyWorldConnector(VesselConnectorBase):
+    class MyWorldConnector(VesselConnector):
         def get_world_actions(self) -> dict:
             return {
                 "cast_spell": {
@@ -1299,14 +1178,13 @@ exposure* below). To add **world-specific** verbs (e.g. Minecraft
             }
 
 The returned mapping is keyed by the bare verb (same schema shape as a plugin's
-``get_supported_actions``, minus ``external_effects``); the core plugin
+``get_supported_actions``, minus ``external_effects``); the core component
 namespaces each key under ``vessel_<world>_`` and dispatches it back to your
 connector's ``act(verb, payload)``.
 
-The connector is imported so it self-registers on ``VESSEL_REGISTRY``; the
-``PLUGIN_CLASS`` makes the world appear as its own banner. Removing any
-connector, sub-plugin, the core plugin, or the interface must never break the
-rest of the system (SyntH golden rule).
+The Core registers the connector when the extension starts and drops it when it stops; the
+extension's card is the world's banner. Removing any extension, the core component, or the
+interface must never break the rest of the system (SyntH golden rule).
 
 Connection-driven action exposure
 ----------------------------------
@@ -1348,5 +1226,5 @@ Because a world (e.g. Minecraft) can be enabled while the Vessel *core*
 connect — the classic WebUI **Plugins** tab shows an **orange** status dot on
 any ``Vessels``-category world sub-plugin whose LED would otherwise be green
 when ``vessel_plugin`` is not loaded. The tooltip explains that the world cannot
-connect until the Rift Vessel plugin is enabled. Enabling the core plugin
+connect until the Rift Vessel plugin is enabled. Enabling the core component
 restores the normal green/grey LED.

@@ -19,7 +19,6 @@ ENV_READS_ALLOWED: dict[str, int] = {
     "soul_plugin/soul_plugin.py": 1,
     "event_plugin/event_plugin.py": 5,
     "agent_plugin/agent_plugin.py": 1,
-    "rift_vessel/minecraft/minecraft.py": 1,
 }
 AIOMYSQL_IMPORT_ALLOWED = {
     "ai_diary/ai_diary.py",

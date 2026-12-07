@@ -54,6 +54,14 @@ class Component:
     #: Shipped in the image (installed by the first-start defaults). Others are fetched
     #: from a repository, and only for a component that was configured and on.
     default_package: bool = True
+    #: For a component with no setting of its own (a game world, which connects *to* the synth):
+    #: it counts as used when a chat history exists under this interface path (the Vessel
+    #: writes one per world it visited).
+    history_prefix: str = ""
+    #: Old key -> the value the old component shipped with, for a component judged by its history:
+    #: a key the operator changed (a stored value other than its default) counts as use too, so a
+    #: world she was pointed at but never entered still brings its adapter.
+    defaults: Mapping[str, str] = field(default_factory=dict)
 
 
 COMPONENTS: tuple[Component, ...] = (
@@ -212,6 +220,42 @@ COMPONENTS: tuple[Component, ...] = (
         # No mandatory setting: the server ran on its defaults unless it was switched off.
         enabled_keys=("OLLAMA_SERVER_ENABLED", "INTERFACE_ENABLED__ollama_serve"),
     ),
+    # RetroXR connects to the synth and has no setting of its own: if she ever visited a room,
+    # the Vessel wrote a chat history under ``vessel/retroxr``, and the adapter is fetched.
+    Component(
+        "official/retroxr",
+        {},
+        default_package=False,
+        history_prefix="vessel/retroxr",
+    ),
+    # Minecraft was a Rift Vessel sub-plugin. It has settings (a server address) and a history
+    # (``vessel/minecraft``): either one says she used it. Skin upload (``MINECRAFT_SKIN_FILE``)
+    # and its public base URL are gone; the skin is a web address now.
+    Component(
+        "official/minecraft",
+        {
+            "MINECRAFT_SERVER_HOST": "MINECRAFT_SERVER_HOST",
+            "MINECRAFT_SERVER_PORT": "MINECRAFT_SERVER_PORT",
+            "MINECRAFT_SERVER_VERSION": "MINECRAFT_SERVER_VERSION",
+            "MINECRAFT_BRIDGE_HOST": "MINECRAFT_BRIDGE_HOST",
+            "MINECRAFT_BRIDGE_PORT": "MINECRAFT_BRIDGE_PORT",
+            "MINECRAFT_BRIDGE_RUN_AT_START": "MINECRAFT_BRIDGE_RUN_AT_START",
+            "MINECRAFT_BOT_USERNAME_OVERRIDE": "MINECRAFT_BOT_USERNAME_OVERRIDE",
+            "MINECRAFT_KNOWN_PLAYERS": "MINECRAFT_KNOWN_PLAYERS",
+            "MINECRAFT_SKIN_URL": "MINECRAFT_SKIN_URL",
+            "MINECRAFT_SKIN_MODEL": "MINECRAFT_SKIN_MODEL",
+            "MINECRAFT_SKIN_COMMAND_TEMPLATES": "MINECRAFT_SKIN_COMMAND_TEMPLATES",
+        },
+        enabled_keys=("PLUGIN_ENABLED__minecraft",),
+        default_package=False,
+        history_prefix="vessel/minecraft",
+        defaults={
+            "MINECRAFT_SERVER_HOST": "127.0.0.1",
+            "MINECRAFT_SERVER_PORT": "44383",
+            "MINECRAFT_SERVER_VERSION": "",
+            "MINECRAFT_SKIN_URL": "",
+        },
+    ),
 )
 
 
@@ -246,8 +290,11 @@ def _has(value: str | None) -> bool:
     return value is not None and value.strip() != ""
 
 
-def decide(component: Component, rows: Mapping[str, str]) -> Decision:
-    """What to do for one old component, given the old config rows."""
+def decide(
+    component: Component, rows: Mapping[str, str], used_history: bool = False
+) -> Decision:
+    """What to do for one old component, given the old config rows (and, for a component
+    judged by its history, whether it has one)."""
     decision = Decision(component.extension_id)
     off = any(
         (rows.get(key) or "").strip().lower() in FALSE_WORDS
@@ -262,6 +309,15 @@ def decide(component: Component, rows: Mapping[str, str]) -> Decision:
         not in component.unset_values.get(key, ())
         for key in component.required
     )
+    changed = any(
+        _has(rows.get(key)) and (rows.get(key) or "").strip() != str(default)
+        for key, default in component.defaults.items()
+    )
+    if component.history_prefix and not used_history and not changed:
+        decision.reason = (
+            "it was never visited (no chat history of it) nor set up: not fetched"
+        )
+        return decision
     if not configured:
         decision.reason = "its mandatory settings were never filled in: it never worked"
         return decision
@@ -291,6 +347,10 @@ class LegacyPort(Protocol):
 
     def set_enabled(self, extension_id: str, enabled: bool) -> None: ...
 
+    async def has_history(self, prefix: str) -> bool:
+        """Whether a chat history exists under the interface path ``prefix``."""
+        ...
+
     async def copy_setting(self, extension_id: str, key: str, value: str) -> bool:
         """Set the extension's ``key`` unless it already holds a non-default value.
         Returns whether it was written."""
@@ -317,7 +377,13 @@ async def migrate(
     """Apply :func:`decide` for every component. Never raises for one component."""
     report = Report()
     for component in components:
-        decision = decide(component, rows)
+        used_history = False
+        if component.history_prefix:
+            try:
+                used_history = await port.has_history(component.history_prefix)
+            except Exception as exc:  # noqa: BLE001 - no answer is "no sign of use"
+                report.add(f"{component.extension_id}: history not readable ({exc})")
+        decision = decide(component, rows, used_history)
         ext = decision.extension_id
         if not decision.migrate:
             report.add(f"{ext}: nothing to carry over ({decision.reason})")

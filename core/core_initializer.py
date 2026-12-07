@@ -64,6 +64,27 @@ class ComponentInfo:
 # answers the /block commands from it: it is Core, not an extension.
 CORE_PLUGIN_SHORT_NAMES: frozenset[str] = frozenset({"message_plugin", "blocklist"})
 
+# Plugins a plugin cannot run without, declared by the plugin itself from its own module
+# (``register_plugin_requirements("vessel_plugin", "goals")``): the Core knows no plugin by
+# name here. Unlike ``depends_on`` (advisory: the plugin degrades), a requirement is
+# enforced: a plugin whose requirement is switched off is not loaded and cannot be switched
+# on until the operator also switches the requirement on, and a requirement cannot be
+# switched off while a plugin that needs it is on.
+_PLUGIN_REQUIREMENTS: dict[str, tuple[str, ...]] = {}
+
+
+def register_plugin_requirements(plugin_short_name: str, *required: str) -> None:
+    """Declare the plugins ``plugin_short_name`` cannot run without."""
+    names = tuple(dict.fromkeys(n for n in required if n and n != plugin_short_name))
+    if names:
+        _PLUGIN_REQUIREMENTS[plugin_short_name] = names
+
+
+def required_plugins(plugin_short_name: str) -> tuple[str, ...]:
+    """The plugins ``plugin_short_name`` declared it cannot run without."""
+    return _PLUGIN_REQUIREMENTS.get(plugin_short_name, ())
+
+
 # Curated set of interfaces that must never be disabled at runtime. Every I/O
 # adapter (Matrix, OpenAI API) is safely toggle-able. The
 # WebUI is protected because it is the very surface used to manage toggles —
@@ -658,82 +679,6 @@ class CoreInitializer:
                     component="vessel_plugin",
                     advanced=True,
                 )
-                # Minecraft-specific keys (owned by the attachable minecraft_vessel
-                # sub-plugin). Registered under its own component so the WebUI shows
-                # them as a distinct entity from the global Rift Vessel.
-                _cfg_reg.get_var(
-                    "MINECRAFT_BRIDGE_RUN_AT_START",  # opt-in boot override
-                    False,
-                    value_type=bool,
-                    label="Minecraft Bridge Autostart",
-                    description=(
-                        "Optional: start the Minecraft bridge at boot. By "
-                        "default the bridge is started on demand, only when "
-                        "Synth actually enters the world."
-                    ),
-                    group="plugins",
-                    component="minecraft_vessel",
-                    advanced=True,
-                )
-                _cfg_reg.get_var(
-                    "MINECRAFT_BRIDGE_HOST",
-                    "127.0.0.1",
-                    value_type=str,
-                    label="Minecraft Bridge Host",
-                    description=(
-                        "Host the local Mineflayer bridge listens on for HTTP commands."
-                    ),
-                    group="plugins",
-                    component="minecraft_vessel",
-                    advanced=True,
-                )
-                _cfg_reg.get_var(
-                    "MINECRAFT_BRIDGE_PORT",
-                    8137,
-                    value_type=int,
-                    label="Minecraft Bridge Port",
-                    description=(
-                        "TCP port the local Mineflayer bridge listens on for "
-                        "HTTP commands."
-                    ),
-                    group="plugins",
-                    component="minecraft_vessel",
-                    advanced=True,
-                )
-                _cfg_reg.get_var(
-                    "MINECRAFT_SERVER_HOST",
-                    "127.0.0.1",
-                    value_type=str,
-                    label="Minecraft Server Host",
-                    description=(
-                        "Hostname or IP of the Minecraft server the bot connects to."
-                    ),
-                    group="plugins",
-                    component="minecraft_vessel",
-                )
-                _cfg_reg.get_var(
-                    "MINECRAFT_SERVER_PORT",
-                    44383,
-                    value_type=int,
-                    label="Minecraft Server Port",
-                    description="TCP port of the Minecraft server the bot connects to.",
-                    group="plugins",
-                    component="minecraft_vessel",
-                )
-                _cfg_reg.get_var(
-                    "MINECRAFT_BOT_USERNAME_OVERRIDE",
-                    "",
-                    value_type=str,
-                    label="Minecraft Bot Username Override",
-                    description=(
-                        "Optional in-world username for the Minecraft bot. "
-                        "Leave empty to use Synth's configured name "
-                        "(SYNTH_NAME)."
-                    ),
-                    group="plugins",
-                    component="minecraft_vessel",
-                    advanced=True,
-                )
                 log_debug(
                     "[core_initializer] Eagerly registered Rift Vessel config keys"
                 )
@@ -1313,6 +1258,35 @@ class CoreInitializer:
                     continue
 
                 if not hasattr(module, "PLUGIN_CLASS"):
+                    continue
+
+                switched_off = [
+                    name
+                    for name in required_plugins(plugin_short_name)
+                    if not self._is_plugin_enabled(name)
+                ]
+                if switched_off:
+                    self.track_component(
+                        plugin_short_name,
+                        "plugin",
+                        ComponentStatus.SKIPPED,
+                        details=(
+                            "Needs "
+                            + ", ".join(switched_off)
+                            + ", which is switched off"
+                        ),
+                    )
+                    info = self.components.get(plugin_short_name)
+                    if info is not None:
+                        info.module_name = module_name
+                        info.dir_path = str(py_file.parent)
+                        info.category = derive_plugin_category(
+                            module_name, str(py_file.parent)
+                        )
+                    log_warning(
+                        f"[core_initializer] Plugin '{plugin_short_name}' needs "
+                        f"{switched_off}, which is switched off; not loading it"
+                    )
                     continue
 
                 plugin_class = getattr(module, "PLUGIN_CLASS")
@@ -2076,13 +2050,13 @@ class CoreInitializer:
 
     @staticmethod
     def is_core_plugin(plugin_short_name: str) -> bool:
-        """Return True for curated core plugins that cannot be disabled."""
+        """Return True for curated core components that cannot be disabled."""
         return plugin_short_name in CORE_PLUGIN_SHORT_NAMES
 
     def _is_plugin_enabled(self, plugin_short_name: str) -> bool:
         """Return the persistent enabled state for a plugin (default: True).
 
-        Core plugins are always enabled. The value is read from the config
+        core components are always enabled. The value is read from the config
         registry so a WebUI toggle survives restarts.
         """
         if self.is_core_plugin(plugin_short_name):
@@ -2148,6 +2122,19 @@ class CoreInitializer:
                 "ok": False,
                 "error": "core_plugin_cannot_be_disabled",
                 "name": plugin_short_name,
+            }
+
+        needed_by = self.plugins_needing(plugin_short_name)
+        if needed_by:
+            return {
+                "ok": False,
+                "error": "required_by_plugins",
+                "name": plugin_short_name,
+                "required_by": needed_by,
+                "message": (
+                    f"{plugin_short_name} is needed by {', '.join(needed_by)}: "
+                    "switch that off first."
+                ),
             }
 
         instance = PLUGIN_REGISTRY.get(plugin_short_name)
@@ -2229,14 +2216,61 @@ class CoreInitializer:
         await self._record_toggle_event(plugin_short_name, "plugin", False)
         return {"ok": True, "name": plugin_short_name, "enabled": False}
 
-    async def enable_plugin(self, plugin_short_name: str) -> Dict[str, Any]:
+    def plugins_needing(self, plugin_short_name: str) -> list[str]:
+        """The plugins now loaded that declared they cannot run without ``plugin_short_name``."""
+        return sorted(
+            dependent
+            for dependent, needs in _PLUGIN_REQUIREMENTS.items()
+            if plugin_short_name in needs and dependent in PLUGIN_REGISTRY
+        )
+
+    async def enable_plugin(
+        self, plugin_short_name: str, *, with_requirements: bool = False
+    ) -> Dict[str, Any]:
         """Re-enable a previously disabled plugin at runtime (no restart).
 
         The plugin module is (re)imported, instantiated and registered exactly
         as during startup. The persistent flag is updated so the change sticks.
+
+        A plugin that declared requirements is not switched on while one of them is off:
+        the answer names them (``error: requires_plugins``) so the operator can be asked,
+        and ``with_requirements=True`` switches them on first.
         """
         info = self.components.get(plugin_short_name)
         module_name = getattr(info, "module_name", "") if info else ""
+
+        if module_name:
+            try:
+                # Importing the module is what registers its requirements.
+                importlib.import_module(module_name)
+            except Exception as exc:
+                log_debug(f"[core_initializer] could not import {module_name}: {exc}")
+        off = [
+            name
+            for name in required_plugins(plugin_short_name)
+            if name not in PLUGIN_REGISTRY
+        ]
+        if off and not with_requirements:
+            return {
+                "ok": False,
+                "error": "requires_plugins",
+                "name": plugin_short_name,
+                "requires": off,
+                "message": (
+                    f"{plugin_short_name} needs {', '.join(off)}, which is switched off. "
+                    "Switch it on too?"
+                ),
+            }
+        for name in off:
+            result = await self.enable_plugin(name)
+            if not result.get("ok"):
+                return {
+                    "ok": False,
+                    "error": "requirement_failed",
+                    "name": plugin_short_name,
+                    "requires": off,
+                    "message": f"{name} could not be switched on: {result.get('error')}",
+                }
 
         # Persist enabled first so any re-load path honours it.
         try:

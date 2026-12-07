@@ -67,9 +67,6 @@ def _make_plugin(monkeypatch: pytest.MonkeyPatch) -> VesselPlugin:
     """Build a VesselPlugin without touching config/DB or importing connectors."""
     monkeypatch.setattr(VesselPlugin, "refresh_config", lambda self: None)
     monkeypatch.setattr(
-        VesselPlugin, "_import_builtin_connectors", staticmethod(lambda: None)
-    )
-    monkeypatch.setattr(
         "plugins.rift_vessel.vessel_plugin.register_plugin",
         lambda name, inst: None,
     )

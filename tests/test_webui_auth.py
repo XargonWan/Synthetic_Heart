@@ -88,7 +88,6 @@ def test_bearer_requests_skip_origin_check(client: TestClient) -> None:
 def test_public_paths_stay_reachable(client: TestClient) -> None:
     assert client.get("/login").status_code == 200
     assert client.get("/health").status_code != 401
-    assert client.get("/api/plugins/minecraft_vessel/skin.png").status_code != 401
 
 
 def test_websocket_requires_credentials(client: TestClient) -> None:

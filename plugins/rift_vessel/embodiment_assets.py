@@ -85,7 +85,9 @@ def _clips_in(folder: Path, skins_root: Path) -> List[Dict[str, Any]]:
         )
     else:
         files = sorted(
-            p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in _ANIM_SUFFIXES
+            p
+            for p in folder.rglob("*")
+            if p.is_file() and p.suffix.lower() in _ANIM_SUFFIXES
         )
     return [_clip_entry(p, skins_root) for p in files]
 
@@ -94,12 +96,18 @@ def _nested_folders(base: Path, name: str) -> List[Path]:
     """``animations/<state>/<name>/``: a sub-animation filed under a state (``walk/turn_left``), one level deep."""
     if not base.is_dir():
         return []
-    return [p / name for p in sorted(base.iterdir()) if p.is_dir() and p.name != VESSEL_NAMESPACE and (p / name).is_dir()]
+    return [
+        p / name
+        for p in sorted(base.iterdir())
+        if p.is_dir() and p.name != VESSEL_NAMESPACE and (p / name).is_dir()
+    ]
 
 
 def _safe_name(name: str) -> bool:
     """A bare folder name: no separators, no dots-only, nothing that climbs out."""
-    return bool(name) and name not in (".", "..") and "/" not in name and "\\" not in name
+    return (
+        bool(name) and name not in (".", "..") and "/" not in name and "\\" not in name
+    )
 
 
 def _loose_clips(base: Path, name: str, skins_root: Path) -> List[Dict[str, Any]]:
@@ -131,16 +139,28 @@ def resolve_animation(
                 return {
                     "name": name,
                     "skin": skin_name,
-                    "namespace": VESSEL_NAMESPACE if folder.parent.name == VESSEL_NAMESPACE else "state",
+                    "namespace": VESSEL_NAMESPACE
+                    if folder.parent.name == VESSEL_NAMESPACE
+                    else "state",
                     "clips": clips,
                 }
         for folder in _nested_folders(base, name):
             clips = _clips_in(folder, skins_root)
             if clips:
-                return {"name": name, "skin": skin_name, "namespace": "nested", "clips": clips}
+                return {
+                    "name": name,
+                    "skin": skin_name,
+                    "namespace": "nested",
+                    "clips": clips,
+                }
         loose = _loose_clips(base, name, skins_root)
         if loose:
-            return {"name": name, "skin": skin_name, "namespace": "loose", "clips": loose}
+            return {
+                "name": name,
+                "skin": skin_name,
+                "namespace": "loose",
+                "clips": loose,
+            }
     return None
 
 
@@ -155,9 +175,13 @@ async def describe_assets(
         from core.animation_handler import get_karada_state_server
 
         full = await get_karada_state_server().get_full_state()
-        vrm = full.get("vrm_model") or {}
+        vrm = full.get("avatar_model") or {}
         if vrm.get("url"):
-            model = {"name": vrm.get("name"), "url": vrm.get("url"), "hash": vrm.get("hash")}
+            model = {
+                "name": vrm.get("name"),
+                "url": vrm.get("url"),
+                "hash": vrm.get("hash"),
+            }
             skin = _skin_from_model_url(vrm.get("url")) or skin
     except Exception as exc:
         log_debug(f"[embodiment_assets] Karada state unavailable: {exc}")
@@ -165,7 +189,11 @@ async def describe_assets(
     if not model:
         candidate = skins_root / skin / "model.vrm"
         if candidate.is_file():
-            model = {"name": candidate.name, "url": _url_for(candidate, skins_root), "hash": None}
+            model = {
+                "name": candidate.name,
+                "url": _url_for(candidate, skins_root),
+                "hash": None,
+            }
 
     animations: Dict[str, Any] = {}
     missing: List[str] = []
@@ -185,7 +213,9 @@ async def describe_assets(
     if persona_file.is_file():
         persona = {"url": _url_for(persona_file, skins_root)}
     else:
-        log_debug(f"[embodiment_assets] skin {skin!r} has no persona.json: her face map is unknown")
+        log_debug(
+            f"[embodiment_assets] skin {skin!r} has no persona.json: her face map is unknown"
+        )
 
     return {
         "skin": skin,

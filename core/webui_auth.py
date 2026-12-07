@@ -42,14 +42,12 @@ COOKIE_NAME = "synth_webui_session"
 COOKIE_MAX_AGE = 30 * 24 * 3600
 TOKEN_FILE_NAME = ".webui_token"
 
-# Reachable without credentials. The Minecraft skin PNG is fetched server-side
-# by SkinRestorer/SkinsRestorer, which cannot log in.
+# Reachable without credentials.
 PUBLIC_PATHS = frozenset(
     {
         "/login",
         "/logout",
         "/health",
-        "/api/plugins/minecraft_vessel/skin.png",
     }
 )
 

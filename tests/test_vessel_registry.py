@@ -19,7 +19,7 @@ def test_register_and_query_connector() -> None:
     reg = VesselRegistry()
     reg.register_connector(
         "minecraft",
-        "plugins.rift_vessel.minecraft.minecraft",
+        "extension.fake_world",
         capabilities={"movement": True, "chat": True},
         label="Minecraft (Mineflayer)",
     )

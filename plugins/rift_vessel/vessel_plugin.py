@@ -46,16 +46,25 @@ from typing import Any
 
 from core.ai_plugin_base import AIPluginBase
 from core.config_manager import config_registry
-from core.core_initializer import register_plugin
+from core.core_initializer import register_plugin, register_plugin_requirements
 from core.logging_utils import log_debug, log_error, log_info, log_warning
 from core.vessel_registry import VESSEL_REGISTRY
 from plugins.rift_vessel.vessel_base import VesselActionResult, WorldState
+from synth_sdk import exploration as _exploration
 from plugins.rift_vessel.vessel_whitelist import (
     DEFAULT_RECON_WHITELIST as _DEFAULT_RECON_WHITELIST,
 )
 from plugins.rift_vessel.vessel_whitelist import (
     DEFAULT_WHITELIST as _DEFAULT_ACTION_WHITELIST,
 )
+
+# The exploration module is shared with the extensions (it lives in the SDK): its log lines go to ours.
+_exploration.use_logger(log_debug, log_info, log_warning)
+
+# The Goals plugin keeps what she decides she wants to do in a world; a Vessel without it
+# would have her wander with no aim, so the Vessel is not loaded while Goals is off and the
+# operator is asked to switch both on.
+register_plugin_requirements("vessel_plugin", "goals")
 
 # ---------------------------------------------------------------------------
 # Config variables (hidden from Settings — the Vessel is configured via the
@@ -1200,10 +1209,6 @@ class VesselPlugin(AIPluginBase):
             "category": "Vessels",
             "icon": "icon.svg",
             "guide": "guide.md",
-            # Advisory dependency: the generic Goals plugin persists the
-            # self-authored in-world goals the Vessel autonomy loop reads/writes.
-            # Resolved lazily at runtime; absence degrades gracefully.
-            "depends_on": ["goals"],
         }
 
     # ------------------------------------------------------------------
@@ -1220,9 +1225,6 @@ class VesselPlugin(AIPluginBase):
         # asked for (and overwrites the bridge's own reconnect target).
         self._connect_overrides: dict[str, dict[str, Any]] = {}
 
-        # Import built-in connector modules so they self-register.
-        self._import_builtin_connectors()
-
         self.refresh_config()
         register_plugin("vessel_plugin", self)
         log_info("[vessel_plugin] Initialized.")
@@ -1231,62 +1233,14 @@ class VesselPlugin(AIPluginBase):
     # Lifecycle
     # ------------------------------------------------------------------
 
-    async def start(self) -> None:
-        """Mount the endpoints the world connectors own (the RetroXR rift socket)."""
-        self._mount_task = asyncio.get_running_loop().create_task(
-            self._mount_world_routes()
-        )
-
-    async def _mount_world_routes(self) -> None:
-        """A world game connects TO Synth, so its socket must be there before any rift is open. The WebUI may
-        not be up yet when this plugin starts: wait for it, quietly, and give up after a minute."""
-        try:
-            from plugins.rift_vessel.retroxr.api import create_retroxr_router
-        except Exception as exc:  # the sub-plugin was removed: nothing to mount
-            log_debug(f"[vessel_plugin] no RetroXR rift socket: {exc}")
-            return
-        for _ in range(30):
-            try:
-                from core.webui import synth_webui_interface
-
-                if synth_webui_interface is not None:
-                    synth_webui_interface.register_plugin_router(
-                        create_retroxr_router(),
-                        "RetroXR rift socket /api/vessel/retroxr/ws",
-                    )
-                    return
-            except Exception as exc:
-                log_warning(
-                    f"[vessel_plugin] RetroXR rift socket failed to mount (non-fatal): {exc}"
-                )
-                return
-            await asyncio.sleep(2.0)
-        log_warning(
-            "[vessel_plugin] the WebUI never came up: the RetroXR rift socket is not mounted"
-        )
-
     # ------------------------------------------------------------------
     # Connector discovery
     # ------------------------------------------------------------------
-
-    @staticmethod
-    def _import_builtin_connectors() -> None:
-        """Import shipping connector modules so they self-register.
-
-        Failures are non-fatal: a missing/broken connector must never break the
-        rest of the system (AGENTS.md golden rule).
-        """
-        builtin = [
-            "plugins.rift_vessel.minecraft.minecraft",
-            "plugins.rift_vessel.retroxr.retroxr",
-        ]
-        for module_path in builtin:
-            try:
-                __import__(module_path)
-            except Exception as exc:  # pragma: no cover - defensive
-                log_warning(
-                    f"[vessel_plugin] Skipped built-in connector '{module_path}': {exc}"
-                )
+    # No world ships in this tree: RetroXR and Minecraft are extensions (official/retroxr and
+    # official/minecraft in the plugins repository) that register their own connector through
+    # the extension API. Their code (plugins/rift_vessel/{retroxr,minecraft}/,
+    # interface/minecraft_provisioner.py, interface/node_runtime.py) was deleted in commit
+    # 0182e501; ``git log --diff-filter=D -- plugins/rift_vessel/minecraft/minecraft.py`` finds it.
 
     # ------------------------------------------------------------------
     # Public API — used by the Vessel interface and other plugins
@@ -1351,6 +1305,11 @@ class VesselPlugin(AIPluginBase):
             result = VesselActionResult(
                 ok=False, detail=f"connector_load_failed: {exc}"
             )
+            await self._log_outbound_action(name, action, payload, result)
+            return result
+
+        if action == "lookup_knowledge":
+            result = await self._act_lookup_knowledge(name, connector, payload or {})
             await self._log_outbound_action(name, action, payload, result)
             return result
 
@@ -1614,6 +1573,7 @@ class VesselPlugin(AIPluginBase):
             state = connector.get_world_state()
             if asyncio.iscoroutine(state):
                 state = await state
+            await self._add_knowledge(name, connector, state)
             return state
         except Exception as exc:
             log_warning(f"[vessel_plugin] get_world_state error ({name}): {exc}")
@@ -1936,7 +1896,7 @@ class VesselPlugin(AIPluginBase):
         )
 
     async def teardown(self) -> None:
-        """Shut down any active embodiment when the core plugin is disabled.
+        """Shut down any active embodiment when the core component is disabled.
 
         Called by the runtime plugin toggle (``POST /api/components/toggle`` →
         :meth:`core_initializer.disable_plugin`, which invokes the first of
@@ -1993,6 +1953,23 @@ class VesselPlugin(AIPluginBase):
             ),
             "required_fields": [],
             "optional_fields": ["host", "port"],
+            "security_level": "low",
+        },
+        # The Vessel's own: it consults what the world knows (see knowledge_client); a world that
+        # declares sources in its card is offered it, whatever else it restricts itself to.
+        "lookup_knowledge": {
+            "description": (
+                "Look up how the {world} world works before you commit to a plan: "
+                "what a thing is, what it needs, where it is found. Give a short "
+                "'query' naming the thing (or several, separated by commas), and a "
+                "'kind' if you know it. You get back a few short, factual notes, each "
+                "with where it comes from (the game itself, curated notes, a wiki, the "
+                "web). Purely informational; it changes nothing in the world. Use it "
+                "to order your sub-steps correctly (gather the prerequisite before the "
+                "thing that needs it)."
+            ),
+            "required_fields": ["query"],
+            "optional_fields": ["kind", "limit"],
             "security_level": "low",
         },
         "disconnect": {
@@ -2271,6 +2248,102 @@ class VesselPlugin(AIPluginBase):
     # worlds that never heard of it (Minecraft has no ``combine``: it crafts).
     _OPT_IN_CORE_VERBS: frozenset[str] = frozenset({"combine"})
 
+    async def _add_knowledge(self, name: str, connector: Any, state: Any) -> None:
+        """Fill ``extra["knowledge"]`` from the subjects the connector named (``extra["subjects"]``).
+
+        Cache only: building a world state never waits for the network, the game or the model.
+        Gated by ``VESSEL_KNOWLEDGE_ENABLED`` and capped by ``VESSEL_KNOWLEDGE_MAX_SNIPPETS``.
+        Fail-safe: any trouble leaves the state as it was.
+        """
+        extra = getattr(state, "extra", None)
+        if not isinstance(extra, dict) or not extra.get("subjects"):
+            return
+        try:
+            enabled = bool(
+                config_registry.get_value(
+                    "VESSEL_KNOWLEDGE_ENABLED",
+                    True,
+                    group="plugins",
+                    component="vessel_plugin",
+                )
+            )
+            if not enabled:
+                return
+            try:
+                cap = int(
+                    config_registry.get_value(
+                        "VESSEL_KNOWLEDGE_MAX_SNIPPETS",
+                        5,
+                        group="plugins",
+                        component="vessel_plugin",
+                    )
+                )
+            except (TypeError, ValueError):
+                cap = 5
+            from plugins.rift_vessel import knowledge_client
+
+            notes = await knowledge_client.consult_for(
+                name,
+                connector,
+                extra["subjects"],
+                limit=max(1, min(20, cap)),
+                cache_only=True,
+            )
+            if notes:
+                extra["knowledge"] = [*(extra.get("knowledge") or []), *notes]
+        except Exception as exc:  # pragma: no cover - defensive
+            log_debug(f"[vessel_plugin] knowledge for the world state failed: {exc}")
+
+    @staticmethod
+    def _world_consults(world: str) -> bool:
+        """Does ``world``'s card name something to consult? (Fail-safe: no.)"""
+        if not world or world == "vessel":
+            return False
+        try:
+            from plugins.rift_vessel.knowledge_client import card_of
+
+            card = card_of(VESSEL_REGISTRY.load_connector(world))
+        except Exception:
+            return False
+        return bool(card and card.has_sources())
+
+    async def _act_lookup_knowledge(
+        self, name: str, connector: Any, payload: dict[str, Any]
+    ) -> VesselActionResult:
+        """The ``lookup_knowledge`` verb: the Vessel consults what the world knows.
+
+        Live (the game, the wikis, the web, then the model to distil), unlike the automatic
+        beats, which only read the cache. Fail-safe: nothing found is an ``ok`` empty answer.
+        """
+        from plugins.rift_vessel import knowledge_client
+
+        query = str(payload.get("query") or "").strip()
+        try:
+            limit = int(payload.get("limit") or 5)
+        except (TypeError, ValueError):
+            limit = 5
+        subjects = knowledge_client.subjects_from_query(
+            query, str(payload.get("kind") or "")
+        )
+        try:
+            notes = await knowledge_client.consult_for(
+                name,
+                connector,
+                subjects,
+                limit=max(1, min(10, limit)),
+                cache_only=False,
+            )
+        except Exception as exc:  # pragma: no cover - defensive
+            log_warning(f"[vessel_plugin] lookup_knowledge failed ({name}): {exc}")
+            return VesselActionResult(
+                ok=False, detail="knowledge lookup failed", data={}
+            )
+        return VesselActionResult(
+            ok=True,
+            detail=f"found {len(notes)} knowledge note(s)",
+            data={"query": query, "notes": notes},
+        )
+
     @staticmethod
     def _core_verb_descriptions_for(world: str) -> dict[str, str]:
         """Descriptions ``world``'s connector gives some core verbs in place of the generic ones (``{}`` for none).
@@ -2386,11 +2459,19 @@ class VesselPlugin(AIPluginBase):
         for verb, schema in self._ACTION_VERBS.items():
             if verb in ("connect", "disconnect"):
                 continue
+            if verb == "lookup_knowledge":
+                # The Vessel's own verb: offered when the world's card has something to consult.
+                if not self._world_consults(connected):
+                    continue
             # Only the verbs this world can really do (a connector that implements a few says so).
-            if implemented is not None and verb not in implemented:
+            elif implemented is not None and verb not in implemented:
                 continue
             # A verb the core added later is for the worlds that say they have it, not for "all of them".
-            if implemented is None and verb in self._OPT_IN_CORE_VERBS:
+            if (
+                verb != "lookup_knowledge"
+                and implemented is None
+                and verb in self._OPT_IN_CORE_VERBS
+            ):
                 continue
             entry = dict(schema)
             entry["description"] = described.get(verb, entry["description"]).format(

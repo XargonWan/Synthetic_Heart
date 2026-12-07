@@ -1,12 +1,9 @@
 """What an installation made with the older image keeps working without anyone doing anything:
-the stored SearXNG address, the extensions installed from the old baked-in repository, and
-the Node.js runtime the Minecraft Vessel now fetches by itself."""
+the stored SearXNG address and the extensions installed from the old baked-in repository."""
 
 from __future__ import annotations
 
-import hashlib
 import json
-import tarfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -14,7 +11,6 @@ from typing import Any
 import pytest
 
 from core.extensions.repo.installer import Installer
-from interface import node_runtime
 
 
 class _Cursor:
@@ -108,58 +104,3 @@ class TestInstalledState:
             )
         )
         assert inst.state.load().extensions["official/zen"].repo == "official"
-
-
-class TestNodeRuntime:
-    @pytest.fixture
-    def data(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-        monkeypatch.setenv("SYNTH_DATA_ROOT", str(tmp_path))
-        monkeypatch.setattr("shutil.which", lambda name: None)
-        monkeypatch.setattr(node_runtime, "_arch", lambda: "x64")
-        return tmp_path
-
-    def _fake_download(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, pinned: bool
-    ) -> None:
-        name = f"node-{node_runtime.NODE_VERSION}-linux-x64"
-        tree = tmp_path / "src" / name / "bin"
-        tree.mkdir(parents=True)
-        (tree / "node").write_text("#!/bin/sh\n")
-        (tree / "npm").write_text("#!/bin/sh\n")
-        archive = tmp_path / "node.tar.xz"
-        with tarfile.open(archive, "w:xz") as bundle:
-            bundle.add(tmp_path / "src" / name, arcname=name)
-        if pinned:
-            monkeypatch.setitem(
-                node_runtime.NODE_SHA256,
-                "x64",
-                hashlib.sha256(archive.read_bytes()).hexdigest(),
-            )
-        monkeypatch.setattr(
-            node_runtime,
-            "_download",
-            lambda url, target: target.write_bytes(archive.read_bytes()),
-        )
-
-    @pytest.mark.asyncio
-    async def test_it_is_fetched_once_checked_and_found_afterwards(
-        self, data: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        self._fake_download(monkeypatch, data, pinned=True)
-        assert node_runtime.find_node() == (None, None)
-        node, npm, why = await node_runtime.ensure_node()
-        assert why == "" and node and npm and node.startswith(str(data / "node"))
-        assert node_runtime.find_node() == (node, npm)
-
-    @pytest.mark.asyncio
-    async def test_a_download_that_is_not_the_pinned_build_is_refused(
-        self, data: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        self._fake_download(monkeypatch, data, pinned=False)
-        node, npm, why = await node_runtime.ensure_node()
-        assert (node, npm) == (None, None) and "pinned SHA-256" in why
-        assert node_runtime.find_node() == (None, None)
-
-    def test_npm_gets_node_first_on_the_path(self) -> None:
-        env = node_runtime.environment_for("/x/bin/node", {"PATH": "/usr/bin"})
-        assert env["PATH"].startswith("/x/bin:")

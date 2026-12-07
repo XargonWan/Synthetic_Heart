@@ -1129,7 +1129,6 @@ register_command("last_chats", last_chats_command)
 register_command("context", context_command)
 
 
-
 async def block_command(*args) -> str:
     """Block a user by ID."""
     if not args:
@@ -1528,7 +1527,9 @@ async def plugin_command(*args, interface_context=None) -> str:
             )
 
         if core_initializer.is_core_plugin(short_name):
-            return f"❌ Plugin `{short_name}` is a core plugin and cannot be disabled."
+            return (
+                f"❌ Plugin `{short_name}` is a core component and cannot be disabled."
+            )
 
         try:
             if sub == "enable":
@@ -1561,7 +1562,7 @@ register_command("task", task_command)
 
 
 def _get_vessel_plugin() -> Any | None:
-    """Return the loaded Rift Vessel core plugin, or ``None``. Fully guarded."""
+    """Return the loaded Rift Vessel core component, or ``None``. Fully guarded."""
     try:
         from core.core_initializer import PLUGIN_REGISTRY
 
@@ -1725,66 +1726,6 @@ async def _vessel_logout_command() -> str:
     return f"❌ Could not leave `{world}`: {detail}"
 
 
-async def minecraft_command(*args) -> str:
-    """Control the Minecraft Vessel bridge provisioner.
-
-    Usage:
-        /minecraft provision start        Install (if needed) and start the bridge.
-        /minecraft provision stop         Stop the bridge subprocess.
-        /minecraft provision status       Show bridge status.
-        /minecraft provision logs [n]     Show the last n bridge log lines.
-    """
-    usage = "❌ Use: `/minecraft provision start|stop|status|logs [n]`"
-    if len(args) < 2 or args[0].lower() != "provision":
-        return usage
-
-    action = args[1].lower()
-
-    try:
-        from interface.minecraft_provisioner import get_bridge_provisioner
-
-        prov = get_bridge_provisioner()
-
-        if action == "start":
-            res = await prov.start()
-        elif action == "stop":
-            res = await prov.stop()
-        elif action == "status":
-            res = prov.status()
-        elif action == "logs":
-            n = 100
-            if len(args) >= 3:
-                try:
-                    n = int(args[2])
-                except ValueError:
-                    return "❌ logs count must be an integer"
-            res = prov.logs(n)
-        else:
-            return usage
-
-        if action == "status":
-            return (
-                "🟦 *Minecraft bridge*\n"
-                f"Enabled: `{res.get('enabled')}`\n"
-                f"Installed: `{res.get('installed')}`\n"
-                f"Running: `{res.get('running')}`"
-                + (f" (pid {res.get('pid')})" if res.get("running") else "")
-            )
-        if action == "logs":
-            if not res.get("ok"):
-                return f"❌ {res.get('detail')}"
-            body = "\n".join(res.get("lines", [])) or "(empty)"
-            return f"🟦 *Minecraft bridge logs*\n```\n{body}\n```"
-
-        ok = res.get("ok")
-        icon = "✅" if ok else "❌"
-        return f"{icon} Minecraft bridge {action}: {res.get('detail')}"
-    except Exception as e:
-        log_debug(f"[command_registry] Error in minecraft_command: {e}")
-        return f"❌ Error handling minecraft command: {e}"
-
-
 register_command("vessel", vessel_command)
-register_command("minecraft", minecraft_command)
 register_command("plugin", plugin_command)
 register_command("plugins", plugin_command)

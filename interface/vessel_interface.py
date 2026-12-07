@@ -210,7 +210,7 @@ class VesselInterface:
         self._idle_waiting: bool = False
         # How long a beat's turn takes (a running mean): a walk is sized to last until the next prompt.
         try:
-            from plugins.rift_vessel.exploration import LatencyMeter
+            from synth_sdk.exploration import LatencyMeter
 
             self._turn_latency: Any = LatencyMeter()
         except Exception:  # pragma: no cover - defensive
@@ -377,7 +377,6 @@ class VesselInterface:
             log_debug(f"[vessel_interface] liveness probe registration failed: {exc}")
         if self._scheduler_task is None or self._scheduler_task.done():
             self._scheduler_task = asyncio.create_task(self._scheduler_loop())
-        await self._maybe_autostart_bridge()
         await self._reattach_active_sessions()
         log_info("[vessel_interface] Vessel interface started")
 
@@ -407,36 +406,6 @@ class VesselInterface:
             except Exception:  # pragma: no cover - defensive
                 continue
         return False
-
-    async def _maybe_autostart_bridge(self) -> None:
-        """Optionally start the Minecraft bridge at boot.
-
-        By default the bridge is started on demand (when Synth actually enters
-        the world, via the connector's ``connect()``). This honours the opt-in
-        ``MINECRAFT_BRIDGE_RUN_AT_START`` override for deployments that want the
-        bridge running before the first session.
-        """
-        try:
-            run_at_start = bool(
-                config_registry.get_value("MINECRAFT_BRIDGE_RUN_AT_START", False)
-            )
-        except Exception:
-            run_at_start = False
-        if not run_at_start:
-            return
-        try:
-            from interface.minecraft_provisioner import get_bridge_provisioner
-
-            res = await get_bridge_provisioner().start()
-            if res.get("ok"):
-                log_info("[vessel_interface] Minecraft bridge autostarted at boot")
-            else:
-                log_info(
-                    "[vessel_interface] Minecraft bridge autostart skipped: "
-                    f"{res.get('detail')}"
-                )
-        except Exception as exc:  # pragma: no cover - defensive
-            log_warning(f"[vessel_interface] bridge autostart error: {exc}")
 
     async def _reattach_active_sessions(self) -> None:
         """Re-embody worlds whose sessions survived a process restart.
@@ -2530,7 +2499,7 @@ class VesselInterface:
         # turn that answers it.
         budget = None
         try:
-            from plugins.rift_vessel import exploration
+            from synth_sdk import exploration
 
             if getattr(connector, "explores", False) and self._turn_latency is not None:
                 budget = exploration.explore_budget(

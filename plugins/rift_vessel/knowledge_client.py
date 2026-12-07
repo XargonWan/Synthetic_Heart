@@ -1,46 +1,35 @@
 # plugins/rift_vessel/knowledge_client.py
-"""World-agnostic game-knowledge client for the Rift Vessel core.
+"""How the Rift Vessel consults what a world knows (world-agnostic mechanism).
 
-This is the **mechanism** half of the Rift Vessel knowledge base (see
-``AGENTS.md`` §5c and ``docs/rift_vessel.rst``). It knows *how* to look a fact
-up — search, cache, distil, fall back — but nothing about *which* game or wiki
-to consult. Each world adapter (Minecraft, a future Skyrim/VRChat, ...) supplies
-its own :class:`WikiSource` descriptors; the client stays generic.
+*In evolution:* the design is in ``docs/plugin_platform/vessel_knowledge_design.rst`` and may
+change as the Vessel grows. The split is this. The Vessel knows **how to consult**: the order of
+the sources, the cache, the one-time distilling of a page into a short note (only the Core can run
+the model), the network and its limits, where a note came from. A connector says **what its world
+is and where its truth is**, as data: a :class:`WorldCard` (the game, its version, the kinds of
+thing in it, the :class:`KnowledgeSource` s to consult, a line of style), a :class:`Subject` to look
+up, and, for what only the game can tell, the live ``inspect`` answer.
 
-Design goals (per ``TODO - Rift Vessel.md`` §9 "evolve the lookup flow"):
+For a subject :func:`consult` tries, until there are enough notes:
 
-* **Per-game wiki sources.** The source URLs live in a :class:`WikiSource`
-  descriptor supplied by the adapter, never hardcoded here.
-* **Local-first precedence.** Lookup order is
-  ``local cache → per-game wiki(s) → generic web search``. The on-disk cache
-  wins over any network call because it is already distilled and instant.
-* **Fetch at most once.** Every result — from a wiki *or* the web fallback — is
-  summarised once by the active Cortex engine and written back to the cache,
-  keyed by a slug of the page/result title, so a fact is fetched at most once
-  and later reuse (or an offline session) is served from disk.
-* **Reference, not a script.** The summary prompt states only how the world
-  *works*; it never suggests goals or what to do.
-* **Keyword-free.** The query is structural game tokens (block/item ids), never
-  natural-language phrase matching. Cache/offline matching is on slug tokens.
-* **Best-effort / fail-safe.** Every network and LLM call is guarded; offline or
-  on any error the client degrades to whatever is already cached (possibly an
-  empty list) and never raises into the caller. This keeps the Vessel's
-  Fast-Lane ``lookup_knowledge`` verb from ever breaking a beat.
+``cache`` (keyed by game version) → ``world`` (the game itself, live) → ``notes`` (curated, in the
+card) → each ``mediawiki`` → ``web_search``.
 
-The public entry point is :func:`lookup`. Each note it returns is
-``{"title", "text", "url"}`` — the shape
-:func:`core.vessel_beat._fmt_knowledge` expects, so the prompt-rendering layer
-is unchanged.
+Every note that is not the game's own is distilled once and cached. Notes carry where they came
+from (``source``: ``world``, ``notes``, ``wiki``, ``web``). The Vessel never interprets a kind or an
+id: it passes them along and uses them as labels and cache keys.
+
+Fail-safe: offline or on any error, :func:`consult` degrades to what is cached (possibly nothing) and
+never raises into the caller, so an automatic beat is never held up by it.
 """
 
 from __future__ import annotations
 
 import json
 import re
-import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Awaitable, Callable
+from urllib.parse import urlparse
 
 import aiohttp
 
@@ -49,57 +38,187 @@ from core.logging_utils import log_debug, log_warning
 
 LOG_PREFIX = "[vessel_knowledge]"
 
-# Default summary-prompt template. ``{limit}``, ``{title}`` and ``{text}`` are
-# substituted per page. A world may override the "game" wording via
-# ``WikiSource.summary_prompt``; ``{game}`` is substituted into the default.
-_DEFAULT_SUMMARY_PROMPT = (
-    "You are distilling a {game} wiki page into a compact factual reference "
-    "note for a game-playing agent. State only how the game works — required "
-    "tools, recipes, prerequisites, hazards. Do NOT suggest goals or what to "
-    "do. Be terse and factual, at most {limit} characters, plain text (no "
-    "markdown, no bullets).\n\nPage: {title}\n\n{text}"
-)
+SOURCE_TYPES = ("world", "notes", "mediawiki", "web_search")
+#: What a card may carry, so a connector cannot make the Vessel hold or send an unbounded blob.
+MAX_KINDS = 40
+MAX_SOURCES = 8
+MAX_NOTES = 200
+MAX_TEXT = 4000
+MAX_FIELD = 200
 
 
-@dataclass
-class WikiSource:
-    """A per-game knowledge source descriptor (supplied by a world adapter).
+def _text(value: Any, limit: int = MAX_FIELD) -> str:
+    return str(value or "").strip()[:limit]
 
-    Everything world-specific about the knowledge base lives here so the client
-    stays world-agnostic. A world declares one or more of these from its
-    connector's ``get_knowledge_wiki_sources()`` hook.
 
-    Attributes:
-        name: A short structural id for the source (used only in logs).
-        api_url: The MediaWiki ``api.php`` endpoint to search/fetch, or ``""``
-            for a source with no MediaWiki API (web-search-only worlds).
-        page_url: Base URL prefix for building a human page link
-            (e.g. ``"https://minecraft.wiki/w/"``); a page title is appended.
-        user_agent: HTTP ``User-Agent`` header sent on requests.
-        game: Human game name substituted into the default summary prompt.
-        summary_prompt: Optional full override of the summary prompt template;
-            when set, ``{limit}``/``{title}``/``{text}`` are substituted and
-            ``game`` is ignored.
-    """
+# ---------------------------------------------------------------------------
+# What a connector says
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Subject:
+    """A thing to look up, in the world's own terms. The Vessel searches by ``name``."""
 
     name: str
-    api_url: str = ""
-    page_url: str = ""
+    kind: str = ""
+    id: str = ""
+    origin: str = ""
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "Subject | None":
+        if isinstance(raw, Subject):
+            return raw
+        if not isinstance(raw, dict):
+            return None
+        name = _text(raw.get("name") or raw.get("id"))
+        if not name:
+            return None
+        return cls(
+            name=name,
+            kind=_text(raw.get("kind"), 40).lower(),
+            id=_text(raw.get("id")),
+            origin=_text(raw.get("origin")),
+        )
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "name": self.name,
+            "kind": self.kind,
+            "id": self.id,
+            "origin": self.origin,
+        }
+
+
+@dataclass(frozen=True)
+class KnowledgeSource:
+    """One place to consult. ``world`` asks the connector; the others the Vessel runs itself."""
+
+    type: str
+    name: str = ""
+    api_url: str = ""  # mediawiki: the api.php endpoint
+    page_url: str = ""  # mediawiki: prefix of a human page link
+    site: str = ""  # web_search: limit the search to this site
     user_agent: str = "SynthRiftVessel/1.0"
-    game: str = "game"
-    summary_prompt: str = ""
+    notes: tuple[dict[str, Any], ...] = ()  # notes: {title, text, tags?, url?}
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "KnowledgeSource | None":
+        if isinstance(raw, KnowledgeSource):
+            return raw
+        if not isinstance(raw, dict) or raw.get("type") not in SOURCE_TYPES:
+            return None
+        kind = str(raw["type"])
+        api_url = _text(raw.get("api_url"), 500)
+        if kind == "mediawiki" and not api_url.startswith("https://"):
+            return None  # only https, and a wiki without an API is no wiki
+        entries: list[dict[str, Any]] = []
+        for item in (raw.get("notes") or [])[:MAX_NOTES] if kind == "notes" else []:
+            if (
+                isinstance(item, dict)
+                and _text(item.get("title"))
+                and _text(item.get("text"))
+            ):
+                entries.append(
+                    {
+                        "title": _text(item["title"]),
+                        "text": _text(item["text"], MAX_TEXT),
+                        "url": _text(item.get("url"), 500),
+                        "tags": [
+                            _text(t, 40).lower()
+                            for t in (item.get("tags") or [])[:20]
+                            if t
+                        ],
+                    }
+                )
+        return cls(
+            type=kind,
+            name=_text(raw.get("name"), 80),
+            api_url=api_url if kind == "mediawiki" else "",
+            page_url=_text(raw.get("page_url"), 500) if kind == "mediawiki" else "",
+            site=_text(raw.get("site"), 120) if kind == "web_search" else "",
+            user_agent=_text(raw.get("user_agent"), 120) or "SynthRiftVessel/1.0",
+            notes=tuple(entries),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"type": self.type, "name": self.name}
+        if self.type == "mediawiki":
+            out.update(
+                api_url=self.api_url, page_url=self.page_url, user_agent=self.user_agent
+            )
+        if self.type == "web_search" and self.site:
+            out["site"] = self.site
+        if self.type == "notes":
+            out["notes"] = [dict(n) for n in self.notes]
+        return out
+
+    @property
+    def host(self) -> str:
+        return (urlparse(self.api_url).hostname or "").lower()
+
+
+@dataclass(frozen=True)
+class WorldCard:
+    """What a connector tells the Vessel about its world (data only, bounded)."""
+
+    game: str
+    version: str = ""
+    kinds: tuple[str, ...] = ()
+    sources: tuple[KnowledgeSource, ...] = ()
+    style: str = ""
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "WorldCard | None":
+        if isinstance(raw, WorldCard):
+            return raw
+        if not isinstance(raw, dict) or not _text(raw.get("game")):
+            return None
+        sources = [
+            s
+            for s in (
+                KnowledgeSource.from_dict(x)
+                for x in (raw.get("sources") or [])[:MAX_SOURCES]
+            )
+            if s is not None
+        ]
+        return cls(
+            game=_text(raw["game"], 80),
+            version=_text(raw.get("version"), 40),
+            kinds=tuple(
+                _text(k, 40).lower() for k in (raw.get("kinds") or [])[:MAX_KINDS] if k
+            ),
+            sources=tuple(sources),
+            style=_text(raw.get("style"), 300),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "game": self.game,
+            "version": self.version,
+            "kinds": list(self.kinds),
+            "sources": [s.to_dict() for s in self.sources],
+            "style": self.style,
+        }
+
+    def has_sources(self) -> bool:
+        return bool(self.sources)
+
+    def hosts(self) -> set[str]:
+        return {s.host for s in self.sources if s.type == "mediawiki" and s.host}
 
     def build_summary_prompt(self, title: str, text: str, limit: int) -> str:
-        template = self.summary_prompt or _DEFAULT_SUMMARY_PROMPT
-        try:
-            return template.format(
-                game=self.game, limit=limit, title=title, text=text[:4000]
-            )
-        except (KeyError, IndexError, ValueError):  # pragma: no cover - defensive
-            # A malformed custom template must never break a lookup.
-            return _DEFAULT_SUMMARY_PROMPT.format(
-                game=self.game, limit=limit, title=title, text=text[:4000]
-            )
+        style = f" {self.style.rstrip('.')}." if self.style else ""
+        return (
+            f"You are distilling a {self.game} reference page into a compact factual note for "
+            "a game-playing agent. State only how the game works. Do NOT suggest goals or what "
+            f"to do.{style} Be terse and factual, at most {limit} characters, plain text (no "
+            f"markdown, no bullets).\n\nPage: {title}\n\n{text[:4000]}"
+        )
+
+
+#: ``(subject) -> a note {title, text, url?}`` or ``None``: what the game says live.
+Inspect = Callable[[Subject], Awaitable[dict[str, Any] | None]]
+#: ``(subject) -> titles to search``: how the world names the thing.
+Terms = Callable[[Subject], Awaitable[list[str]]]
 
 
 # ---------------------------------------------------------------------------
@@ -224,14 +343,13 @@ def cached_titles_matching(cache_dir: Path, query: str, limit: int) -> list[str]
 
 
 # ---------------------------------------------------------------------------
-# Live MediaWiki API (generic — the endpoint comes from the WikiSource)
+# Live MediaWiki API (generic: the endpoint comes from the card's source)
 # ---------------------------------------------------------------------------
-async def search_wiki(source: WikiSource, query: str, limit: int = 3) -> list[str]:
+async def search_wiki(source: KnowledgeSource, query: str, limit: int = 3) -> list[str]:
     """Return up to ``limit`` matching page titles for ``query`` on ``source``.
 
-    Uses the MediaWiki search endpoint. Best-effort: returns ``[]`` on any
-    error, when live fetch is disabled, when the source has no API, or when the
-    query is empty.
+    Best-effort: ``[]`` on any error, when live fetch is disabled, when the source has no API
+    or when the query is empty.
     """
     q = str(query or "").strip()
     if not q or not source.api_url or not is_live_fetch_enabled():
@@ -265,7 +383,7 @@ async def search_wiki(source: WikiSource, query: str, limit: int = 3) -> list[st
 
 
 async def fetch_page_plaintext(
-    source: WikiSource, title: str, max_chars: int = 6000
+    source: KnowledgeSource, title: str, max_chars: int = 6000
 ) -> str:
     """Return the plaintext extract of a wiki page, or ``""`` on any failure."""
     t = str(title or "").strip()
@@ -301,7 +419,7 @@ async def fetch_page_plaintext(
         return ""
 
 
-def _page_url(source: WikiSource, title: str) -> str:
+def _page_url(source: KnowledgeSource, title: str) -> str:
     if not source.page_url:
         return ""
     return source.page_url + str(title).replace(" ", "_")
@@ -313,11 +431,9 @@ def _page_url(source: WikiSource, title: str) -> str:
 async def web_search(query: str, limit: int = 3) -> list[dict[str, str]]:
     """Return up to ``limit`` generic web results as ``{title, text, url}``.
 
-    Last-resort source when no declared wiki matched. Delegates to the existing
-    ``plugins.web_search`` stack (SearXNG → Tavily). Best-effort: returns ``[]``
-    when live fetch or the web fallback is disabled, when the stack is not
-    configured, or on any error. The raw snippet/page text is returned as
-    ``text``; the caller summarises + caches it like a wiki page.
+    Delegates to the existing ``plugins.web_search`` stack (SearXNG → Tavily). Best-effort: ``[]``
+    when live fetch or the web fallback is disabled, when the stack is not configured, or on any
+    error. The raw snippet/page text is returned as ``text``; the caller distils and caches it.
     """
     q = str(query or "").strip()
     if not q or not is_live_fetch_enabled() or not is_web_fallback_enabled():
@@ -346,13 +462,11 @@ async def web_search(query: str, limit: int = 3) -> list[dict[str, str]]:
 # ---------------------------------------------------------------------------
 # One-shot LLM summary (paid once per page, then cached)
 # ---------------------------------------------------------------------------
-async def summarize(source: WikiSource, title: str, extract: str) -> str:
+async def summarize(card: WorldCard, title: str, extract: str) -> str:
     """Distil a page/result extract into a short factual note via Cortex.
 
-    Runs once per page (the result is cached). Best-effort: on any failure —
-    engine unavailable, generation error, offline — it falls back to a plain
-    truncation of the extract so a note is still returned. The summary is kept
-    in English (the wiki's language) since it is internal reference material.
+    Runs once per page (the result is cached). Best-effort: on any failure it falls back to a
+    plain truncation of the extract, so a note is still returned.
     """
     limit = summary_max_chars()
     text = str(extract or "").strip()
@@ -367,156 +481,301 @@ async def summarize(source: WikiSource, title: str, extract: str) -> str:
         engine = registry.get_engine(active) or registry.load_engine(active)
         if engine is None or not hasattr(engine, "generate_response"):
             raise RuntimeError("no cortex engine available")
-
-        prompt = source.build_summary_prompt(title, text, limit)
-        result = await engine.generate_response(prompt)
+        result = await engine.generate_response(
+            card.build_summary_prompt(title, text, limit)
+        )
         summary = str(result or "").strip()
         if summary:
             return summary[:limit]
     except Exception as exc:  # pragma: no cover - engine/offline
         log_debug(f"{LOG_PREFIX} summary failed for {title!r}: {exc}")
-    # Fallback: plain truncation of the raw extract.
     return text[:limit]
 
 
 # ---------------------------------------------------------------------------
-# Public entry point — local-first, multi-source lookup
+# Public entry point
 # ---------------------------------------------------------------------------
-async def lookup(
+def version_dir(cache_dir: Path, card: WorldCard) -> Path:
+    """Where this game version's notes are cached (a new version never reads the old one's)."""
+    return cache_dir / slug(card.version or "any")
+
+
+def _note(title: Any, text: Any, url: Any, source: str) -> dict[str, Any]:
+    return {
+        "title": str(title),
+        "text": str(text),
+        "url": str(url or ""),
+        "source": source,
+    }
+
+
+def _tags_match(entry: dict[str, Any], tokens: set[str]) -> bool:
+    tags = {str(t).lower() for t in entry.get("tags") or []}
+    return bool(tokens & tags) or any(
+        tok in str(entry.get("title", "")).lower() for tok in tokens
+    )
+
+
+def _allowed(source: KnowledgeSource, allowed_hosts: set[str] | None) -> bool:
+    """A source of an extension may only reach the hosts its manifest declares."""
+    if allowed_hosts is None or source.type != "mediawiki":
+        return True
+    host = source.host
+    return any(
+        host == allowed or (allowed.startswith("*.") and host.endswith(allowed[1:]))
+        for allowed in allowed_hosts
+    )
+
+
+async def consult(
     cache_dir: Path,
-    sources: list[WikiSource],
-    query: str,
+    card: WorldCard,
+    subjects: list[Subject],
+    limit: int = 3,
+    *,
+    cache_only: bool = False,
+    inspect: Inspect | None = None,
+    terms: Terms | None = None,
+    allowed_hosts: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Return up to ``limit`` notes about ``subjects`` (``{title, text, url, source}``).
+
+    ``cache_only`` is the automatic-beat path: only the cache, never the network, the game or the
+    model. ``allowed_hosts`` (``None``: no restriction, for a connector that lives in the Core)
+    limits the wikis to the hosts an extension's manifest declares. Never raises.
+    """
+    lim = max(1, min(10, int(limit) if isinstance(limit, int) else 3))
+    cache = version_dir(cache_dir, card)
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def add(note: dict[str, Any]) -> bool:
+        key = slug(note["title"])
+        if key in seen or not str(note.get("text") or "").strip():
+            return False
+        seen.add(key)
+        found.append(note)
+        return len(found) >= lim
+
+    for subject in subjects:
+        if len(found) >= lim:
+            break
+        try:
+            await _consult_one(
+                cache,
+                card,
+                subject,
+                lim - len(found),
+                cache_only,
+                inspect,
+                terms,
+                allowed_hosts,
+                add,
+            )
+        except Exception as exc:  # pragma: no cover - defensive
+            log_warning(f"{LOG_PREFIX} consulting {subject.name!r} failed: {exc}")
+    return found[:lim]
+
+
+async def _consult_one(
+    cache: Path,
+    card: WorldCard,
+    subject: Subject,
+    room: int,
+    cache_only: bool,
+    inspect: Inspect | None,
+    terms: Terms | None,
+    allowed_hosts: set[str] | None,
+    add: Callable[[dict[str, Any]], bool],
+) -> None:
+    # --- cache (always first: offline-safe and instant) --------------------
+    titles = [subject.name, *cached_titles_matching(cache, subject.name, room)]
+    for index, title in enumerate(titles):
+        record = read_cache(cache, title)
+        if record and record.get("summary"):
+            full = add(
+                _note(
+                    record.get("title", title),
+                    record["summary"],
+                    record.get("url"),
+                    record.get("source") or "cache",
+                )
+            )
+            # The page named like the subject is its answer: nothing else is asked for it.
+            if full or index == 0:
+                return
+    if cache_only:
+        return
+
+    # --- the game itself, live ---------------------------------------------
+    if inspect is not None and any(s.type == "world" for s in card.sources):
+        try:
+            told = await inspect(subject)
+        except Exception as exc:  # noqa: BLE001 - a game that cannot answer is no answer
+            log_debug(
+                f"{LOG_PREFIX} the game could not inspect {subject.name!r}: {exc}"
+            )
+            told = None
+        if isinstance(told, dict) and str(told.get("text") or "").strip():
+            title = str(told.get("title") or subject.name)
+            text = str(told["text"]).strip()[: summary_max_chars()]
+            write_cache(
+                cache,
+                {
+                    "title": title,
+                    "summary": text,
+                    "url": told.get("url", ""),
+                    "source": "world",
+                },
+            )
+            if add(_note(title, text, told.get("url"), "world")):
+                return
+
+    # --- curated notes carried in the card -----------------------------------
+    tokens = {t for t in re.split(r"\s+", f"{subject.name} {subject.id}".lower()) if t}
+    for source in card.sources:
+        if source.type != "notes":
+            continue
+        for entry in source.notes:
+            if _tags_match(entry, tokens) and add(
+                _note(entry["title"], entry["text"], entry.get("url"), "notes")
+            ):
+                return
+
+    # --- each wiki, in the order the card declares them ------------------------
+    queries = [subject.name]
+    if terms is not None:
+        try:
+            queries = [*(await terms(subject) or []), subject.name]
+        except Exception as exc:  # noqa: BLE001
+            log_debug(f"{LOG_PREFIX} terms for {subject.name!r} failed: {exc}")
+    for source in card.sources:
+        if source.type != "mediawiki" or not _allowed(source, allowed_hosts):
+            continue
+        for query in dict.fromkeys(q for q in queries if q):
+            for title in await search_wiki(source, query, limit=2):
+                cached = read_cache(cache, title)
+                if cached and cached.get("summary"):
+                    if add(
+                        _note(
+                            cached.get("title", title),
+                            cached["summary"],
+                            cached.get("url"),
+                            "wiki",
+                        )
+                    ):
+                        return
+                    continue
+                extract = await fetch_page_plaintext(source, title)
+                if not extract:
+                    continue
+                summary = await summarize(card, title, extract)
+                if not summary:
+                    continue
+                url = _page_url(source, title)
+                write_cache(
+                    cache,
+                    {"title": title, "summary": summary, "url": url, "source": "wiki"},
+                )
+                if add(_note(title, summary, url, "wiki")):
+                    return
+
+    # --- the web, last ----------------------------------------------------------
+    for source in card.sources:
+        if source.type != "web_search":
+            continue
+        query = " ".join(
+            p
+            for p in (
+                card.game,
+                subject.name,
+                f"site:{source.site}" if source.site else "",
+            )
+            if p
+        )
+        for hit in await web_search(query, limit=2):
+            summary = await summarize(card, hit["title"], hit["text"])
+            if not summary:
+                continue
+            write_cache(
+                cache,
+                {
+                    "title": hit["title"],
+                    "summary": summary,
+                    "url": hit["url"],
+                    "source": "web",
+                },
+            )
+            if add(_note(hit["title"], summary, hit["url"], "web")):
+                return
+        break  # one web source is enough
+
+
+# ---------------------------------------------------------------------------
+# The Vessel's side of a connector: its card, its subjects and its answers
+# ---------------------------------------------------------------------------
+def cache_root() -> Path:
+    """Where the Vessel keeps what it has consulted, one folder per connector."""
+    from core.app_paths import data_root
+
+    return data_root() / "vessel_knowledge"
+
+
+def card_of(connector: Any) -> WorldCard | None:
+    """The world card a connector gives (``None``: it consults nothing)."""
+    try:
+        return WorldCard.from_dict(connector.describe_world())
+    except Exception as exc:  # noqa: BLE001 - a connector without a card has no knowledge
+        log_debug(f"{LOG_PREFIX} no world card: {exc}")
+        return None
+
+
+def subjects_from_query(query: Any, kind: str = "") -> list[Subject]:
+    """The subjects a model named: one per line or comma. Splitting only; nothing is interpreted."""
+    out: list[Subject] = []
+    for part in re.split(r"[\n,;]+", str(query or "")):
+        name = part.strip()
+        if name:
+            out.append(Subject(name=name[:MAX_FIELD], kind=_text(kind, 40).lower()))
+    return out[:5]
+
+
+async def consult_for(
+    name: str,
+    connector: Any,
+    subjects: list[Any],
     limit: int = 3,
     *,
     cache_only: bool = False,
 ) -> list[dict[str, Any]]:
-    """Return up to ``limit`` knowledge notes relevant to ``query``.
-
-    Local-first precedence (``TODO - Rift Vessel.md`` §9):
-
-    1. **Local cache** — always tried first, offline-safe and instant. When
-       ``cache_only`` is set (the automatic will/action-beat path) the lookup
-       stops here: it never touches the network or the LLM.
-    2. **Per-game wiki(s)** — each declared :class:`WikiSource` is searched in
-       order; the first with matching pages wins. Each page is fetched,
-       summarised once, and cached.
-    3. **Generic web search** — a last-resort fallback when no wiki matched;
-       results are summarised + cached exactly like a wiki page.
-
-    Every result from any tier is written back to ``cache_dir`` keyed by a slug
-    of its title, so a fact is fetched at most once. Each note is
-    ``{"title", "text", "url"}``. Fully fail-safe: offline / on any error the
-    client returns whatever it could gather from cache. Never raises.
-    """
-    q = str(query or "").strip()
-    if not q:
+    """Consult the world of ``connector`` about ``subjects`` (dicts or :class:`Subject`)."""
+    card = card_of(connector)
+    if card is None or not card.has_sources():
         return []
-    lim = max(1, min(10, int(limit) if isinstance(limit, int) else 3))
+    wanted = [s for s in (Subject.from_dict(x) for x in subjects) if s is not None]
+    if not wanted:
+        return []
+    inspect = getattr(connector, "inspect", None)
+    terms = getattr(connector, "subject_terms", None)
+    hosts = getattr(connector, "knowledge_hosts", None)
+    return await consult(
+        cache_root() / slug(name),
+        card,
+        wanted,
+        limit,
+        cache_only=cache_only,
+        inspect=inspect if callable(inspect) else None,
+        terms=terms if callable(terms) else None,
+        allowed_hosts=set(hosts) if hosts is not None else None,
+    )
 
-    # --- Tier 1: local cache (always first) --------------------------------
-    notes: list[dict[str, Any]] = []
-    seen_slugs: set[str] = set()
-    for title in cached_titles_matching(cache_dir, q, lim):
-        rec = read_cache(cache_dir, title)
-        if not (rec and rec.get("summary")):
-            continue
-        s = slug(rec.get("title", title))
-        if s in seen_slugs:
-            continue
-        seen_slugs.add(s)
-        notes.append(
-            {
-                "title": rec.get("title", title),
-                "text": rec.get("summary", ""),
-                "url": rec.get("url", ""),
-            }
-        )
-        if len(notes) >= lim:
-            return notes
 
-    if cache_only:
-        return notes
-
-    remaining = lim - len(notes)
-    if remaining <= 0:
-        return notes
-
-    # --- Tier 2: per-game wiki(s), in declared order -----------------------
-    for source in sources or []:
-        if remaining <= 0:
-            break
-        titles = await search_wiki(source, q, limit=remaining)
-        for title in titles:
-            if remaining <= 0:
-                break
-            s = slug(title)
-            if s in seen_slugs:
-                continue
-            cached = read_cache(cache_dir, title)
-            if cached and cached.get("summary"):
-                seen_slugs.add(s)
-                notes.append(
-                    {
-                        "title": cached.get("title", title),
-                        "text": cached.get("summary", ""),
-                        "url": cached.get("url", _page_url(source, title)),
-                    }
-                )
-                remaining -= 1
-                continue
-            extract = await fetch_page_plaintext(source, title)
-            if not extract:
-                continue
-            summary = await summarize(source, title, extract)
-            if not summary:
-                continue
-            url = _page_url(source, title)
-            seen_slugs.add(s)
-            write_cache(
-                cache_dir,
-                {
-                    "title": title,
-                    "url": url,
-                    "raw_extract": extract,
-                    "summary": summary,
-                    "fetched_at": time.time(),
-                },
-            )
-            notes.append({"title": title, "text": summary, "url": url})
-            remaining -= 1
-
-    if remaining <= 0 or notes:
-        # A wiki produced something (or filled the quota) — do not fall through
-        # to the generic web search. The web fallback is only for the case where
-        # *no* declared wiki knew the answer.
-        if notes:
-            return notes
-
-    # --- Tier 3: generic web-search fallback (last resort) -----------------
-    web_source = sources[0] if sources else WikiSource(name="web")
-    for hit in await web_search(q, limit=remaining):
-        if remaining <= 0:
-            break
-        title = hit.get("title", "")
-        s = slug(title)
-        if not title or s in seen_slugs:
-            continue
-        summary = await summarize(web_source, title, hit.get("text", ""))
-        if not summary:
-            continue
-        url = hit.get("url", "")
-        seen_slugs.add(s)
-        write_cache(
-            cache_dir,
-            {
-                "title": title,
-                "url": url,
-                "raw_extract": hit.get("text", ""),
-                "summary": summary,
-                "fetched_at": time.time(),
-            },
-        )
-        notes.append({"title": title, "text": summary, "url": url})
-        remaining -= 1
-
-    return notes
+__all__ = [
+    "KnowledgeSource",
+    "Subject",
+    "WorldCard",
+    "card_of",
+    "consult",
+    "consult_for",
+    "subjects_from_query",
+]

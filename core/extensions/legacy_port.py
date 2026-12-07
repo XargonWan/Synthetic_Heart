@@ -80,6 +80,17 @@ class CoreLegacyPort:
             return None
         return next((f for f in manifest.config if f.key == key), None)
 
+    async def has_history(self, prefix: str) -> bool:
+        from core.db import get_conn_ctx
+
+        async with get_conn_ctx() as conn, conn.cursor() as cur:
+            await cur.execute(
+                "SELECT 1 FROM chat_history_cache "
+                "WHERE interface_path = %s OR interface_path LIKE %s LIMIT 1",
+                (prefix, prefix.rstrip("/") + "/%"),
+            )
+            return bool(await cur.fetchone())
+
     async def copy_setting(self, extension_id: str, key: str, value: str) -> bool:
         declared = self._field(extension_id, key)
         if declared is None:
