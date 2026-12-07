@@ -39,6 +39,99 @@ SCRIPT_PATH = (
 )
 
 
+#: What :func:`mount` was given, so the Plugins list can say what is installed and what is
+#: still waiting for a permission without the Store's routes being called.
+_MOUNTED: tuple[Installer, Callable[[], ExtensionRuntime | None]] | None = None
+
+
+def installed_overview() -> dict[str, dict[str, Any]]:
+    """Every installed extension that is not a skin pack, as the Plugins list needs it:
+    ``{id: {name, description, version, enabled, interfaces, ungranted, state, error}}``.
+
+    ``ungranted`` is what the manifest declares and nobody granted (a new version asking for
+    more, or an install whose permissions were declined): nothing of that works until the
+    person acts, so the list shows it like an available update. ``state`` and ``error`` are the
+    supervisor's, so an extension that never started is still listed, with the reason.
+    """
+    if _MOUNTED is None:
+        return {}
+    installer, runtime = _MOUNTED
+    try:
+        manifests = installer._installed_manifests()  # noqa: SLF001
+        records = installer.state.load().extensions
+    except Exception:  # noqa: BLE001 - an unreadable state is an empty list
+        return {}
+    live = runtime()
+    status: dict[str, dict[str, object]] = {}
+    if live is not None:
+        try:
+            status = live.supervisor.status()
+        except Exception:  # noqa: BLE001
+            status = {}
+    found: dict[str, dict[str, Any]] = {}
+    for ext_id, manifest in manifests.items():
+        if manifest.kind == "skins":
+            continue
+        try:
+            given = installer.grants.granted(ext_id)
+        except Exception:  # noqa: BLE001
+            given = frozenset()
+        record = records.get(ext_id)
+        running = status.get(ext_id, {})
+        found[ext_id] = {
+            "name": manifest.name or ext_id,
+            "description": manifest.description or "",
+            "authors": list(manifest.authors),
+            "enabled": bool(record.enabled) if record else True,
+            "version": record.version if record else manifest.version,
+            "interfaces": bool(manifest.provides.interfaces),
+            "ungranted": [
+                c for c in manifest.permissions.capabilities if c not in given
+            ],
+            "state": str(running.get("state") or ""),
+            "error": str(running.get("last_error") or ""),
+        }
+    return found
+
+
+#: What each capability lets an extension do, in words for the permissions list.
+CAPABILITY_TEXT: dict[str, str] = {
+    "log": "Write to the SyntH log.",
+    "config": "Read and keep its own settings.",
+    "storage": "Keep its own data in the SyntH database.",
+    "stats": "Publish its own statistics.",
+    "stats.read": "Read the statistics of SyntH and of the other extensions.",
+    "core.info": "Read basic information about SyntH (name, version).",
+    "interfaces.register": "Appear as a chat interface of its own.",
+    "interfaces.inbound": "Hand messages it receives to SyntH to answer.",
+    "chats.deliver": "Deliver messages and files to chats.",
+    "turns.request": "Ask SyntH for a reply to a text.",
+    "actions.provide": "Give SyntH actions it can use.",
+    "recon.contribute": "Add what it knows to what SyntH is told before a turn.",
+    "calls": "Take part in voice and video calls.",
+    "voice.play": "Make the avatar speak.",
+    "voice.synthesize": "Turn text into speech.",
+    "voice.transcribe": "Turn speech into text.",
+    "live.provider": "Provide a live voice conversation engine.",
+    "avatar": "Show and move the avatar.",
+    "karada.presence": "Tell SyntH who is present.",
+    "karada.subscribe": "Follow what the avatar is doing.",
+    "endpoints.manage": "Add and keep its own model endpoints up to date.",
+    "endpoints.protocol": "Teach SyntH a new way to talk to a model.",
+    "goals.manage": "Keep SyntH's goals inside a world.",
+    "bases.manage": "Keep SyntH's bases inside a world.",
+    "quests.manage": "Keep SyntH's quests inside a world.",
+    "vessel.connector": "Connect SyntH to a game or virtual world.",
+    "extensions.list": "See which extensions are installed.",
+    "time.house_zone": "Read the house time zone.",
+    "ui.panel": "Show a panel in the WebUI.",
+    "web.routes": "Answer web requests of its own.",
+    "web.static": "Serve its own web pages.",
+    "web.ws": "Open web sockets of its own.",
+    "web.origin": "Be opened from its own web address.",
+}
+
+
 def _text(body: dict[str, Any], key: str) -> str:
     value = body.get(key, "")
     return value.strip() if isinstance(value, str) else ""
@@ -60,6 +153,11 @@ def build_router(
 ) -> APIRouter:
     from core import webui_auth
 
+    global _MOUNTED
+    _MOUNTED = (
+        installer,
+        runtime,
+    )  # what the Plugins list asks about (installed_overview)
     router = APIRouter()
 
     def denied() -> JSONResponse:
@@ -262,6 +360,12 @@ def build_router(
                 {"id": i, "installed": have, "available": new} for i, have, new in found
             ],
             "problem": problem,
+            # Permissions still to be granted, for the marker next to the update arrow.
+            "ungranted": {
+                ext_id: info["ungranted"]
+                for ext_id, info in installed_overview().items()
+                if info["ungranted"]
+            },
         }
 
     @router.post(f"{ROUTE}/update-all")
@@ -376,9 +480,50 @@ def build_router(
 
         make(enabled, name)
 
+    @router.get(f"{ROUTE}/permissions")
+    async def permissions(request: Request, id: str = "") -> Any:
+        """What an installed extension declares, each with whether it is granted:
+        ``{"permissions": [{"name", "granted", "text"}]}``."""
+        if not webui_auth.request_authorized(request):
+            return denied()
+        try:
+            rows = installer.permissions(id)
+        except (InstallError, ConfigError) as exc:
+            return {"ok": False, "error": str(exc), "permissions": []}
+        return {
+            "ok": True,
+            "permissions": [
+                {"name": c, "granted": g, "text": CAPABILITY_TEXT.get(c, "")}
+                for c, g in rows
+            ],
+        }
+
+    @router.post(f"{ROUTE}/permissions")
+    async def set_permissions(request: Request) -> Any:
+        """Make the listed capabilities exactly what is granted, then restart the extension
+        so what it could not do before works now."""
+        holder: dict[str, str] = {}
+
+        def work(body: dict[str, Any]) -> dict[str, Any]:
+            holder["id"] = _text(body, "id")
+            wanted = body.get("granted")
+            if not isinstance(wanted, list) or not all(
+                isinstance(c, str) for c in wanted
+            ):
+                raise ConfigError("granted must be a list of capability names")
+            return {"granted": installer.set_permissions(holder["id"], wanted)}
+
+        reply = await act(request, work)
+        if isinstance(reply, dict) and reply.get("ok"):
+            reply["runtime"] = await reload(holder["id"])
+        return reply
+
     @router.post(f"{ROUTE}/grant")
     async def grant(request: Request) -> Any:
+        holder: dict[str, str] = {}
+
         def work(body: dict[str, Any]) -> dict[str, Any]:
+            holder["id"] = _text(body, "id")
             caps = body.get("capabilities")
             wanted = (
                 caps
@@ -387,7 +532,11 @@ def build_router(
             )
             return {"granted": installer.grant(_text(body, "id"), wanted)}
 
-        return await act(request, work)
+        reply = await act(request, work)
+        # What it could not do without the permission starts now, not at the next restart.
+        if isinstance(reply, dict) and reply.get("ok"):
+            reply["runtime"] = await reload(holder["id"])
+        return reply
 
     @router.post(f"{ROUTE}/repo/add")
     async def repo_add(request: Request) -> Any:
@@ -422,6 +571,56 @@ def build_router(
                 index, signed = installer.load_index(repo, refresh=True)
             except InstallError:
                 installer.repos.remove(repo.name)
+                raise
+            return {"packages": len(index.packages), "signed": signed}
+
+        return await act(request, work)
+
+    @router.get(f"{ROUTE}/repo")
+    async def repo_details(request: Request, name: str = "") -> Any:
+        """One repository in full, with its publisher key as it was pinned (the list shows only
+        that it is signed). The access token is never sent, only whether there is one."""
+        if not webui_auth.request_authorized(request):
+            return denied()
+        repo = installer.repos.get(name)
+        if repo is None:
+            return {"ok": False, "error": "no such repository"}
+        return {
+            "ok": True,
+            "repository": {**_public_repo(repo), "public_key": repo.public_key},
+        }
+
+    @router.post(f"{ROUTE}/repo/edit")
+    async def repo_edit(request: Request) -> Any:
+        def work(body: dict[str, Any]) -> dict[str, Any]:
+            name = _text(body, "name")
+            old = installer.repos.get(name)
+            if old is None:
+                raise ConfigError("no such repository")
+            key = _text(body, "key")
+            location = _text(body, "location") or old.location
+            if old.kind == "github":
+                location = github_shorthand(location) or location
+            elif old.kind == "local":
+                location = str(Path(location).expanduser().resolve())
+            before = asdict(old)
+            installer.repos.update(
+                name,
+                location=location,
+                branch=_text(body, "branch"),
+                public_key=key,
+                require_signature=bool(key) and body.get("allow_unsigned") is not True,
+                trusted=body.get("trusted") is True,
+            )
+            try:
+                index, signed = installer.load_index(
+                    installer.repos.get(name) or old, refresh=True
+                )
+            except InstallError:
+                # What was typed does not reach a valid index: the repository stays as it was.
+                installer.repos.update(
+                    name, **{k: v for k, v in before.items() if k != "name"}
+                )
                 raise
             return {"packages": len(index.packages), "signed": signed}
 

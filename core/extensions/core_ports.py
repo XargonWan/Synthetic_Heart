@@ -56,27 +56,47 @@ class CoreLog:
 class CoreConfig:
     """Reads an extension's declared keys from the Core configuration registry."""
 
-    def get(self, extension_id: str, field: ConfigField) -> Any:
-        from core.config_manager import config_registry
-
+    @staticmethod
+    def _arguments(
+        extension_id: str, field: ConfigField
+    ) -> tuple[str, Any, dict[str, Any]]:
         value_types: dict[str, type] = {
             "string": str,
             "int": int,
             "float": float,
             "bool": bool,
         }
-        return config_registry.get_value(
+        return (
             config_key(extension_id, field.key),
             field.default if field.default is not None else "",
-            label=field.label or field.key,
-            description=field.description,
-            value_type=value_types.get(field.type, str),
-            group="extensions",
-            component=f"ext:{extension_id}",
-            sensitive=field.sensitive,
-            safety=field.safety,
-            allow_env_override=False,
+            {
+                "label": field.label or field.key,
+                "description": field.description,
+                "value_type": value_types.get(field.type, str),
+                "group": "extensions",
+                "component": f"ext:{extension_id}",
+                "sensitive": field.sensitive,
+                "safety": field.safety,
+                # A setting read once at start: changing it restarts the extension (the
+                # runtime registers the handler for ``ext:<id>``, see ExtensionRuntime).
+                "needs_component_reload": field.restart,
+                "allow_env_override": False,
+            },
         )
+
+    def get(self, extension_id: str, field: ConfigField) -> Any:
+        from core.config_manager import config_registry
+
+        key, default, options = self._arguments(extension_id, field)
+        return config_registry.get_value(key, default, **options)
+
+    async def aget(self, extension_id: str, field: ConfigField) -> Any:
+        """The same, from inside the event loop: the stored value, not a default that is only
+        corrected seconds later (an extension that read its token at start-up saw none)."""
+        from core.config_manager import config_registry
+
+        key, default, options = self._arguments(extension_id, field)
+        return await config_registry.get_value_async(key, default, **options)
 
 
 class CoreStats:

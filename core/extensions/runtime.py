@@ -18,7 +18,7 @@ Directory layout under the runtime root (``<data root>/extensions``)::
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -119,8 +119,16 @@ class ExtensionRuntime:
         log: LogFn | None = None,
         warn: LogFn | None = None,
         on_stderr: Callable[[str, str], None] | None = None,
+        restart_binder: Callable[[str, Callable[[], Awaitable[None]]], None]
+        | None = None,
+        restart_delay: float = 1.5,
     ) -> None:
         self.layout = RuntimeLayout(root)
+        #: Tells the host which component to restart when a setting the manifest marks with
+        #: ``restart = true`` changes (the Core: ``config_registry.register_reload_handler``).
+        self._restart_binder = restart_binder
+        self._restart_delay = restart_delay
+        self._restart_tasks: dict[str, asyncio.Task[None]] = {}
         self._log = log or (lambda _m: None)
         self._warn = warn or (lambda _m: None)
         self.grants = grants or FileGrantStore(root / "grants.json")
@@ -259,6 +267,8 @@ class ExtensionRuntime:
                     self._log(f"[extensions] removed expired attachments: {pruned}")
             except Exception as exc:  # noqa: BLE001 - housekeeping must not block start-up
                 self._warn(f"[extensions] attachment cleanup failed: {exc}")
+        for manifest in list(self.manager.manifests.values()):
+            self._bind_restart(manifest)
         resolution = self.manager.resolve()
         for ext_id, issues in sorted(resolution.excluded.items()):
             report.excluded[ext_id] = [f"{i.code}: {i.message}" for i in issues]
@@ -304,6 +314,7 @@ class ExtensionRuntime:
             return "its manifest could not be read"
         if manifest.entry is None:
             return "it has no entry point"
+        self._bind_restart(manifest)
         if not self.installed.is_enabled(extension_id):
             return "it is switched off"
         resolution = self.manager.resolve()
@@ -315,8 +326,51 @@ class ExtensionRuntime:
             return "started"
         return str(self.supervisor.status()[extension_id]["last_error"] or state.value)
 
+    # ------------------------------------------- settings that restart an extension
+
+    def _bind_restart(self, manifest: Manifest) -> None:
+        """If a setting of ``manifest`` is marked ``restart``, changing it restarts it."""
+        if self._restart_binder is None or manifest.entry is None:
+            return
+        if not any(field.restart for field in manifest.config):
+            return
+        ext_id = manifest.id
+
+        async def restart() -> None:
+            self.restart_soon(ext_id)
+
+        self._restart_binder(f"ext:{ext_id}", restart)
+
+    def restart_soon(self, extension_id: str) -> None:
+        """Restart an extension in a moment. Settings saved one after the other (a token and
+        an address) restart it once, after the last."""
+        pending = self._restart_tasks.pop(extension_id, None)
+        if pending is not None:
+            pending.cancel()
+        self._restart_tasks[extension_id] = asyncio.ensure_future(
+            self._restart_after(extension_id)
+        )
+
+    async def _restart_after(self, extension_id: str) -> None:
+        try:
+            await asyncio.sleep(self._restart_delay)
+            self._log(f"[extensions] {extension_id}: a setting changed, restarting")
+            outcome = await self.activate(extension_id)
+            if outcome != "started":
+                self._warn(f"[extensions] {extension_id} did not restart: {outcome}")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a failed restart is a log line
+            self._warn(f"[extensions] {extension_id} restart failed: {exc}")
+        finally:
+            if self._restart_tasks.get(extension_id) is asyncio.current_task():
+                self._restart_tasks.pop(extension_id, None)
+
     async def stop(self) -> None:
         """Stop every extension and close every session."""
+        for task in self._restart_tasks.values():
+            task.cancel()
+        self._restart_tasks.clear()
         await self.supervisor.stop_all()
         await self.gateway.close_all()
         self.started = False
@@ -450,9 +504,12 @@ async def start_extension_runtime() -> StartReport | None:
         register_github_token()
         defaults_note = await _install_defaults(root)
         legacy_note = await _migrate_legacy(root)
+        from core.config_manager import config_registry
+
         runtime = ExtensionRuntime(
             root,
             core_api_ports(),
+            restart_binder=config_registry.register_reload_handler,
             interface_ports=core_interface_ports(),
             call_ports=core_call_ports(),
             avatar_loader=core_avatar,

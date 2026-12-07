@@ -89,6 +89,9 @@ Plugins, store and the WebUI
    detail pane of every extension-backed plugin. Repositories lists, adds and removes
    repositories (a development folder is one too); the official one shows as *built in* and
    cannot be removed; an untrusted one asks for confirmation in an in-app modal.
+   A repository card shows only a **Signed** tag, not the key: **Edit** opens the full values,
+   the publisher key included, and saves them only if the repository still answers with them
+   (otherwise it stays as it was).
 #. Changelog and versions (**new**): open an extension in the Catalog: its details have a
    **What is new** block with the version, the date and the notes of its newest releases
    (an extension installed from a repository that has gone away still shows its own). In the
@@ -138,6 +141,33 @@ Plugins, store and the WebUI
 #. Add External Endpoint: the **OpenAI / Claude API** button with its provider dropdown fills
    protocol, address, name and key hint; Gemini and Harmony keep their own buttons.
 #. The plugin guide text is readable (it was made smaller).
+
+#. **Update arrow, permission shield and the permissions switches** (Plugins > Installed): an
+   extension that is up to date shows **no** arrow and, once everything it declares is allowed,
+   no shield (both used to show on every extension: the ``hidden`` attribute lost to the CSS).
+   Install an extension and decline its permissions: it is still listed (red LED, "waiting for
+   permissions") with the shield; click it, the pane has **Permissions**, one switch each with
+   what it means, **Allow all**, and **Apply**: the extension restarts and works, the shield
+   goes. Switch one off and Apply: that call is refused at once. An extension that crashed at
+   start (Telegram bot without ``config`` and ``log``) is in the list with its error.
+#. **Plugin detail cards** (Catalog, Installed and Repositories, desktop and phone width): the same
+   look in all three. A hero with the icon, the name, the id and badges (installed version, update,
+   experimental, default, repository; in Installed also Running / Off / Failed, Extension or Core
+   component, the category); the main button in the highlight colour; the facts as small tiles;
+   "What is new" as a timeline; Permissions as a card; a red Uninstall at the end. Repositories are
+   cards with Trusted / Signed badges, the offered count and Remove; the add form is a grid. Check
+   nothing overflows, and the text stays readable on the light and the dark skin.
+#. **A setting that restarts the extension** (``restart = true``: Telegram bot token, Discord
+   token, Fluxer and Matrix connection settings, the OpenAI API port): change one on the
+   extension's settings; about two seconds later the log says "a setting changed, restarting"
+   and the extension is running again with the new value (a wrong token: the log says Telegram
+   refused it, a right one: it connects). Change two of them in a row: one restart. A setting
+   without the flag (a voice, a language) does not restart anything.
+#. **Every installed extension can be switched off, not only uninstalled** (Plugins > Installed):
+   Telegram bot, Discord and the others have the switch, also when they are idle (no token) or
+   crashed. Off: the process stops, the LED goes grey, the entry stays in the list; on: it starts
+   again. **A token saved while the extension runs** (Telegram bot, Discord, Fluxer) is picked up
+   within about 5 seconds, no restart: the log says it is idle until it is set, then it connects.
 
 Skins
 -----

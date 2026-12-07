@@ -80,6 +80,7 @@ class TestRoutes:
             "disable",
             "grant",
             "repo/add",
+            "repo/edit",
             "repo/remove",
         ):
             assert (
@@ -250,6 +251,49 @@ class TestRoutes:
         assert (await post(store, "repo/remove", {"name": "other"}))["ok"] is False
 
     @pytest.mark.asyncio
+    async def test_a_repository_is_shown_in_full_and_edited_and_a_bad_edit_changes_nothing(
+        self, store: dict[str, Any], tmp_path: Path
+    ) -> None:
+        other = Repo(tmp_path / "other", tmp_path)
+        other.add("dev/extra")
+        other.publish()
+        await post(store, "repo/add", {"name": "other", "location": str(other.dir)})
+        web = store["web"]
+        listed = (await web.get("/api/extensions/store", headers=OK)).json()
+        row = next(r for r in listed["repositories"] if r["name"] == "other")
+        assert "public_key" not in row  # the list says only whether it is signed
+        full = (
+            await web.get("/api/extensions/store/repo?name=other", headers=OK)
+        ).json()
+        assert full["ok"] and full["repository"]["public_key"] == ""
+        assert (
+            await web.get("/api/extensions/store/repo?name=other")
+        ).status_code == 401
+        assert (
+            await web.get("/api/extensions/store/repo?name=nope", headers=OK)
+        ).json()["ok"] is False
+
+        edited = await post(
+            store,
+            "repo/edit",
+            {"name": "other", "location": str(other.dir), "trusted": True},
+        )
+        assert edited["ok"] and edited["packages"] == 1
+        assert store["inst"].repos.get("other").trusted is True  # type: ignore[union-attr]
+
+        bad = await post(
+            store, "repo/edit", {"name": "other", "location": str(tmp_path / "nowhere")}
+        )
+        assert bad["ok"] is False
+        kept = store["inst"].repos.get("other")
+        assert (
+            kept is not None
+            and kept.location == str(other.dir)
+            and kept.trusted is True
+        )
+        assert (await post(store, "repo/edit", {"name": "ghost"}))["ok"] is False
+
+    @pytest.mark.asyncio
     async def test_mod_io_is_added_with_no_address_and_is_not_trusted(
         self, store: dict[str, Any], monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -261,14 +305,22 @@ class TestRoutes:
         repo = store["inst"].repos.get("modio")
         assert repo is not None
         assert (repo.kind, repo.location, repo.trusted, repo.public_key) == (
-            "modio", "mod.io", False, "",
+            "modio",
+            "mod.io",
+            False,
+            "",
         )
         # whatever the page sent, the address and the key are not the caller's to choose
         await post(store, "repo/remove", {"name": "modio"})
         added = await post(
             store,
             "repo/add",
-            {"kind": "modio", "name": "m", "location": "https://evil.test", "key": "AAAA"},
+            {
+                "kind": "modio",
+                "name": "m",
+                "location": "https://evil.test",
+                "key": "AAAA",
+            },
         )
         assert added["ok"]
         repo = store["inst"].repos.get("m")
@@ -756,5 +808,83 @@ class TestCatalogView:
             / "res/synth_webui/js/extension_store.js"
         ).read_text(encoding="utf-8")
         assert "function catalogView" in script and "function detail(x, root)" in script
-        assert "plugin-banner-icon" in script and "plugin-detail-desc" in script
+        assert (
+            "plugin-banner-icon" in script
+            and "ext-desc" in script
+            and "ext-hero" in script
+        )
         assert "'/icon/' + x.id" in script
+
+
+class TestPendingPermissions:
+    """An installed extension that was not granted what it declares is shown, like an update
+    arrow, and listed in the Plugins page even though it registered nothing."""
+
+    async def test_updates_lists_what_is_declared_and_not_granted(
+        self, store: dict[str, Any]
+    ) -> None:
+        await post(store, "install", {"id": "dev/one"})  # installed, nothing granted
+        reply = (
+            await store["web"].get("/api/extensions/store/updates", headers=OK)
+        ).json()
+        assert reply["ungranted"]["dev/one"] == ["log", "storage"]
+        await post(store, "grant", {"id": "dev/one"})
+        reply = (
+            await store["web"].get("/api/extensions/store/updates", headers=OK)
+        ).json()
+        assert "dev/one" not in reply["ungranted"]
+
+    async def test_the_overview_lists_an_extension_that_never_registered(
+        self, store: dict[str, Any]
+    ) -> None:
+        from core.extensions import webui_store
+
+        await post(store, "install", {"id": "dev/one"})
+        found = webui_store.installed_overview()  # the fixture built the router
+        assert found["dev/one"]["ungranted"] == ["log", "storage"]
+        assert found["dev/one"]["enabled"] is True
+
+    async def test_a_grant_restarts_the_extension(self, store: dict[str, Any]) -> None:
+        await post(store, "install", {"id": "dev/one"})
+        reply = await post(store, "grant", {"id": "dev/one"})
+        assert reply["ok"] and "runtime" in reply
+
+
+class TestPermissionSwitches:
+    """The permissions of an installed extension, one switch each."""
+
+    async def test_lists_what_is_declared_with_what_is_granted(
+        self, store: dict[str, Any]
+    ) -> None:
+        await post(store, "install", {"id": "dev/one"})
+        await post(store, "grant", {"id": "dev/one", "capabilities": ["log"]})
+        reply = (
+            await store["web"].get(
+                "/api/extensions/store/permissions?id=dev/one", headers=OK
+            )
+        ).json()
+        assert [(p["name"], p["granted"]) for p in reply["permissions"]] == [
+            ("log", True),
+            ("storage", False),
+        ]
+
+    async def test_setting_makes_the_list_exactly_what_is_granted(
+        self, store: dict[str, Any]
+    ) -> None:
+        await post(store, "install", {"id": "dev/one", "grant": True})
+        reply = await post(
+            store, "permissions", {"id": "dev/one", "granted": ["storage"]}
+        )
+        assert reply["ok"] and reply["granted"] == ["storage"]
+        assert store["inst"].grants.granted("dev/one") == frozenset({"storage"})
+        assert "runtime" in reply
+
+    async def test_it_cannot_grant_more_than_was_declared(
+        self, store: dict[str, Any]
+    ) -> None:
+        await post(store, "install", {"id": "dev/one"})
+        reply = await post(
+            store, "permissions", {"id": "dev/one", "granted": ["log", "voice.play"]}
+        )
+        assert not reply["ok"] and "voice.play" in reply["error"]
+        assert store["inst"].grants.granted("dev/one") == frozenset()

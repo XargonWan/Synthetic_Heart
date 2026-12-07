@@ -268,6 +268,33 @@ class ConfigRegistry:
             self._load_definition_sync(definition)
         return definition.value
 
+    async def get_value_async(self, key: str, default: Any, **kwargs: Any) -> Any:
+        """:meth:`get_value` for code that runs inside the event loop.
+
+        ``get_value`` cannot read the database from a running loop: a key read for the first time
+        there is answered with its default and only recovered by a later sweep (seconds, at
+        start-up). Here the read is awaited, so the first answer is the stored value.
+        """
+        value = self.get_value(key, default, **kwargs)
+        definition = self._definitions.get(key)
+        if (
+            definition is None
+            or definition.getter is not None
+            or definition.env_override
+            or key not in self._deferred_keys
+        ):
+            return value
+        try:
+            raw_value = await self._load_from_db(key)
+        except ConfigStoreUnavailable:
+            return value  # still not readable: the default stays until the sweep
+        self._deferred_keys.pop(key, None)
+        if raw_value is not None:
+            definition.raw_value = raw_value
+            definition.value = self._convert_value(definition, raw_value)
+            definition.loaded = True
+        return definition.value
+
     async def get_persisted_value(self, key: str, default: Any) -> Any:
         """Return the value actually persisted in the DB, bypassing any getter.
 

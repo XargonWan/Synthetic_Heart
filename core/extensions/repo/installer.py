@@ -804,6 +804,23 @@ class Installer:
         self.grants.grant(extension_id, *sorted(wanted))
         return sorted(wanted)
 
+    def permissions(self, extension_id: str) -> list[tuple[str, bool]]:
+        """``(capability, granted)`` for everything the manifest declares, in its order."""
+        given = self.grants.granted(extension_id)
+        return [(c, c in given) for c in self.requested_capabilities(extension_id)]
+
+    def set_permissions(self, extension_id: str, granted: list[str]) -> list[str]:
+        """Make ``granted`` exactly what is granted: switched-on ones are added, the rest are
+        taken away. Never more than the manifest declares."""
+        declared = set(self.requested_capabilities(extension_id))
+        extra = set(granted) - declared
+        if extra:
+            raise InstallError(
+                f"{extension_id} did not declare: {', '.join(sorted(extra))}"
+            )
+        self.grants.set_granted(extension_id, sorted(set(granted)))
+        return sorted(set(granted))
+
     # -------------------------------------------------------------- listing
 
     def rows(self, *, refresh: bool = False) -> tuple[list[Row], list[str]]:

@@ -102,14 +102,23 @@ def register_core_api(
                 return item
         raise RpcError(ErrorCode.INVALID_PARAMS, f"unknown config key: {key}")
 
+    async def read_setting(extension_id: str, field: Any) -> Any:
+        """One setting. A port that can answer from inside the event loop (the Core's: the
+        stored value, not a default recovered later) does; the others answer directly."""
+        asynchronous = getattr(ports.config, "aget", None)
+        if asynchronous is not None:
+            return await asynchronous(extension_id, field)
+        return ports.config.get(extension_id, field)
+
     async def config_get(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
         field = declared(ctx, args["key"])
-        return {"value": ports.config.get(ctx.extension_id, field)}
+        return {"value": await read_setting(ctx.extension_id, field)}
 
     async def config_all(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
         return {
             "values": {
-                f.key: ports.config.get(ctx.extension_id, f) for f in ctx.manifest.config
+                f.key: await read_setting(ctx.extension_id, f)
+                for f in ctx.manifest.config
             }
         }
 

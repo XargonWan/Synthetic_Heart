@@ -1167,6 +1167,12 @@
         }
         .plugin-banner-update:hover { background: var(--accent); color: var(--background); }
         .plugin-banner-update:disabled { opacity: .5; cursor: default; }
+        /* display:inline-flex above would otherwise win over the hidden attribute: the arrow
+           and the shield showed on every plugin, whatever the Core said. */
+        .plugin-banner-update[hidden] { display: none; }
+        /* Permissions waiting to be granted: the colour of a warning, not of an update. */
+        .plugin-banner-grant { border-color: var(--warning, #e0a030); color: var(--warning, #e0a030); }
+        .plugin-banner-grant:hover { background: var(--warning, #e0a030); color: var(--background); }
         .plugin-banner-run {
             flex: 0 0 auto;
             display: inline-flex;
@@ -1248,6 +1254,85 @@
         .plugin-toggle input:disabled + .slider {
             opacity: 0.4;
             cursor: not-allowed;
+        }
+        /* ---- Extension detail cards (Catalog, Installed, Repositories) ---- */
+        .ext-hero { display: flex; align-items: flex-start; gap: 1rem; margin: 0 0 1rem; }
+        .ext-hero-icon {
+            flex: 0 0 auto; width: 64px; height: 64px; border-radius: 16px; object-fit: contain;
+            padding: 8px; box-sizing: border-box; background: #1c1c1e;
+            border: 1px solid var(--border); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+        }
+        .ext-hero-info { min-width: 0; flex: 1 1 auto; }
+        .ext-title { margin: 0; font-size: 1.3rem; line-height: 1.2; }
+        .ext-id {
+            margin-top: 2px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 0.76rem; color: var(--muted, #8b8ca8); word-break: break-all;
+        }
+        .ext-by { margin-top: 4px; font-size: 0.85rem; color: var(--text-soft); }
+        .ext-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+        .ext-badge {
+            display: inline-flex; align-items: center; gap: 5px; padding: 2px 10px;
+            border-radius: 999px; font-size: 0.74rem; font-weight: 600; letter-spacing: 0.01em;
+            border: 1px solid var(--border-strong); color: var(--text-soft);
+            background: rgba(255, 255, 255, 0.05);
+        }
+        .ext-badge.ok { color: var(--success); border-color: rgba(24, 201, 140, 0.45); background: rgba(24, 201, 140, 0.1); }
+        .ext-badge.accent { color: var(--accent); border-color: rgba(107, 254, 254, 0.5); background: var(--accent-soft); }
+        .ext-badge.warn { color: var(--warn); border-color: rgba(243, 192, 77, 0.45); background: rgba(243, 192, 77, 0.1); }
+        .ext-badge.err { color: var(--error); border-color: rgba(255, 123, 147, 0.45); background: rgba(255, 123, 147, 0.1); }
+        .ext-badge.muted { color: var(--muted, #8b8ca8); }
+        .ext-badge .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+        .ext-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 1.1rem; }
+        .ext-actions .pill { padding: 0.5rem 1.15rem; font-weight: 600; }
+        .ext-actions .pill.pill-accent {
+            background: var(--accent); color: var(--accent-contrast); border-color: var(--accent);
+        }
+        .ext-actions .pill.btn-danger { margin-left: auto; }
+        .ext-desc { color: var(--text); line-height: 1.6; margin: 0 0 1.1rem; white-space: pre-wrap; }
+        .ext-section {
+            margin: 0 0 1rem; padding: 0.9rem 1rem; border-radius: 12px;
+            border: 1px solid var(--border); background: var(--surface-alt);
+        }
+        .ext-section-title {
+            margin: 0 0 0.6rem; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.09em;
+            text-transform: uppercase; color: var(--muted, #8b8ca8);
+        }
+        .ext-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0 0 1rem; }
+        .ext-fact { padding: 0.65rem 0.85rem; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-alt); }
+        .ext-fact-label { font-size: 0.68rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted, #8b8ca8); }
+        .ext-fact-value { margin-top: 3px; font-weight: 600; word-break: break-word; }
+        .ext-release { position: relative; margin: 0 0 0.8rem 6px; padding: 0 0 0 16px; border-left: 2px solid var(--border-strong); }
+        .ext-release:last-child { margin-bottom: 0; }
+        .ext-release::before {
+            content: ""; position: absolute; left: -6px; top: 3px; width: 10px; height: 10px;
+            border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--surface-alt);
+        }
+        .ext-release-head { display: flex; align-items: baseline; gap: 8px; }
+        .ext-release-version { font-weight: 700; }
+        .ext-release-date { font-size: 0.78rem; color: var(--muted, #8b8ca8); }
+        .ext-release ul { margin: 4px 0 0; padding-left: 18px; color: var(--text-soft); line-height: 1.5; }
+        .ext-alert {
+            margin: 0 0 1rem; padding: 0.7rem 0.9rem; border-radius: 10px; font-size: 0.85rem;
+            border: 1px solid rgba(255, 123, 147, 0.4); background: rgba(255, 123, 147, 0.08); color: var(--error);
+        }
+        .ext-repo-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; margin: 0 0 1.2rem; }
+        .ext-repo { padding: 0.9rem 1rem; border-radius: 14px; border: 1px solid var(--border); background: var(--surface-alt); display: flex; flex-direction: column; gap: 8px; }
+        .ext-repo-head { display: flex; align-items: center; gap: 10px; }
+        .ext-repo-name { font-size: 1.05rem; font-weight: 700; flex: 1 1 auto; min-width: 0; word-break: break-word; }
+        .ext-repo-where { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.76rem; color: var(--text-soft); word-break: break-all; }
+        .ext-repo-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; }
+        .ext-repo-foot .meta { flex: 1 1 auto; }
+        .ext-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px 14px; align-items: end; }
+        .ext-form label { display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; color: var(--text-soft); }
+        .ext-form input[type="text"] {
+            width: 100%; box-sizing: border-box; padding: 0.5rem 0.7rem; border-radius: 9px;
+            border: 1px solid var(--border-strong); background: rgba(0, 0, 0, 0.25); color: var(--text);
+        }
+        .ext-form input[type="text"]:focus { outline: none; border-color: var(--accent); }
+        .ext-form .ext-check { flex-direction: row; align-items: center; gap: 8px; }
+        @media (max-width: 640px) {
+            .ext-hero-icon { width: 52px; height: 52px; border-radius: 13px; }
+            .ext-actions .pill.btn-danger { margin-left: 0; }
         }
         .plugin-detail-title {
             display: flex;

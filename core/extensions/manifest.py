@@ -368,6 +368,9 @@ class ConfigField:
     #: system or the outside: a credential, an address, a switch that makes the synth act) or
     #: ``""`` (not classified, the default). For the day the synth can edit its own settings.
     safety: str = ""
+    #: Changing this setting restarts the extension (a token, an address, a port: read once
+    #: at start). Declared on the setting itself, so the Core needs no list of its own.
+    restart: bool = False
 
 
 @dataclass(frozen=True)
@@ -1279,6 +1282,7 @@ def _parse_config(data: Mapping[str, Any], c: _Collector) -> tuple[ConfigField, 
                     "default",
                     "chat",
                     "safety",
+                    "restart",
                 }
             ),
             path,
@@ -1317,6 +1321,7 @@ def _parse_config(data: Mapping[str, Any], c: _Collector) -> tuple[ConfigField, 
                 default=default,
                 chat=chat,
                 safety=safety,
+                restart=c.boolean(item, "restart", path),
             )
         )
     return tuple(fields)

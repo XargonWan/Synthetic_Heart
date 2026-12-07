@@ -38,6 +38,10 @@ class MemoryGrantStore:
     def grant(self, extension_id: str, *capabilities: str) -> None:
         self._grants.setdefault(extension_id, set()).update(capabilities)
 
+    def set_granted(self, extension_id: str, capabilities: Iterable[str]) -> None:
+        """Make ``capabilities`` exactly what is granted to ``extension_id``."""
+        self._grants[extension_id] = set(capabilities)
+
     def revoke(self, extension_id: str, *capabilities: str) -> None:
         if capabilities:
             self._grants.get(extension_id, set()).difference_update(capabilities)
@@ -88,6 +92,13 @@ class FileGrantStore:
         self._load()
         table = {k: set(v) for k, v in self._cache.items()}
         table.setdefault(extension_id, set()).update(capabilities)
+        self.save(table)
+
+    def set_granted(self, extension_id: str, capabilities: Iterable[str]) -> None:
+        """Make ``capabilities`` exactly what is granted to ``extension_id`` and persist."""
+        self._load()
+        table = {k: set(v) for k, v in self._cache.items() if k != extension_id}
+        table[extension_id] = set(capabilities)
         self.save(table)
 
     def revoke_all(self, extension_id: str) -> None:

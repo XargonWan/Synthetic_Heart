@@ -179,3 +179,64 @@ class TestCorePorts:
         ).stdout.strip()
         assert out == "False False"
         assert core_ports.config_key("a/b", "K")
+
+
+class TestSettingReadInsideTheEventLoop:
+    """The first read of a stored setting from inside the running loop used to answer the
+    default (the database cannot be read synchronously there): an extension that read its
+    token at start-up saw none and idled."""
+
+    @pytest.mark.asyncio
+    async def test_the_registry_awaits_the_stored_value(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from core.config_manager import ConfigRegistry
+
+        registry = ConfigRegistry()
+
+        async def stored(key: str) -> str:
+            return "stored-token"
+
+        monkeypatch.setattr(registry, "_load_from_db", stored)
+        # what a plain read answers from inside a loop: the default, the real one is deferred
+        assert registry.get_value("EXT__DEV_SX__TOKEN", "", allow_env_override=False) == ""
+        registry = ConfigRegistry()
+        monkeypatch.setattr(registry, "_load_from_db", stored)
+        value = await registry.get_value_async(
+            "EXT__DEV_SX__TOKEN", "", allow_env_override=False
+        )
+        assert value == "stored-token"
+        # and it is the value from now on
+        assert registry.get_value("EXT__DEV_SX__TOKEN", "") == "stored-token"
+
+    @pytest.mark.asyncio
+    async def test_an_unreadable_store_keeps_the_default(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from core.config_manager import ConfigRegistry, ConfigStoreUnavailable
+
+        registry = ConfigRegistry()
+
+        async def down(key: str) -> str:
+            raise ConfigStoreUnavailable(key, "no database yet")
+
+        monkeypatch.setattr(registry, "_load_from_db", down)
+        value = await registry.get_value_async("K_DOWN", "fallback")
+        assert value == "fallback"
+
+    @pytest.mark.asyncio
+    async def test_the_core_port_uses_it_and_the_gateway_prefers_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from core.config_manager import config_registry
+
+        seen: list[str] = []
+
+        async def fake_async(key: str, default: Any, **kwargs: Any) -> Any:
+            seen.append(key)
+            return "from-the-store"
+
+        monkeypatch.setattr(config_registry, "get_value_async", fake_async)
+        field = ConfigField(key="TOKEN", restart=True)
+        assert await CoreConfig().aget("dev/x", field) == "from-the-store"
+        assert seen == ["EXT__DEV_SX__TOKEN"]

@@ -193,9 +193,19 @@
         } catch (e) { /* the menu simply stays as it was */ }
     }
 
+    // An extension appears in the menu once it has started and connected, a moment after it
+    // is installed, granted or switched on: read again right away and twice more shortly after,
+    // so the entry does not wait for the next periodic read.
+    function refreshSoon() {
+        refresh();
+        setTimeout(refresh, 2000);
+        setTimeout(refresh, 6000);
+    }
+
     function start() {
         refresh();
         setInterval(refresh, REFRESH_MS);
+        document.addEventListener('synth-extensions-changed', refreshSoon);
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
     else start();

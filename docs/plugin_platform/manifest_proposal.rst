@@ -226,6 +226,7 @@ exists:
    sensitive = true
    safety = "unsafe"
    label = "API token"
+   restart = true      # read once at start: changing it restarts the extension
 
    # A setting the operator fills in with a chat the extension may deliver to
    # (needs the capability "chats.deliver", and the other way round).
@@ -253,6 +254,19 @@ The Core keeps it on the setting (``ConfigDefinition.safety``, listed with the d
 the same word is accepted by ``register_exposed_var(..., safety=...)``. Registering a key twice
 keeps the stricter level. The official and Raine repositories require every setting to declare
 one.
+
+Settings that restart the extension
+-----------------------------------
+
+A setting the extension reads once, at start (a token, an address, a port), carries
+``restart = true`` on its own ``[config.KEY]``. When the operator changes it (Settings, the
+Plugins page or the API) the Core restarts that extension a moment later, so the new value
+takes effect without restarting SyntH. Several such settings saved one after the other restart
+it **once**, after the last. A setting the extension reads on every use (a language, a voice, a
+list of chats) does **not** carry it: restarting would drop a call or a visit for nothing. The
+Core keeps the flag on the exposed variable (``needs_component_reload``, component
+``ext:<id>``); the runtime registers the reload handler for every extension that has one, at
+start and when an extension is installed, updated or switched on.
 
 Implemented in M1
 -----------------

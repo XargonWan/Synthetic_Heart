@@ -4231,18 +4231,51 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             pane.appendChild(backBtn);
                         }
 
-                        const title = document.createElement('div');
-                        title.className = 'plugin-detail-title';
+                        // Who it is: icon, name, where it comes from and the state it is in.
+                        const hero = document.createElement('div');
+                        hero.className = 'ext-hero';
                         const img = document.createElement('img');
+                        img.className = 'ext-hero-icon';
                         img.src = item.icon_url || `/api/plugins/${encodeURIComponent(item.name)}/icon`;
                         img.alt = '';
                         img.onerror = () => { img.onerror = null; img.src = LOGO_FALLBACK; };
-                        title.appendChild(img);
+                        hero.appendChild(img);
+                        const heroInfo = document.createElement('div');
+                        heroInfo.className = 'ext-hero-info';
                         const h = document.createElement('h3');
-                        h.style.margin = '0';
+                        h.className = 'ext-title';
                         h.textContent = item.display_name || item.name || 'Plugin';
-                        title.appendChild(h);
-                        pane.appendChild(title);
+                        heroInfo.appendChild(h);
+                        const idLine = document.createElement('div');
+                        idLine.className = 'ext-id';
+                        idLine.textContent = item.extension_id || item.name || '';
+                        heroInfo.appendChild(idLine);
+                        if (Array.isArray(item.authors) && item.authors.length) {
+                            const by = document.createElement('div');
+                            by.className = 'ext-by';
+                            by.textContent = 'By ' + item.authors.join(' and ');
+                            heroInfo.appendChild(by);
+                        }
+                        const badges = document.createElement('div');
+                        badges.className = 'ext-badges';
+                        const addBadge = (text, kind, dot) => {
+                            const b = document.createElement('span');
+                            b.className = 'ext-badge' + (kind ? ' ' + kind : '');
+                            if (dot) { const d = document.createElement('span'); d.className = 'dot'; b.appendChild(d); }
+                            b.appendChild(document.createTextNode(text));
+                            badges.appendChild(b);
+                        };
+                        if (!item.is_mcp) {
+                            const stateBadge = { green: ['Running', 'ok'], red: ['Failed', 'err'], orange: ['Warning', 'warn'] }[item.led] || ['Off', 'muted'];
+                            addBadge(item.enabled === false ? 'Off' : stateBadge[0], item.enabled === false ? 'muted' : stateBadge[1], true);
+                        }
+                        if (item.version) addBadge('v' + item.version, 'accent');
+                        addBadge(item.extension_id ? 'Extension' : (item.is_mcp ? 'MCP server' : 'Core component'), 'muted');
+                        if (item.category) addBadge(item.category, 'muted');
+                        if (Array.isArray(item.ungranted) && item.ungranted.length) addBadge('Permissions waiting', 'warn');
+                        heroInfo.appendChild(badges);
+                        hero.appendChild(heroInfo);
+                        pane.appendChild(hero);
 
                         if (item.is_mcp) {
                             const note = document.createElement('div');
@@ -4259,15 +4292,9 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         const descText = item.description || '';
                         if (descText) {
                             const desc = document.createElement('div');
-                            desc.className = 'plugin-detail-desc';
+                            desc.className = 'ext-desc';
                             desc.textContent = descText;
                             pane.appendChild(desc);
-                        }
-                        if (Array.isArray(item.authors) && item.authors.length) {
-                            const by = document.createElement('div');
-                            by.className = 'plugin-detail-author meta';
-                            by.textContent = 'By ' + item.authors.join(' and ');
-                            pane.appendChild(by);
                         }
                         const detailsText = item.details || '';
                         if (detailsText && detailsText !== descText) {
@@ -4279,7 +4306,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                         if (item.error) {
                             const err = document.createElement('div');
-                            err.className = 'component-error';
+                            err.className = 'ext-alert';
                             err.textContent = item.error;
                             pane.appendChild(err);
                         }
@@ -4295,11 +4322,21 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             console.warn('Detail hook failed for', item.name, hookErr);
                         }
 
+                        // Extension-backed components show what they may do, one switch each.
+                        if (item.extension_id && window.SynthExtensionUpdates
+                            && typeof window.SynthExtensionUpdates.permissionsPanel === 'function') {
+                            pane.appendChild(window.SynthExtensionUpdates.permissionsPanel(
+                                item.extension_id, item.display_name || item.name));
+                        }
+
                         // Extension-backed components can be removed from their own pane.
                         if (item.extension_id && window.SynthExtensionUpdates
                             && typeof window.SynthExtensionUpdates.uninstallButton === 'function') {
-                            pane.appendChild(window.SynthExtensionUpdates.uninstallButton(
+                            const actionBar = document.createElement('div');
+                            actionBar.className = 'ext-actions';
+                            actionBar.appendChild(window.SynthExtensionUpdates.uninstallButton(
                                 item.extension_id, item.display_name || item.name));
+                            pane.appendChild(actionBar);
                         }
 
                         // Optional metadata-driven "Run Now" button.
@@ -4757,6 +4794,14 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                     controls.appendChild(window.SynthExtensionUpdates.button(item.extension_id));
                                 }
 
+                                // Permissions the extension declares and nobody granted: the
+                                // same kind of marker as the update arrow, to act on it.
+                                if (item.extension_id && window.SynthExtensionUpdates
+                                    && typeof window.SynthExtensionUpdates.grantButton === 'function') {
+                                    controls.appendChild(window.SynthExtensionUpdates.grantButton(
+                                        item.extension_id, item.ungranted));
+                                }
+
                                 // Toggle: hidden for MCP servers and for plugins that
                                 // cannot be disabled (core). POSTs to /api/components/toggle.
                                 if (!item.is_mcp && item.disable_allowed !== false) {
@@ -4775,11 +4820,19 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                         cb.disabled = true;
                                         const desired = cb.checked;
                                         try {
-                                            const post = (withRequirements) => fetch('/api/components/toggle', {
-                                                method: 'POST',
-                                                headers: { 'Content-Type': 'application/json' },
-                                                body: JSON.stringify({ name: item.name, enabled: desired, with_requirements: withRequirements })
-                                            });
+                                            // An extension is switched on and off through the Store, which
+                                            // starts or stops its process; anything else through the components.
+                                            const post = (withRequirements) => (item.extension_id
+                                                ? fetch('/api/extensions/store/' + (desired ? 'enable' : 'disable'), {
+                                                    method: 'POST',
+                                                    headers: { 'Content-Type': 'application/json' },
+                                                    body: JSON.stringify({ id: item.extension_id })
+                                                })
+                                                : fetch('/api/components/toggle', {
+                                                    method: 'POST',
+                                                    headers: { 'Content-Type': 'application/json' },
+                                                    body: JSON.stringify({ name: item.name, enabled: desired, with_requirements: withRequirements })
+                                                }));
                                             let resp = await post(false);
                                             if (resp.status === 409) {
                                                 // The plugin needs another one that is off (or another needs
@@ -4802,6 +4855,12 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                                 let detail = 'HTTP ' + resp.status;
                                                 try { const b = await resp.json(); detail = b.detail || detail; } catch (e) { /* ignore */ }
                                                 throw new Error(detail);
+                                            }
+                                            if (item.extension_id) {
+                                                // The Store answers 200 with ``ok: false`` and the reason.
+                                                let b = {};
+                                                try { b = await resp.json(); } catch (e) { /* ignore */ }
+                                                if (b.ok === false) throw new Error(b.error || 'Not allowed');
                                             }
                                             if (window.showToast) window.showToast((desired ? 'Enabled ' : 'Disabled ') + (item.display_name || item.name));
                                             await loadComponentsSummary();

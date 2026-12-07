@@ -12642,6 +12642,8 @@ class SynthWebUIInterface:
                     "icon_url": f"/api/plugins/{name}/icon",
                     "guide": self._read_plugin_guide(info, name),
                     "config_components": config_components,
+                    # The extension that provides this plugin (None for a built-in one).
+                    "extension_id": getattr(plugin, "extension_id", None),
                     **capability_flags,
                     **run_meta,
                 }
@@ -12710,6 +12712,64 @@ class SynthWebUIInterface:
         # Interfaces are presented inside the same two-column grid as plugins,
         # grouped under the "Interfaces" category (no separate card).
         plugins_data.extend(interfaces_data)
+
+        # Installed extensions are always listed. One that registered nothing (it was
+        # never granted what it needs, or it crashed at start) would otherwise be missing
+        # from the very list where the person looks for it, and each one says what is
+        # waiting for a permission, like the arrow of an update.
+        try:
+            from core.extensions.webui_store import installed_overview
+
+            overview = installed_overview()
+            represented = {p.get("extension_id") for p in plugins_data}
+            for entry in plugins_data:
+                found = overview.get(entry.get("extension_id") or "")
+                if found is not None:
+                    entry["ungranted"] = found["ungranted"]
+                    # What comes from a repository can always be switched off (a Core
+                    # component decides for itself): the Store's state is the truth.
+                    entry["disable_allowed"] = True
+                    entry["enabled"] = found["enabled"]
+                    entry["version"] = found["version"]
+            for ext_id, found in sorted(overview.items()):
+                if ext_id in represented:
+                    continue
+                failed = found["state"] == "failed" or bool(found["ungranted"])
+                reason = found["error"] or (
+                    "waiting for permissions: " + ", ".join(found["ungranted"])
+                    if found["ungranted"]
+                    else ""
+                )
+                plugins_data.append(
+                    {
+                        "name": f"ext:{ext_id}",
+                        "display_name": found["name"],
+                        "description": found["description"],
+                        "authors": found["authors"],
+                        "actions": [],
+                        "status": "disabled"
+                        if not found["enabled"]
+                        else ("failed" if failed else "success"),
+                        "details": found["state"],
+                        "error": reason if found["enabled"] else "",
+                        "category": "Interfaces" if found["interfaces"] else "Various",
+                        "led": "grey"
+                        if not found["enabled"]
+                        else ("red" if failed else "green"),
+                        "enabled": found["enabled"],
+                        # An extension is switched on and off like any other plugin: the
+                        # page sends it to the Store's own route (it stops the process).
+                        "disable_allowed": True,
+                        "has_icon": True,
+                        "icon_url": f"/api/extensions/store/icon/{ext_id}",
+                        "guide": "",
+                        "extension_id": ext_id,
+                        "version": found["version"],
+                        "ungranted": found["ungranted"],
+                    }
+                )
+        except Exception as exc:  # noqa: BLE001
+            log_warning(f"{LOG_PREFIX} unable to list the installed extensions: {exc}")
 
         # Deduplicate plugins by name to avoid duplicates in the UI
         seen_p = set()

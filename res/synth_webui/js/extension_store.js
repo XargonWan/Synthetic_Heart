@@ -153,17 +153,17 @@
     }
 
     function labelled(text, input) {
-        return el('label', { style: 'display:flex;flex-direction:column;gap:2px;margin:0 10px 8px 0;font-size:0.85rem' }, [text, input]);
+        return el('label', {}, [text, input]);
     }
 
     function repoForm(root, data) {
-        const field = (placeholder, width) => el('input', { type: 'text', placeholder, style: 'width:' + width });
-        const name = field('official', '9em');
-        const location = field('folder, https:// URL, Git URL or github:owner/name', '24em');
+        const field = (placeholder) => el('input', { type: 'text', placeholder });
+        const name = field('official');
+        const location = field('folder, https:// URL, Git URL or github:owner/name');
         // A GitHub repository serves its catalog from a release, so what is typed here is the
         // release tag (``latest``, or ``latest-develop`` for a develop build); for a Git
         // repository it is a branch. The label says which, as soon as the address does.
-        const branch = field('release tag, e.g. latest-develop', '12em');
+        const branch = field('release tag, e.g. latest-develop');
         const branchLabel = el('span', { textContent: 'Release tag or branch' });
         const kindOf = () => {
             const where = location.value.trim();
@@ -173,10 +173,11 @@
             branch.placeholder = github ? 'latest, or latest-develop' : git ? 'main' : 'release tag (GitHub) or branch (Git)';
         };
         location.addEventListener('input', kindOf);
-        const key = field('base64, empty: unsigned', '24em');
+        const key = field('base64, empty: unsigned');
         const trusted = el('input', { type: 'checkbox' });
+        const trustedLabel = el('label', { className: 'ext-check' }, [trusted, 'Trust this repository']);
         const add = el('button', {
-            className: 'pill', textContent: 'Add repository', style: 'margin-bottom:8px',
+            className: 'pill pill-accent', textContent: 'Add repository',
             onclick: () => act('/repo/add', {
                 name: name.value, location: location.value, branch: branch.value,
                 key: key.value, trusted: trusted.checked,
@@ -185,24 +186,66 @@
         // The Synthetic Heart game on mod.io: one address, the same for everybody, so there is
         // nothing to type. Never trusted by default: mod.io signs nothing.
         const modio = el('button', {
-            className: 'pill', textContent: 'Add mod.io', style: 'margin-bottom:8px',
+            className: 'pill', textContent: 'Add mod.io',
             title: 'The community extensions published on mod.io/g/synthetic-heart',
             onclick: () => act('/repo/add', { name: 'modio', kind: 'modio' }, root),
         });
         const known = ((data && data.repositories) || []).some((r) => r.kind === 'modio');
-        return el('div', { style: 'margin-top:14px' }, [
-            el('h3', { textContent: 'Add a repository' }),
-            ...(known ? [] : [el('div', { style: 'margin-bottom:8px' }, [
+        const card = el('div', { className: 'ext-section' });
+        card.appendChild(el('div', { className: 'ext-section-title', textContent: 'Add a repository' }));
+        if (!known) {
+            card.appendChild(el('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px' }, [
                 modio,
-                el('span', { className: 'meta', textContent: ' Community extensions from mod.io, no address needed. Each install asks for your confirmation.' }),
-            ])]),
-            el('div', { style: 'display:flex;flex-wrap:wrap;align-items:flex-end' }, [
-                labelled('Name', name), labelled('Location', location),
-                el('label', { style: 'display:flex;flex-direction:column;gap:2px;margin:0 10px 8px 0;font-size:0.85rem' }, [branchLabel, branch]),
-                labelled('Publisher public key', key),
-                labelled('Trusted', trusted), add,
+                el('span', { className: 'meta', textContent: 'Community extensions from mod.io, no address needed. Each install asks for your confirmation.' }),
+            ]));
+        }
+        card.appendChild(el('div', { className: 'ext-form' }, [
+            labelled('Name', name), labelled('Location', location),
+            el('label', {}, [branchLabel, branch]),
+            labelled('Publisher public key', key),
+            trustedLabel, add,
+        ]));
+        return card;
+    }
+
+    // Edit a repository in place: the form replaces the card's details with the full values,
+    // the publisher key included, which the list only shows as "Signed".
+    async function editRepo(card, r, root) {
+        if (card.querySelector('.ext-form')) return;
+        let full = null;
+        try {
+            const data = await call('/repo?name=' + encodeURIComponent(r.name));
+            if (!data.ok) { toast(data.error || 'Failed', true); return; }
+            full = data.repository;
+        } catch (e) {
+            toast('Extensions: ' + e.message, true);
+            return;
+        }
+        const input = (value) => el('input', { type: 'text', value: value || '' });
+        const location = input(full.location);
+        const branch = input(full.branch);
+        const key = el('textarea', { rows: 3, spellcheck: false, placeholder: 'base64, empty: unsigned' });
+        key.value = full.public_key || '';
+        key.style.cssText = 'font-family:monospace;word-break:break-all;resize:vertical';
+        const trusted = el('input', { type: 'checkbox' });
+        trusted.checked = !!full.trusted;
+        const form = el('div', { className: 'ext-form' }, [
+            labelled('Location', location),
+            labelled(full.kind === 'github' ? 'Release tag' : 'Release tag or branch', branch),
+            labelled('Publisher public key', key),
+            el('label', { className: 'ext-check' }, [trusted, 'Trust this repository']),
+            el('div', { style: 'display:flex;gap:8px' }, [
+                el('button', {
+                    className: 'pill pill-accent', type: 'button', textContent: 'Save',
+                    onclick: () => act('/repo/edit', {
+                        name: r.name, location: location.value, branch: branch.value,
+                        key: key.value.trim(), trusted: trusted.checked,
+                    }, root),
+                }),
+                el('button', { className: 'pill', type: 'button', textContent: 'Cancel', onclick: () => render(root) }),
             ]),
         ]);
+        card.appendChild(form);
     }
 
     function repoTable(data, root) {
@@ -211,34 +254,43 @@
         }
         const offered = {};
         data.extensions.forEach((x) => { if (x.repo) offered[x.repo] = (offered[x.repo] || 0) + 1; });
-        const table = el('table', { style: 'width:100%' }, [
-            el('tr', {}, ['Name', 'Kind', 'Location', 'Key', 'Trusted', 'Extensions', ''].map(
-                (h) => el('th', { textContent: h, style: 'text-align:left' }))),
-        ]);
+        const list = el('div', { className: 'ext-repo-list' });
         data.repositories.forEach((r) => {
-            table.appendChild(el('tr', {}, [
-                el('td', {}, [el('strong', { textContent: r.name })]),
-                el('td', { textContent: r.kind }),
-                el('td', { textContent: r.location + (r.branch ? ' @ ' + r.branch : ''), style: 'word-break:break-all' }),
-                el('td', { textContent: r.fingerprint || 'none' }),
-                el('td', { textContent: r.trusted ? 'yes' : 'no' }),
-                el('td', { textContent: String(offered[r.name] || 0) }),
-                el('td', {}, r.builtin
-                    ? [el('span', { className: 'meta', textContent: 'built in' })]
-                    : [el('button', {
-                        className: 'pill', textContent: 'Remove',
-                        onclick: async () => {
-                            const yes = await ask({
-                                title: 'Remove the repository "' + r.name + '"?',
-                                message: 'What it installed stays installed.',
-                                confirmLabel: 'Remove', danger: true,
-                            });
-                            if (yes) act('/repo/remove', { name: r.name }, root);
-                        },
-                    })]),
-            ]));
+            const card = el('div', { className: 'ext-repo' });
+            const head = el('div', { className: 'ext-repo-head' });
+            head.appendChild(el('div', { className: 'ext-repo-name', textContent: r.name }));
+            head.appendChild(badge(r.kind, 'muted'));
+            card.appendChild(head);
+            card.appendChild(el('div', { className: 'ext-repo-where', textContent: r.location + (r.branch ? ' @ ' + r.branch : '') }));
+            const badges = el('div', { className: 'ext-badges', style: 'margin-top:0' });
+            badges.appendChild(r.trusted ? badge('Trusted', 'ok', true) : badge('Not trusted', 'warn'));
+            badges.appendChild(r.fingerprint ? badge('Signed', 'accent') : badge('Unsigned', 'muted'));
+            if (r.builtin) badges.appendChild(badge('Built in', 'muted'));
+            card.appendChild(badges);
+            const foot = el('div', { className: 'ext-repo-foot' });
+            const count = offered[r.name] || 0;
+            foot.appendChild(el('span', { className: 'meta', textContent: count + (count === 1 ? ' extension offered' : ' extensions offered') }));
+            if (!r.builtin) {
+                foot.appendChild(el('button', {
+                    className: 'pill', type: 'button', textContent: 'Edit',
+                    onclick: () => editRepo(card, r, root),
+                }));
+                foot.appendChild(el('button', {
+                    className: 'pill btn-danger', type: 'button', textContent: 'Remove',
+                    onclick: async () => {
+                        const yes = await ask({
+                            title: 'Remove the repository "' + r.name + '"?',
+                            message: 'What it installed stays installed.',
+                            confirmLabel: 'Remove', danger: true,
+                        });
+                        if (yes) act('/repo/remove', { name: r.name }, root);
+                    },
+                }));
+            }
+            card.appendChild(foot);
+            list.appendChild(card);
         });
-        return table;
+        return list;
     }
 
     // ---- Catalog: like Installed, a list with icons on the left, the details on the right ----
@@ -342,64 +394,96 @@
         return strip;
     }
 
+    function badge(text, kind, dot) {
+        const node = el('span', { className: 'ext-badge' + (kind ? ' ' + kind : '') });
+        if (dot) node.appendChild(el('span', { className: 'dot' }));
+        node.appendChild(document.createTextNode(text));
+        return node;
+    }
+
+    function fact(label, value) {
+        return el('div', { className: 'ext-fact' }, [
+            el('div', { className: 'ext-fact-label', textContent: label }),
+            el('div', { className: 'ext-fact-value', textContent: value }),
+        ]);
+    }
+
     function detail(x, root) {
-        const pane = el('div', { className: 'plugin-detail' });
-        const head = el('div', { style: 'display:flex;align-items:center;gap:14px;margin-bottom:10px' });
+        const pane = el('div', { className: 'plugin-detail ext-card' });
+
+        // Who it is: the icon, the name, the id, and what state it is in at a glance.
+        const hero = el('div', { className: 'ext-hero' });
         const icon = iconFor(x);
-        icon.style.cssText = 'width:44px;height:44px';
-        head.appendChild(icon);
-        const title = el('div');
-        title.appendChild(el('h3', { textContent: x.name || x.id, style: 'margin:0' }));
-        title.appendChild(el('div', { className: 'meta', textContent: x.id }));
-        head.appendChild(title);
-        pane.appendChild(head);
-        pane.appendChild(el('div', {
-            className: 'plugin-detail-desc',
-            textContent: x.description || 'No description.',
-        }));
+        icon.className = 'ext-hero-icon';
+        hero.appendChild(icon);
+        const info = el('div', { className: 'ext-hero-info' });
+        info.appendChild(el('h3', { className: 'ext-title', textContent: x.name || x.id }));
+        info.appendChild(el('div', { className: 'ext-id', textContent: x.id }));
         if (x.authors && x.authors.length) {
-            pane.appendChild(el('div', { className: 'plugin-detail-author meta', textContent: 'By ' + x.authors.join(' and ') }));
+            info.appendChild(el('div', { className: 'ext-by', textContent: 'By ' + x.authors.join(' and ') }));
         }
-        // What changed in the newest releases, from the manifest's changelog.
-        if (x.changelog && x.changelog.length) {
-            const news = el('div', { className: 'plugin-detail-news', style: 'margin:10px 0' });
-            news.appendChild(el('div', { className: 'meta', textContent: 'What is new', style: 'margin-bottom:4px' }));
-            x.changelog.forEach((r) => {
-                news.appendChild(el('div', { textContent: r.version + (r.date ? ' · ' + r.date : ''), style: 'font-weight:600;margin-top:6px' }));
-                const notes = el('ul', { style: 'margin:2px 0 0 18px;padding:0' });
-                (r.notes || []).forEach((n) => notes.appendChild(el('li', { textContent: n })));
-                news.appendChild(notes);
-            });
-            pane.appendChild(news);
+        const badges = el('div', { className: 'ext-badges' });
+        if (x.installed) {
+            badges.appendChild(badge(x.enabled ? 'Installed ' + x.installed : 'Installed ' + x.installed + ' · off', x.enabled ? 'ok' : 'muted', true));
+        } else {
+            badges.appendChild(badge('Not installed', 'muted'));
         }
-        // A skin shows its own picture large; the strip holds the others.
-        const isSkin = x.kind === 'skins' && x.screenshots > 0;
-        if (isSkin) pane.appendChild(skinPreview(x));
-        if (x.screenshots > (isSkin ? 1 : 0)) pane.appendChild(gallery(x, isSkin ? 1 : 0));
-        const facts = [
-            ['Installed', x.installed || 'no'],
-            ['Available', x.available ? x.available + (x.repo ? ' (' + x.repo + ')' : '') : '–'],
-        ];
-        const grid = el('dl', { style: 'display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:12px 0' });
-        facts.forEach(([k, v]) => { grid.appendChild(el('dt', { textContent: k, className: 'meta' })); grid.appendChild(el('dd', { textContent: v, style: 'margin:0' })); });
-        pane.appendChild(grid);
-        const tags = tagsOf(x);
-        if (tags.length) pane.appendChild(el('div', { className: 'plugins-update-count', textContent: tags.join(' · '), style: 'margin-bottom:10px' }));
-        const buttons = el('div', { style: 'display:flex;flex-wrap:wrap;gap:8px' });
+        if (x.update) badges.appendChild(badge('Update ' + x.available, 'accent'));
+        if (x.experimental) badges.appendChild(badge('Experimental', 'warn'));
+        if (x.default_install) badges.appendChild(badge('Default', 'muted'));
+        if (x.repo) badges.appendChild(badge(x.repo, 'muted'));
+        info.appendChild(badges);
+        hero.appendChild(info);
+        pane.appendChild(hero);
+
+        // What can be done: the main action first, in the highlight colour.
+        const buttons = el('div', { className: 'ext-actions' });
         const button = (label, path, body, confirmText, className) => buttons.appendChild(el('button', {
             className: className || 'pill', type: 'button', textContent: label,
             onclick: () => act(path, body, root, confirmText, buttons),
         }));
         // Turning a plugin on or off is the toggle of the Installed tab, not a button here.
         if (!x.installed) {
-            button('Install', '/install', { id: x.id });
+            button('Install', '/install', { id: x.id }, undefined, 'pill pill-accent');
         } else {
-            if (x.update) button('Update to ' + x.available, '/update', { id: x.id });
+            if (x.update) button('Update to ' + x.available, '/update', { id: x.id }, undefined, 'pill pill-accent');
             // Only when an update left the version before it to go back to.
             if (x.previous) button('Roll back to ' + x.previous, '/rollback', { id: x.id });
             button('Uninstall', '/remove', { id: x.id }, 'Its data is removed with it.', 'pill btn-danger');
         }
         pane.appendChild(buttons);
+
+        pane.appendChild(el('div', { className: 'ext-desc', textContent: x.description || 'No description.' }));
+
+        // A skin shows its own picture large; the strip holds the others.
+        const isSkin = x.kind === 'skins' && x.screenshots > 0;
+        if (isSkin) pane.appendChild(skinPreview(x));
+        if (x.screenshots > (isSkin ? 1 : 0)) pane.appendChild(gallery(x, isSkin ? 1 : 0));
+
+        const facts = el('div', { className: 'ext-facts' });
+        facts.appendChild(fact('Installed', x.installed || 'No'));
+        facts.appendChild(fact('Available', x.available || '–'));
+        if (x.repo) facts.appendChild(fact('Repository', x.repo));
+        if (x.previous) facts.appendChild(fact('Before the update', x.previous));
+        pane.appendChild(facts);
+
+        // What changed in the newest releases, from the manifest's changelog.
+        if (x.changelog && x.changelog.length) {
+            const news = el('div', { className: 'ext-section plugin-detail-news' });
+            news.appendChild(el('div', { className: 'ext-section-title', textContent: 'What is new' }));
+            x.changelog.forEach((r) => {
+                const entry = el('div', { className: 'ext-release' });
+                entry.appendChild(el('div', { className: 'ext-release-head' }, [
+                    el('span', { className: 'ext-release-version', textContent: r.version }),
+                    el('span', { className: 'ext-release-date', textContent: r.date || '' }),
+                ]));
+                const notes = el('ul');
+                (r.notes || []).forEach((n) => notes.appendChild(el('li', { textContent: n })));
+                entry.appendChild(notes);
+                news.appendChild(entry);
+            });
+            pane.appendChild(news);
+        }
         return pane;
     }
 
@@ -560,6 +644,8 @@
 
     const available = new Map();      // extension id -> { installed, available }
     const updateButtons = new Set();  // { id, node }
+    const pending = new Map();        // extension id -> capabilities declared and not granted
+    const grantButtons = new Set();   // { id, node }
 
     function refreshButtons() {
         updateButtons.forEach((entry) => {
@@ -567,6 +653,12 @@
             const found = available.get(entry.id);
             entry.node.hidden = !found;
             if (found) entry.node.title = 'Update ' + entry.id + ' to ' + found.available + ' (now ' + found.installed + ')';
+        });
+        grantButtons.forEach((entry) => {
+            if (!entry.node.isConnected) { grantButtons.delete(entry); return; }
+            const caps = pending.get(entry.id) || entry.initial || [];
+            entry.node.hidden = !caps.length;
+            if (caps.length) entry.node.title = 'Waiting for permissions: ' + caps.join(', ') + ' (click to review)';
         });
     }
 
@@ -613,6 +705,10 @@
             const data = await call('/updates' + (refresh ? '?refresh=true' : ''));
             available.clear();
             (data.updates || []).forEach((u) => available.set(u.id, u));
+            pending.clear();
+            Object.keys(data.ungranted || {}).forEach((id) => pending.set(id, data.ungranted[id]));
+            // What the server has just said wins over what the list was drawn with.
+            grantButtons.forEach((entry) => { entry.initial = null; });
         } catch (e) { /* the page just shows no update */ }
         renderUpdateBar();
         refreshButtons();
@@ -648,10 +744,76 @@
         return node;
     }
 
+    // The marker of a plugin that declares permissions nobody granted (a new version asking for
+    // more, or an install where they were declined): hidden until there is one, like the update
+    // arrow. Clicking it opens the plugin, whose pane has the permissions to switch on or off.
+    // ``initial`` is what the list was drawn with, so it shows before the first refresh.
+    function grantButton(extensionId, initial) {
+        const node = el('button', { type: 'button', className: 'plugin-banner-update plugin-banner-grant', hidden: true });
+        node.setAttribute('aria-label', 'Permissions of ' + extensionId + ' are waiting');
+        node.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3zm-1 5h2v6h-2V7zm0 8h2v2h-2v-2z" fill="currentColor"/></svg>';
+        grantButtons.add({ id: extensionId, node, initial: Array.isArray(initial) ? initial : null });
+        refreshButtons();
+        return node;
+    }
+
+    // The permissions of an installed extension, one switch each, as on a phone: what it
+    // declares, what is allowed, and one button that applies the choice (and restarts it).
+    function permissionsPanel(extensionId, name) {
+        const box = el('div', { className: 'plugin-permissions ext-section' });
+        box.appendChild(el('div', { className: 'ext-section-title', textContent: 'Permissions' }));
+        const list = el('div', { style: 'display:flex;flex-direction:column;gap:8px;margin-top:6px' });
+        const note = el('div', { className: 'meta' });
+        const apply = el('button', { type: 'button', className: 'pill pill-accent', textContent: 'Apply', disabled: true });
+        apply.style.marginTop = '10px';
+        const switches = [];
+        const changed = () => { apply.disabled = !switches.some((x) => x.box.checked !== x.was); };
+        box.appendChild(list);
+        box.appendChild(note);
+        box.appendChild(apply);
+        call('/permissions?id=' + encodeURIComponent(extensionId)).then((data) => {
+            const rows = (data && data.permissions) || [];
+            if (!rows.length) { note.textContent = 'It asks for no permissions.'; apply.hidden = true; return; }
+            rows.forEach((row) => {
+                const line = el('label', { style: 'display:flex;align-items:center;gap:10px;cursor:pointer' });
+                const toggle = el('span', { className: 'plugin-toggle', style: 'display:inline-block' });
+                const input = el('input', { type: 'checkbox' });
+                input.checked = !!row.granted;
+                toggle.appendChild(input);
+                toggle.appendChild(el('span', { className: 'slider' }));
+                const words = el('span', { style: 'display:flex;flex-direction:column' });
+                words.appendChild(el('span', { textContent: row.name, style: 'font-weight:600' }));
+                if (row.text) words.appendChild(el('span', { className: 'meta', textContent: row.text }));
+                line.appendChild(toggle);
+                line.appendChild(words);
+                input.addEventListener('change', changed);
+                list.appendChild(line);
+                switches.push({ box: input, name: row.name, was: !!row.granted });
+            });
+            const all = el('button', { type: 'button', className: 'pill', textContent: 'Allow all', style: 'margin-top:10px;margin-right:8px' });
+            all.addEventListener('click', () => { switches.forEach((x) => { x.box.checked = true; }); changed(); });
+            box.insertBefore(all, apply);
+        }).catch((e) => { note.textContent = 'The permissions could not be read (' + e.message + ').'; apply.hidden = true; });
+        apply.addEventListener('click', async () => {
+            apply.disabled = true;
+            try {
+                const result = await call('/permissions', { id: extensionId, granted: switches.filter((x) => x.box.checked).map((x) => x.name) });
+                if (result.ok) toast('Permissions of ' + (name || extensionId) + ' saved' + (result.runtime ? ' (' + result.runtime + ')' : ''));
+                else toast(result.error || 'Could not save the permissions', true);
+            } catch (e) {
+                toast('Permissions: ' + e.message, true);
+            }
+            await loadUpdates(true);
+            reloadComponents();
+            // Switching a permission restarts the extension: its menu entry follows.
+            document.dispatchEvent(new CustomEvent('synth-extensions-changed'));
+        });
+        return box;
+    }
+
     // The red button of the Installed detail pane: removes the extension and its data.
     function uninstallButton(extensionId, label) {
         const node = el('button', { type: 'button', className: 'pill btn-danger', textContent: 'Uninstall' });
-        node.style.marginTop = '8px';
         node.addEventListener('click', async () => {
             const what = label || extensionId;
             const yes = await ask({
@@ -675,7 +837,7 @@
         return node;
     }
 
-    window.SynthExtensionUpdates = { button: updateButton, refresh: loadUpdates, uninstallButton };
+    window.SynthExtensionUpdates = { button: updateButton, grantButton, permissionsPanel, refresh: loadUpdates, uninstallButton };
     window.SynthExtensionStore = { refresh: () => start(true) };
 
     // The Plugins section is drawn again on every visit: fill the bar whenever it appears.
