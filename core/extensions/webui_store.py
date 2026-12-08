@@ -27,6 +27,7 @@ from core.extensions.repo.installer import InstallError, Installer, UntrustedRep
 from core.extensions.repo.modio import MODIO_LOCATION, MODIO_NAME
 from core.extensions.repo.transports import github_shorthand, guess_kind
 from core.extensions.runtime import ExtensionRuntime
+from core.logging_utils import log_info, log_warning
 
 ROUTE = "/api/extensions/store"
 SCRIPT_NAME = "extension_store"
@@ -42,6 +43,33 @@ SCRIPT_PATH = (
 #: What :func:`mount` was given, so the Plugins list can say what is installed and what is
 #: still waiting for a permission without the Store's routes being called.
 _MOUNTED: tuple[Installer, Callable[[], ExtensionRuntime | None]] | None = None
+
+
+#: What the supervisor's state is called on the extension's card, and the LED it gets.
+_STATE_WORDS: dict[str, tuple[str, str]] = {
+    "starting": ("Booting", "orange"),
+    "backoff": ("Restarting", "orange"),
+    "stopping": ("Stopping", "orange"),
+    "running": ("Running", "green"),
+    "failed": ("Failed", "red"),
+    "finished": ("Finished", "grey"),
+    "stopped": ("Stopped", "grey"),
+}
+
+
+#: Extensions whose background start is under way: shown as Booting even before the
+#: supervisor knows them (the first moments of an install).
+_STARTING: set[str] = set()
+
+
+def state_words(enabled: bool, ungranted: list[str], state: str) -> tuple[str, str]:
+    """``(label, led)`` of an installed extension, whether or not its process runs: an
+    extension that is installed is always listed, with where it is in starting."""
+    if not enabled:
+        return "Off", "grey"
+    if ungranted:
+        return "Waiting for permissions", "red"
+    return _STATE_WORDS.get(state, ("Not started", "grey"))
 
 
 def installed_overview() -> dict[str, dict[str, Any]]:
@@ -78,13 +106,22 @@ def installed_overview() -> dict[str, dict[str, Any]]:
             given = frozenset()
         record = records.get(ext_id)
         running = status.get(ext_id, {})
+        enabled = bool(record.enabled) if record else True
+        missing = [c for c in manifest.permissions.capabilities if c not in given]
+        process_state = str(running.get("state") or "")
+        if not process_state and ext_id in _STARTING:
+            process_state = "starting"
+        label, led = state_words(enabled, missing, process_state)
         found[ext_id] = {
+            "state_label": label,
+            "led": led,
             "name": manifest.name or ext_id,
             "description": manifest.description or "",
             "authors": list(manifest.authors),
             "enabled": bool(record.enabled) if record else True,
             "version": record.version if record else manifest.version,
             "interfaces": bool(manifest.provides.interfaces),
+            "vessels": bool(manifest.provides.vessels),
             "ungranted": [
                 c for c in manifest.permissions.capabilities if c not in given
             ],
@@ -190,7 +227,54 @@ def build_router(
         except Exception:  # noqa: BLE001 - no manifest to read: nothing to ask
             return []
 
+    #: Activations running in the background (one per extension), kept so they are not
+    #: collected half way and so a later switch off or removal can end them first.
+    pending: dict[str, asyncio.Future[Any]] = {}
+
+    async def settle(ext_id: str) -> None:
+        """End the background start of ``ext_id``, if one is still going."""
+        task = pending.pop(ext_id, None)
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    def reload_soon(ext_id: str) -> str:
+        """Start (or restart) an extension without making the person wait for it.
+
+        An extension can take a minute to come up (its libraries, a game bridge); the page
+        must not hold the install until then. It shows as Booting in the Installed list, and
+        the list is read again while it starts."""
+        live = runtime()
+        if live is None:
+            return "the extension runtime is not running: it will start with SyntH"
+
+        async def go() -> None:
+            _STARTING.add(ext_id)
+            try:
+                outcome = await live.activate(ext_id)
+                if outcome != "started":
+                    log_info(f"[extensions] {ext_id}: not started: {outcome}")
+            except Exception as exc:  # noqa: BLE001 - a failed start is its state, not a crash
+                log_warning(f"[extensions] {ext_id}: could not start: {exc}")
+            finally:
+                _STARTING.discard(ext_id)
+
+        previous = pending.pop(ext_id, None)
+        if previous is not None and not previous.done():
+            previous.cancel()
+        _STARTING.add(ext_id)  # from this moment, not from when the task first runs
+        task = asyncio.ensure_future(go())
+        pending[ext_id] = task
+        task.add_done_callback(
+            lambda done, key=ext_id: (
+                pending.pop(key, None) if pending.get(key) is done else None
+            )
+        )
+        # A switched-off extension is only refreshed (its manifest), not started.
+        return "starting" if live.installed.is_enabled(ext_id) else "it is switched off"
+
     async def reload(ext_id: str, *, gone: bool = False) -> str:
+        await settle(ext_id)
         live = runtime()
         if live is None:
             return "the extension runtime is not running: it will start with SyntH"
@@ -273,7 +357,7 @@ def build_router(
         reply = await act(request, work)
         if isinstance(reply, dict) and reply.get("ok"):
             reply["runtime"] = {
-                i: await reload(i) for i in holder.get("ids", "").split()
+                i: reload_soon(i) for i in holder.get("ids", "").split()
             }
         return reply
 
@@ -303,12 +387,12 @@ def build_router(
 
         reply = await act(request, work)
         if isinstance(reply, dict) and reply.get("ok") and reply.get("installed"):
-            reply["runtime"] = await reload(holder["id"])
+            reply["runtime"] = reload_soon(holder["id"])
         return reply
 
     @router.get(f"{ROUTE}/icon/{{publisher}}/{{name}}")
     async def icon(publisher: str, name: str) -> Any:
-        """The icon of an installed extension (its ``icon.svg`` or ``icon.png``), behind the
+        """The icon of an installed extension (its ``icon.svg``, ``icon.png`` or ``icon.webp``), behind the
         WebUI's own gate like every plugin icon; one that is not installed has none yet."""
         from fastapi.responses import FileResponse
 
@@ -320,6 +404,7 @@ def build_router(
         for filename, media in (
             ("icon.svg", "image/svg+xml"),
             ("icon.png", "image/png"),
+            ("icon.webp", "image/webp"),
         ):
             path = base / filename
             if path.is_file() and not path.is_symlink():
@@ -428,7 +513,7 @@ def build_router(
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}", "results": []}
         for entry in results:
             if entry["ok"]:
-                entry["runtime"] = await reload(entry["id"])
+                entry["runtime"] = reload_soon(entry["id"])
         return {
             "ok": all(r["ok"] for r in results),
             "updated": sum(1 for r in results if r["ok"]),
@@ -645,6 +730,12 @@ def build_router(
 
         return await act(request, work)
 
+    async def settle_all() -> None:
+        """End every background start (at shutdown, so none outlives the runtime)."""
+        for ext_id in list(pending):
+            await settle(ext_id)
+
+    router.settle_all = settle_all  # type: ignore[attr-defined]
     return router
 
 

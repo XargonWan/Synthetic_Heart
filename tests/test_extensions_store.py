@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import shutil
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -49,13 +51,15 @@ async def store(
     )
     add_repo(inst, repo)
     app = FastAPI()
-    app.include_router(build_router(inst, lambda: runtime))
+    router = build_router(inst, lambda: runtime)
+    app.include_router(router)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://t"
     ) as web:
         try:
             yield {"web": web, "inst": inst, "runtime": runtime, "repo": repo}
         finally:
+            await router.settle_all()  # type: ignore[attr-defined]
             await runtime.stop()
 
 
@@ -64,6 +68,35 @@ async def post(s: dict[str, Any], path: str, body: dict[str, Any]) -> dict[str, 
         f"/api/extensions/store/{path}", json=body, headers=OK
     )
     return response.json()
+
+
+async def until_running(store: dict[str, Any], ext_id: str) -> None:
+    """The background start of ``ext_id`` has finished and it runs."""
+    for _ in range(200):
+        runtime = store["runtime"]
+        if (
+            runtime.supervisor.known(ext_id)
+            and runtime.supervisor.state(ext_id) == State.RUNNING
+        ):
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"{ext_id} did not start")
+
+
+async def until_version(store: dict[str, Any], ext_id: str, version: str) -> None:
+    """The background restart brought ``ext_id`` up on ``version``."""
+    for _ in range(200):
+        runtime = store["runtime"]
+        manifest = runtime.manager.manifests.get(ext_id)
+        if (
+            manifest is not None
+            and manifest.version == version
+            and runtime.supervisor.known(ext_id)
+            and runtime.supervisor.state(ext_id) == State.RUNNING
+        ):
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"{ext_id} did not come up on {version}")
 
 
 class TestRoutes:
@@ -111,8 +144,9 @@ class TestRoutes:
         reply = await post(store, "install", {"id": "dev/one"})
         assert reply["ok"] and reply["installed"] == ["dev/one 1.0.0"]
         assert reply["requested"] == ["log", "storage"] and reply["granted"] == []
-        assert reply["runtime"] == {"dev/one": "started"}
-        assert store["runtime"].supervisor.state("dev/one") == State.RUNNING
+        # The page is not held until the process is up: it starts in the background.
+        assert reply["runtime"] == {"dev/one": "starting"}
+        await until_running(store, "dev/one")
 
     @pytest.mark.asyncio
     async def test_dependencies_are_installed_and_started_in_order(
@@ -122,7 +156,9 @@ class TestRoutes:
         assert reply["installed"] == ["dev/lib 1.0.0", "dev/app 1.0.0"]
         assert set(reply["runtime"]) == {"dev/lib", "dev/app"} and set(
             reply["runtime"].values()
-        ) == {"started"}
+        ) == {"starting"}
+        for ext in ("dev/lib", "dev/app"):
+            await until_running(store, ext)
         assert store["inst"].grants.granted("dev/app") == frozenset({"log", "storage"})
 
     @pytest.mark.asyncio
@@ -196,14 +232,12 @@ class TestRoutes:
         updated = await post(store, "update", {"id": "dev/one"})
         assert (
             updated["installed"] == ["dev/one 1.1.0"]
-            and updated["runtime"] == "started"
+            and updated["runtime"] == "starting"
         )
-        assert store["runtime"].manager.manifests["dev/one"].version == "1.1.0"
+        await until_version(store, "dev/one", "1.1.0")
         back = await post(store, "rollback", {"id": "dev/one"})
-        assert (
-            back["version"] == "1.0.0"
-            and store["runtime"].manager.manifests["dev/one"].version == "1.0.0"
-        )
+        assert back["version"] == "1.0.0"
+        await until_version(store, "dev/one", "1.0.0")
         assert (inst.install_dir("dev/one") / "marker.txt").read_bytes() == b"v1"
 
     @pytest.mark.asyncio
@@ -843,6 +877,27 @@ class TestPendingPermissions:
         found = webui_store.installed_overview()  # the fixture built the router
         assert found["dev/one"]["ungranted"] == ["log", "storage"]
         assert found["dev/one"]["enabled"] is True
+
+    async def test_an_installed_extension_always_says_where_it_is_in_starting(
+        self, store: dict[str, Any]
+    ) -> None:
+        """Installed and not started yet still shows in the list, with a state, not nothing."""
+        from core.extensions import webui_store
+
+        await post(store, "install", {"id": "dev/one", "grant": True})
+        found = webui_store.installed_overview()["dev/one"]
+        assert found["state_label"] in {"Booting", "Running"}
+        assert found["led"] in {"orange", "green"}
+        assert found["vessels"] is False
+
+    def test_the_words_for_each_state(self) -> None:
+        from core.extensions.webui_store import state_words
+
+        assert state_words(False, [], "running") == ("Off", "grey")
+        assert state_words(True, ["log"], "") == ("Waiting for permissions", "red")
+        assert state_words(True, [], "starting") == ("Booting", "orange")
+        assert state_words(True, [], "failed") == ("Failed", "red")
+        assert state_words(True, [], "") == ("Not started", "grey")
 
     async def test_a_grant_restarts_the_extension(self, store: dict[str, Any]) -> None:
         await post(store, "install", {"id": "dev/one"})

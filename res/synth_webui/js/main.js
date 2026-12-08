@@ -4281,7 +4281,9 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         };
                         if (!item.is_mcp) {
                             const stateBadge = { green: ['Running', 'ok'], red: ['Failed', 'err'], orange: ['Warning', 'warn'] }[item.led] || ['Off', 'muted'];
-                            addBadge(item.enabled === false ? 'Off' : stateBadge[0], item.enabled === false ? 'muted' : stateBadge[1], true);
+                            // An extension says where it is in starting (Booting, Restarting, Not started...).
+                            const stateText = item.enabled !== false && item.state_text ? item.state_text : stateBadge[0];
+                            addBadge(item.enabled === false ? 'Off' : stateText, item.enabled === false ? 'muted' : stateBadge[1], true);
                         }
                         if (item.version) addBadge('v' + item.version, 'accent');
                         addBadge(item.extension_id ? 'Extension' : (item.is_mcp ? 'MCP server' : 'Core component'), 'muted');

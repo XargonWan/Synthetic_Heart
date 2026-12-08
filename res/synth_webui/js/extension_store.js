@@ -146,6 +146,7 @@
             await loadUpdates(false);
             // The Skins page lists what is installed too: it redraws itself.
             document.dispatchEvent(new CustomEvent('synth-extensions-changed'));
+            watchStarting();
         } catch (e) {
             toast('Extensions: ' + e.message, true);
         }
@@ -568,6 +569,7 @@
         document.dispatchEvent(new CustomEvent('synth-extensions-changed'));
         await loadUpdates(false);
         reloadComponents();
+        watchStarting();
     }
 
     // The top right of Catalog and Repositories: how many of the listed extensions have a newer
@@ -691,6 +693,16 @@
                 reloadComponents();
             },
         }));
+    }
+
+    // The Plugins > Installed list, read again now and while the extension comes up: it is
+    // listed as Booting at once, and turns Running (or Failed) without a page reload.
+    function refreshInstalled() {
+        const hub = window.SynthWebUI;
+        if (hub && typeof hub.loadEnginesSummary === 'function') hub.loadEnginesSummary();
+    }
+    function watchStarting() {
+        [0, 1500, 4000, 9000, 18000, 35000, 60000].forEach((ms) => setTimeout(refreshInstalled, ms));
     }
 
     function reloadComponents() {

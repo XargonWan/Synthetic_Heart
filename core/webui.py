@@ -4769,6 +4769,27 @@ class SynthWebUIInterface:
 
         log_debug(f"{LOG_PREFIX} message from {session_id}: {text}")
 
+        # The chat commands (/help, /status, /cortex ...) are the Core's, the same in every
+        # chat: here too, and the person at the WebUI is the operator. A "/" that is not a
+        # command is an ordinary message.
+        if call_session is None and text.lstrip().startswith("/"):
+            from core.command_registry import handle_command_message
+
+            try:
+                reply = await handle_command_message(
+                    text.strip(),
+                    user_id=session_id,
+                    interface_id=INTERFACE_NAME,
+                    interface_context={"bot": self, "wrapped": message},
+                    trusted=True,
+                )
+            except Exception as exc:  # noqa: BLE001 - a broken command must not eat the message
+                log_warning(f"{LOG_PREFIX} command failed: {exc}")
+                reply = None
+            if reply:
+                await self.send_message(session_id, text=reply)
+                return
+
         # NOTE: WebUI history is tracked via `_append_history()` which is wired
         # to the centralized context manager deque in `_ensure_session_history_loaded()`.
 
@@ -12731,6 +12752,14 @@ class SynthWebUIInterface:
                     entry["disable_allowed"] = True
                     entry["enabled"] = found["enabled"]
                     entry["version"] = found["version"]
+                    if found["vessels"] and not found["interfaces"]:
+                        entry["category"] = "Vessels"
+                    if (
+                        found["led"] == "orange"
+                    ):  # still starting, restarting or stopping
+                        entry["led"] = "orange"
+                        entry["status"] = "loading"
+                        entry["state_text"] = found["state_label"]
                     # The guide of what is installed, not of a folder the Core reflects.
                     entry["guide"] = found["guide"] or entry.get("guide") or ""
                     # Its settings are listed under the extension, whatever name the
@@ -12744,7 +12773,7 @@ class SynthWebUIInterface:
             for ext_id, found in sorted(overview.items()):
                 if ext_id in represented:
                     continue
-                failed = found["state"] == "failed" or bool(found["ungranted"])
+                failed = found["led"] == "red"
                 reason = found["error"] or (
                     "waiting for permissions: " + ", ".join(found["ungranted"])
                     if found["ungranted"]
@@ -12759,13 +12788,20 @@ class SynthWebUIInterface:
                         "actions": [],
                         "status": "disabled"
                         if not found["enabled"]
-                        else ("failed" if failed else "success"),
-                        "details": found["state"],
+                        else (
+                            "failed"
+                            if failed
+                            else ("loading" if found["led"] == "orange" else "success")
+                        ),
+                        "details": found["state_label"],
+                        "state_text": found["state_label"],
                         "error": reason if found["enabled"] else "",
-                        "category": "Interfaces" if found["interfaces"] else "Various",
-                        "led": "grey"
-                        if not found["enabled"]
-                        else ("red" if failed else "green"),
+                        "category": (
+                            "Interfaces"
+                            if found["interfaces"]
+                            else ("Vessels" if found["vessels"] else "Various")
+                        ),
+                        "led": found["led"],
                         "enabled": found["enabled"],
                         # An extension is switched on and off like any other plugin: the
                         # page sends it to the Store's own route (it stops the process).
