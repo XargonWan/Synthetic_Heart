@@ -1345,6 +1345,14 @@ class ExternalCortexEngine(AIPluginBase):
             msg_list = self._build_messages(messages)
             msg_list = self._clamp_messages_to_char_budget(msg_list)
 
+        # The turn's card keeps the whole prompt, as it goes out to the model.
+        try:
+            from core import turn_cards
+
+            turn_cards.note_prompt(msg_list, engine=self._endpoint.name)
+        except Exception:  # noqa: BLE001 - recording must never touch the call
+            pass
+
         self._bind_langfuse_turn_context(messages)
 
         model = self._scope_model_override or self._endpoint.default_model

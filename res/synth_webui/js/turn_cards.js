@@ -85,6 +85,7 @@
         .tc-grid dt { font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-soft, #b9badc); }
         .tc-grid dd { margin: 0; font-weight: 600; }
         .tc-json { margin: 0; max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-word; font: .8rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+        .tc-prompt summary { cursor: pointer; user-select: none; } .tc-prompt-text { margin-top: 8px; max-height: 520px; }
         .tc-json .k { color: var(--accent, #6bfefe); } .tc-json .s { color: #9ad69a; } .tc-json .n { color: #f3c04d; }
         .tc-json .b { color: #c79bff; } .tc-json .z { color: var(--text-soft, #b9badc); } .tc-json .p { color: var(--text-soft, #b9badc); }
         .tc-reply-note { font-size: .78rem; margin-bottom: 6px; }
@@ -219,6 +220,17 @@
                 meta.join(' · '),
                 hasData ? jsonNode(item.data) : el('span', 'tc-section-meta', 'timing only')
             ));
+        });
+        // What the model was sent, whole: one block per call of the turn, closed until asked for.
+        (card.prompts || []).forEach((item, i, all) => {
+            const meta = [(item.chars || 0).toLocaleString() + ' chars'];
+            if (item.engine) meta.unshift(item.engine);
+            if (item.truncated) meta.push('cut for display');
+            const details = el('details', 'tc-prompt');
+            details.appendChild(el('summary', 'tc-section-meta', 'Show the prompt'));
+            details.appendChild(el('pre', 'tc-json tc-prompt-text', item.text || ''));
+            const title = 'Prompt' + (all.length > 1 ? ' ' + (i + 1) + (item.stage ? ' · ' + item.stage : '') : '');
+            wrap.appendChild(section(title, meta.join(' · '), details));
         });
         wrap.appendChild(section('Reply', null, replyNode(card)));
         if (card.error) wrap.appendChild(section('Error', null, el('div', 'tc-error', card.error)));

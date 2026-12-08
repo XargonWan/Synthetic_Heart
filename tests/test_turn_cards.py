@@ -78,6 +78,59 @@ class TestFailures:
         tc.note_failure("llm", "boom")  # must not raise
 
 
+class TestPrompts:
+    """The card keeps the whole prompt sent to the model, one entry per call."""
+
+    def test_the_whole_prompt_is_kept_as_the_model_read_it(self) -> None:
+        card = begin()
+        long_user = "u" * 20000  # far past the cap on ordinary strings
+        tc.note_prompt(
+            [
+                {"role": "system", "content": "You are Rei."},
+                {"role": "user", "content": long_user},
+            ],
+            engine="zen",
+        )
+        (entry,) = card.to_dict()["prompts"]
+        assert entry["engine"] == "zen" and entry["truncated"] is False
+        assert entry["text"].startswith("[system]\nYou are Rei.\n\n[user]\n")
+        assert entry["text"].endswith(long_user)
+
+    def test_an_image_is_named_not_embedded(self) -> None:
+        card = begin()
+        tc.note_prompt(
+            [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "look"},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": "data:image/png;base64,AAAA"},
+                        },
+                    ],
+                }
+            ]
+        )
+        text = card.prompts[0]["text"]
+        assert "look" in text and "[image_url]" in text and "AAAA" not in text
+
+    def test_each_call_is_its_own_entry_and_the_count_and_size_are_bounded(
+        self,
+    ) -> None:
+        card = begin()
+        for n in range(tc.MAX_PROMPTS + 4):
+            tc.note_prompt([{"role": "user", "content": str(n)}])
+        assert len(card.prompts) == tc.MAX_PROMPTS
+        card = begin()
+        tc.note_prompt([{"role": "user", "content": "x" * (tc.MAX_PROMPT_CHARS + 10)}])
+        entry = card.prompts[0]
+        assert entry["truncated"] is True and len(entry["text"]) == tc.MAX_PROMPT_CHARS
+
+    def test_without_a_current_card_it_does_nothing(self) -> None:
+        tc.note_prompt("anything")  # must not raise
+
+
 class TestNoReplyIsAnError:
     """A turn that sent no reply did not get through: "error", not "processed"."""
 

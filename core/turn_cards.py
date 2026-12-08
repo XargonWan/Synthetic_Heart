@@ -59,6 +59,9 @@ MAX_SECTIONS = 40
 MEMORY_RING = 200
 #: How many failed model calls one card remembers.
 MAX_FAILURES = 8
+#: The prompts a card keeps (one per model call of the turn) and how long each may be.
+MAX_PROMPTS = 12
+MAX_PROMPT_CHARS = 300_000
 
 
 def clean(value: Any, depth: int = 0) -> Any:
@@ -82,6 +85,40 @@ def clean(value: Any, depth: int = 0) -> Any:
         return clean(repr(value), depth)
     except Exception:  # noqa: BLE001
         return "<unprintable>"
+
+
+def render_prompt(messages: Any) -> str:
+    """A prompt (a list of chat messages, or any structure) as the text the model reads:
+    ``[role]`` then the content, a blank line between messages. A part that is not text
+    (an image, a clip) is named, never embedded. Never raises."""
+    try:
+        if isinstance(messages, str):
+            return messages
+        if not isinstance(messages, (list, tuple)):
+            return json.dumps(messages, ensure_ascii=False, default=str, indent=2)
+        blocks: list[str] = []
+        for message in messages:
+            if not isinstance(message, dict):
+                blocks.append(str(message))
+                continue
+            role = str(message.get("role") or "message")
+            content = message.get("content")
+            if isinstance(content, list):
+                parts = []
+                for part in content:
+                    if isinstance(part, dict) and part.get("type") in (None, "text"):
+                        parts.append(str(part.get("text") or ""))
+                    elif isinstance(part, dict):
+                        parts.append(f"[{part.get('type') or 'part'}]")
+                    else:
+                        parts.append(str(part))
+                content = "\n".join(parts)
+            elif not isinstance(content, str):
+                content = json.dumps(content, ensure_ascii=False, default=str)
+            blocks.append(f"[{role}]\n{content}")
+        return "\n\n".join(blocks)
+    except Exception:  # noqa: BLE001
+        return "<the prompt could not be shown>"
 
 
 @dataclass
@@ -125,6 +162,9 @@ class TurnCard:
     #: Why a model call did not give an answer (``{"stage", "engine", "reason"}``), oldest
     #: first and bounded: what the card says when no answer arrived.
     failures: list[dict[str, str]] = field(default_factory=list)
+    #: What was sent to the model, whole, one entry per call of the turn (recon, the body,
+    #: the corrector...): ``{"stage", "engine", "messages", "chars", "text", "truncated"}``.
+    prompts: list[dict[str, Any]] = field(default_factory=list)
     #: A merged batch: how many queued items this one turn answered.
     merged: int = 1
     #: Stages running right now, outermost first (not part of the output).
@@ -169,6 +209,23 @@ class TurnCard:
             self.reply = {"text": shown, "valid": True}
         elif self.reply is None or not self.reply.get("valid"):
             self.reply = {"text": shown, "valid": False}
+
+    def prompt(self, messages: Any, engine: str | None = None) -> None:
+        """Keep the whole prompt of one model call, as the model got it (images are named,
+        not embedded)."""
+        if len(self.prompts) >= MAX_PROMPTS:
+            return
+        text = render_prompt(messages)
+        truncated = len(text) > MAX_PROMPT_CHARS
+        self.prompts.append(
+            {
+                "stage": self.active[-1] if self.active else "",
+                "engine": str(engine or "")[:80],
+                "chars": len(text),
+                "truncated": truncated,
+                "text": text[:MAX_PROMPT_CHARS],
+            }
+        )
 
     def failure(self, stage: str, reason: Any, engine: str | None = None) -> None:
         """A model call failed: remember why (a connection error, a timeout, an empty answer)."""
@@ -230,6 +287,7 @@ class TurnCard:
             "reply": self.reply,
             "error": self.error,
             "failures": self.failures,
+            "prompts": self.prompts,
             "sections": [s.to_dict() for s in self.sections.values()],
         }
 
@@ -304,7 +362,7 @@ CREATE TABLE IF NOT EXISTS turn_cards (
     interface_path VARCHAR(512),
     summary VARCHAR(300),
     total_seconds DOUBLE,
-    payload TEXT,
+    payload LONGTEXT,
     INDEX idx_turn_cards_created_at (created_at),
     INDEX idx_turn_cards_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -545,6 +603,16 @@ def attempt(text: Any, valid: bool) -> None:
             card.attempt(text, valid)
         except Exception as exc:  # noqa: BLE001
             log_debug(f"[turn_cards] attempt skipped: {exc}")
+
+
+def note_prompt(messages: Any, engine: str | None = None) -> None:
+    """The current turn sent ``messages`` to the model: the card keeps them whole."""
+    card = _current.get()
+    if card is not None:
+        try:
+            card.prompt(messages, engine)
+        except Exception as exc:  # noqa: BLE001
+            log_debug(f"[turn_cards] prompt skipped: {exc}")
 
 
 def note_failure(stage: str, reason: Any, engine: str | None = None) -> None:
