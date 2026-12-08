@@ -173,6 +173,18 @@ Plugins, store and the WebUI
    each sit on their own line, with the number or bullet in the highlight colour. The Guide, Settings,
    Permissions and Registered actions are boxes with a larger title in the highlight colour; the
    actions are tags.
+#. **An installed extension is listed at once, with its state** (Plugins > Installed): install
+   Minecraft (or any extension that takes a while to start): it appears in the list within a
+   second with an orange **Booting** badge, the page does not wait for the process, and the badge
+   becomes **Running** (green) by itself. Off is grey, waiting for permissions and failed are
+   red, restarting is orange. Minecraft and RetroXR are under the **Vessels** heading, the
+   interfaces under **Interfaces**. Minecraft starts (it declares its ``aiohttp`` library) and its
+   default skin is the one at ``minecraftskins.com/skin/24229347/rei/`` (a direct image address
+   is still needed there: that page itself is not an image).
+#. **Commands work in every chat** (WebUI chat): type ``/help`` (and ``/status``): the same
+   answer as in Telegram, from the central command list, with no Telegram involved.
+#. **The whole prompt of a turn** (Activity > Turns, open a card): a **Prompt** section holds
+   what was really sent to the model, one block per call, each collapsed and readable in full.
 #. **Every installed extension can be switched off, not only uninstalled** (Plugins > Installed):
    Telegram bot, Discord and the others have the switch, also when they are idle (no token) or
    crashed. Off: the process stops, the LED goes grey, the entry stays in the list; on: it starts
@@ -370,7 +382,8 @@ Rift Vessel
    ``/x/official/retroxr/ws/rift``; the old ``/api/vessel/retroxr/ws`` no longer exists). The
    mod is built and installed as ``~/retroxr/mods/xenu.synth_rift.zip`` (the previous zip is
    ``xenu.synth_rift.zip.bak-2026-12-07``). Switch the Summoner on and check, in this order:
-   she enters (a visit shows under RetroXR in Activities, once); she speaks aloud and in
+   she enters (a visit shows under RetroXR in Activities, once); she speaks aloud (**you hear her
+   voice in the headset**: it was announced at an address that did not exist until 2026-12-08) and in
    writing, in sentences, with her face following her words; the player's voice from the mic
    becomes a chat line (a clip is now limited to about a dozen seconds); walk away, switch the
    Summoner off by leaving the room and come back inside the grace: the session resumes; ``forget``
