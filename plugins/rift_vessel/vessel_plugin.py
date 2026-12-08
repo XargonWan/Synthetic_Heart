@@ -1227,6 +1227,9 @@ class VesselPlugin(AIPluginBase):
 
         self.refresh_config()
         register_plugin("vessel_plugin", self)
+        from plugins.rift_vessel.vessel_commands import register_rift_command
+
+        register_rift_command()
         log_info("[vessel_plugin] Initialized.")
 
     # ------------------------------------------------------------------

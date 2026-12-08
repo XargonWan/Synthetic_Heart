@@ -377,6 +377,10 @@ Extensions that were Core code
 Rift Vessel
 -----------
 
+#. **``/rift`` command** (any chat, WebUI included): ``/help`` lists it under *From components*;
+   ``/rift status`` names the worlds; ``/rift join minecraft`` enters the world (``/rift join``
+   alone when only one is on); ``/rift logout`` leaves it. A world whose extension is still
+   booting is named with the available ones, not entered. The old ``/vessel`` name is gone.
 #. **RetroXR is an extension** (``official/retroxr``, experimental): install it, switch on the
    Rift Vessel **and** Goals, and in RetroXR use the mod built on 2026-12-07 (it connects to
    ``/x/official/retroxr/ws/rift``; the old ``/api/vessel/retroxr/ws`` no longer exists). The
