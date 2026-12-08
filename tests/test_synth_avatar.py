@@ -313,21 +313,32 @@ async def test_resend_endpoint_forces_a_push_and_needs_an_avatar(
 
 
 @pytest.mark.asyncio
-async def test_a_catch_up_never_makes_a_first_unrequested_change(
-    store, monkeypatch
+async def test_a_catch_up_gives_a_fresh_interface_its_first_avatar(
+    store, monkeypatch, applied
 ) -> None:
-    synth_avatar.save_avatar(_png(64, 64))
+    info = synth_avatar.save_avatar(_png(64, 64))
     fresh = _Iface()  # never received an avatar from here
     monkeypatch.setattr("core.core_initializer.INTERFACE_REGISTRY", {"fresh": fresh})
 
     results = await synth_avatar.broadcast_avatar_changed(catch_up=True)
 
-    assert results["fresh"] == "skipped: never synced (use Resend avatar)"
+    assert results["fresh"] == "applied"
+    assert len(fresh.calls) == 1
+    assert applied["fresh"] == info.version
+    # Once it is up to date, the next catch-up leaves it alone.
+    again = await synth_avatar.broadcast_avatar_changed(catch_up=True)
+    assert again["fresh"] == "skipped: already applied"
+
+
+@pytest.mark.asyncio
+async def test_a_catch_up_without_an_avatar_changes_nothing(store, monkeypatch) -> None:
+    fresh = _Iface()
+    monkeypatch.setattr("core.core_initializer.INTERFACE_REGISTRY", {"fresh": fresh})
+
+    results = await synth_avatar.broadcast_avatar_changed(catch_up=True)
+
+    assert results["fresh"] == "skipped: already applied"
     assert fresh.calls == []
-    # An explicit resend does it.
-    assert (await synth_avatar.broadcast_avatar_changed(force=True))["fresh"] == (
-        "applied"
-    )
 
 
 @pytest.mark.asyncio

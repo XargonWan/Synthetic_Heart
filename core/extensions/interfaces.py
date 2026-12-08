@@ -854,6 +854,11 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
         )
         owned[interface_id] = remote
         stats.registered += 1
+        # It is connected now (an extension registers once its account is ready), so it
+        # gets the synth avatar if its picture is out of date: after a restart of the
+        # extension, an update, or the first time it comes online.
+        if remote.is_enabled:
+            host.interface_enabled(interface_id)
         return {"registered": interface_id, "patterns": list(patterns)}
 
     async def set_state(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:

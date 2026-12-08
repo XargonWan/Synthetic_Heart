@@ -416,11 +416,22 @@ class TestTrainer:
 
 class TestInterfaceEnabled:
     @pytest.mark.asyncio
+    async def test_registering_asks_the_core_to_bring_the_interface_up_to_date(
+        self, extras: Extras
+    ) -> None:
+        """An extension registers once its account is ready: after a restart or an update it
+        is connected then, so the synth avatar reaches it without anyone asking."""
+        client = await extras.connect()
+        await register(client)
+        assert extras.host.enabled_events == ["chat"]
+
+    @pytest.mark.asyncio
     async def test_becoming_ready_asks_the_core_to_bring_the_interface_up_to_date(
         self, extras: Extras
     ) -> None:
         client = await extras.connect()
         await register(client)
+        extras.host.enabled_events.clear()
         await client.call(
             "interfaces.set_state",
             interface_id="chat",

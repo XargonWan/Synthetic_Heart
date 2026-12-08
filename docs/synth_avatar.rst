@@ -21,7 +21,7 @@ WebUI → Settings → **Synth Avatar** (``SYNTH_AVATAR``, ``ui_type="avatar"``)
    **Resend avatar** pushes the stored picture to every opted-in interface again,
    ignoring the "already applied" shortcut: use it to bring back an account whose
    picture was changed elsewhere, to repair a push that failed, or to give a
-   newly switched-on interface its first avatar. Under the buttons each interface
+   newly switched-on interface its avatar at once. Under the buttons each interface
    shows **up to date**, **not applied yet** or **not enabled**.
 
 All three buttons, and the browser's "Choose file" button, use the same
@@ -64,10 +64,12 @@ Core remembers, per interface, the version it last applied successfully
 again (providers rate-limit profile changes; Discord allows only a few a hour). A
 failed push records nothing, so it is retried on the next change.
 
-Twenty seconds after start-up, and after an interface is switched on, core runs a
-**catch-up**: it updates only interfaces that already received an avatar from here
-and are now out of date. It never makes a *first* change to an account — that
-takes an upload or **Resend avatar**.
+Twenty seconds after start-up, when an extension's interface connects (a restart of the
+extension, an update, the first time it comes online) and after an interface is switched
+on, core runs a **catch-up**: it brings every interface whose picture is out of date up to
+date, a first avatar included. The per-interface ``<INTERFACE>_USE_SYNTH_AVATAR`` option
+is the consent: with it off the interface refuses and nothing changes on the account.
+**Resend avatar** is for when the picture was changed elsewhere or a push failed.
 
 Interface support
 -----------------

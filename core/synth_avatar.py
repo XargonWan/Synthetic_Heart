@@ -291,11 +291,10 @@ async def _apply_one(
     try:
         if callable(opt) and not opt():
             return "skipped: not enabled for this interface"
-        # A catch-up (startup, interface switched on) only repairs an interface
-        # that is out of date; it never makes a first, unrequested change to an
-        # account. That is what an upload or "Resend avatar" is for.
-        if catch_up and not applied_version(name):
-            return "skipped: never synced (use Resend avatar)"
+        # A catch-up (start-up, an interface that connects or is switched on) brings an
+        # interface that is out of date up to date, a first avatar included: the
+        # per-interface "Use Synth Avatar" option is the consent, and the interface
+        # itself refuses when it is off.
         # Unchanged since the last time: nothing to send (and some platforms
         # rate-limit avatar changes hard). A resend skips this.
         if not force and applied_version(name) == (version or ""):
@@ -352,8 +351,9 @@ async def broadcast_avatar_changed(
     One interface failing or hanging never affects the others or the save.
     ``force`` re-sends even where the same version was already applied (the
     "Resend avatar" button); ``only`` limits the push to one interface (used when
-    an interface starts or is switched on); ``catch_up`` restricts the push to
-    interfaces that already received an avatar from here and are now out of date.
+    an interface starts or is switched on); ``catch_up`` is that kind of push: it only
+    brings interfaces whose picture is out of date up to date, and does not announce a
+    change to the listeners.
     Returns ``{interface_name: status}``.
     """
     loaded = load_avatar()
