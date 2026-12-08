@@ -69,6 +69,24 @@ class TestCommandRegistry(unittest.IsolatedAsyncioTestCase):
         res = await handle_command_message("/help", user_id="1")
         self.assertIn("Access denied", res)
 
+    async def test_the_webui_runs_the_same_commands_as_the_operator(self):
+        """A trusted surface (the WebUI behind its own login) has no trainer id to compare."""
+        res = await handle_command_message(
+            "/help", user_id="session-1", interface_id="synth_webui", trusted=True
+        )
+        self.assertIn("Available Commands", res)
+        # trusted is not "everything": an unknown command is still left to the chat
+        self.assertIsNone(await handle_command_message("/not_a_command", trusted=True))
+
+    async def test_the_webui_hands_slash_text_to_the_central_commands(self):
+        from pathlib import Path
+
+        source = (
+            Path(__file__).resolve().parent.parent / "core" / "webui.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn("handle_command_message", source)
+        self.assertIn("trusted=True", source)
+
 
 if __name__ == "__main__":
     unittest.main()

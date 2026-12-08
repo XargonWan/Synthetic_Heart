@@ -38,9 +38,14 @@ async def handle_command_message(
     user_id: int | str | None = None,
     interface_id: str | None = None,
     interface_context=None,
+    *,
+    trusted: bool = False,
 ) -> str | None:
     """
     Generic command handler for all interfaces.
+
+    ``trusted`` is for a surface whose every user is already the operator (the WebUI, behind
+    its own authentication): there is no trainer id to compare, so the check is skipped.
 
     Args:
         command_text: The command text (e.g., "/help" or "help arg1 arg2")
@@ -75,10 +80,11 @@ async def handle_command_message(
     # Permission check - most commands require trainer privileges
     # Fail closed: a caller that cannot say who is asking gets no commands.
     interface_registry = get_interface_registry()
-    if user_id in (None, "") or not interface_id:
-        return "❌ Access denied. This command requires trainer privileges."
-    if not interface_registry.is_trainer(interface_id, user_id):
-        return "❌ Access denied. This command requires trainer privileges."
+    if not trusted:
+        if user_id in (None, "") or not interface_id:
+            return "❌ Access denied. This command requires trainer privileges."
+        if not interface_registry.is_trainer(interface_id, user_id):
+            return "❌ Access denied. This command requires trainer privileges."
 
     try:
         # Pass interface context to commands that support it
@@ -106,7 +112,10 @@ async def handle_command_message(
 async def help_command() -> str:
     """Generate help text shared across interfaces."""
     context_status = "active ✅" if get_context_state() else "inactive ❌"
-    cortex_mode = await get_active_cortex_engine()
+    try:
+        cortex_mode = await get_active_cortex_engine()
+    except Exception:  # noqa: BLE001 - no engine installed yet: help must still answer
+        cortex_mode = "none"
 
     help_text = (
         "🧞‍♀️ *synth – Available Commands*\n\n"
