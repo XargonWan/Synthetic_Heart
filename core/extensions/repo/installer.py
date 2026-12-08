@@ -544,6 +544,18 @@ class Installer:
             self._place(candidate, path, manifest)
             progress.placed()
             result.installed.append(f"{manifest.id} {manifest.version}")
+            if (
+                record is None
+                and manifest.id != extension_id
+                and candidate.entry.default_install
+                and candidate.repo.builtin
+                and candidate.repo.name == OFFICIAL_NAME
+            ):
+                # An official default pulled in by another extension (it needs the VRM
+                # renderer, say) is granted what it declares, as a default is at the first
+                # start: nobody is shown a prompt for it, so nobody could grant it, and it
+                # would sit installed and doing nothing.
+                self.grant(manifest.id)
             if manifest.experimental or candidate.entry.experimental:
                 result.warnings.append(
                     f"{manifest.id} is experimental: it may change or break"

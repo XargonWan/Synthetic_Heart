@@ -948,6 +948,32 @@ class TestDefaults:
         assert installed == [] and failed == []
         assert inst.grants.granted("dev/pushy") == frozenset()
 
+    def test_an_official_default_pulled_in_as_a_dependency_is_granted_but_the_asker_is_not(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        bundle = Repo(tmp_path / "official", tmp_path)
+        bundle.sign_with_new_key()
+        bundle.add("dev/lib")
+        bundle.add("dev/app", requires=("dev/lib",))
+        bundle.publish(name="official", defaults=("dev/lib",))
+        stand_in = Repository(
+            name="official",
+            location=str(bundle.dir),
+            kind="local",
+            public_key=bundle.public,
+            require_signature=True,
+            trusted=True,
+            builtin=True,
+        )
+        monkeypatch.setattr(
+            "core.extensions.repo.config.builtin_repositories", lambda: [stand_in]
+        )
+        inst = Installer(tmp_path / "runtime", core_api_version="0.1.0")
+        assert inst.install("dev/app").installed == ["dev/lib 1.0.0", "dev/app 1.0.0"]
+        assert inst.grants.granted("dev/lib") == {"log", "storage"}
+        # What was asked for is granted deliberately, by the person, as before.
+        assert inst.grants.granted("dev/app") == frozenset()
+
     def test_only_the_defaults_are_granted_not_the_rest_of_the_catalog(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
