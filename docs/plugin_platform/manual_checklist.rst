@@ -377,6 +377,16 @@ Extensions that were Core code
 Rift Vessel
 -----------
 
+#. **The avatar is the VRM renderer extension** (chat page): on a fresh install
+   ``official/vrm_renderer`` is among the defaults; on an existing one it is fetched at the next
+   start (Plugins > Installed, with its permissions *Draw the avatar inside the chat page*,
+   *Serve its own web pages*, *Be opened from its own web address*: allow them). Reload the chat
+   page: the avatar loads, blinks, speaks with the lips moving, plays the animation of each state,
+   reacts to a tap; the pop-out window and a video call's camera work; the browser console says
+   ``[renderer] official/vrm_renderer (vrm) loaded``. **Switch it off** (or uninstall it) and
+   reload: the stage disappears, the chat still works, the RetroXR mod still follows Karada.
+   Reinstall: after a reload the avatar is back. With it still starting, the stage waits up to a
+   minute without a "Summoning" screen. RetroXR needs it (installing RetroXR installs it).
 #. **``/rift`` command** (any chat, WebUI included): ``/help`` lists it under *From components*;
    ``/rift status`` names the worlds; ``/rift join minecraft`` enters the world (``/rift join``
    alone when only one is on); ``/rift logout`` leaves it. A world whose extension is still

@@ -48,10 +48,10 @@ needs first. Status as of 2026-11-28.
        exist yet. RetroXR against the real mod and Minecraft against a real server
        (:doc:`manual_checklist`).
    * - VRM renderer, format-agnostic Karada (M8c)
-     - The Karada payloads (``vrm_model``, ``vrm_animation_v2``, ``vrm_face``,
-       ``vrm_expression_*``) are modelled on VRM.
-     - Split the logical state (animation, expression, audio, presence) from renderer
-       data, then rename the payload types once, with a data-free migration.
+     - **Done in the code (2026-12-08):** the payloads are ``avatar_*``, the chat page has a stage
+       slot and the VRM view is ``official/vrm_renderer`` (:doc:`karada_renderer_design`).
+     - A run in a browser against the real chat page (the avatar loads, speaks, reacts to touch,
+       the pop-out and the call camera work), with the renderer present, absent and booting.
    * - ``engines/external_engines/*``
      - **Removed** (:doc:`removed_code`): the endpoint system serves the same providers.
      - One real turn per provider through the endpoint of the same name, which the start-up

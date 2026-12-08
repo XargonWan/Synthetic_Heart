@@ -18,6 +18,10 @@ from typing import Any
 from core.extensions import web
 from core.extensions.gateway import Gateway
 
+#: The capability a renderer needs besides ``web.static`` and ``web.origin``: it runs as part
+#: of the WebUI page, in the chat page's stage slot.
+CAP_RENDERER = "ui.renderer"
+
 #: The template that holds each section's sub-tabs.
 SECTION_OF_SLOT = {"activity": "history", "logs": "logs"}
 SANDBOX = "allow-scripts allow-forms allow-popups allow-downloads allow-modals"
@@ -48,6 +52,33 @@ def entries(gateway: Gateway) -> list[dict[str, Any]]:
                 }
             )
     return found
+
+
+def renderer(gateway: Gateway) -> dict[str, Any] | None:
+    """The renderer the chat page loads into its stage slot, or ``None`` (no 3D view).
+
+    Only a **running** extension that declares ``provides.renderer`` and holds ``web.static``,
+    ``web.origin`` and ``ui.renderer`` is offered: its module runs inside the WebUI page, so
+    all three must have been granted. The first one in id order wins (only one stage exists).
+    """
+    for extension_id in sorted(gateway.sessions):
+        session = gateway.sessions[extension_id]
+        provides = session.manifest.provides
+        found = provides.renderer
+        if found is None or provides.web is None or not provides.web.static:
+            continue
+        if not (
+            session.allowed(web.CAP_STATIC)
+            and session.allowed(web.CAP_ORIGIN)
+            and session.allowed(CAP_RENDERER)
+        ):
+            continue
+        return {
+            "extension_id": extension_id,
+            "format": found.format,
+            "module": f"/x/{extension_id}/{found.module}?v={session.manifest.version}",
+        }
+    return None
 
 
 def frame_html(entry: dict[str, Any]) -> str:

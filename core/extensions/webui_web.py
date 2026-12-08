@@ -62,6 +62,14 @@ def build_router(
             )
         return JSONResponse({"entries": ui.entries(gateway)})
 
+    @router.get("/api/extensions/renderer")
+    async def renderer_entry(request: Request) -> Response:
+        if not webui_auth.request_authorized(request):
+            return JSONResponse(
+                {"detail": "Invalid or missing API token"}, status_code=401
+            )
+        return JSONResponse({"renderer": ui.renderer(gateway)})
+
     @router.get("/x/{publisher}/{name}")
     @router.get("/x/{publisher}/{name}/")
     async def extension_index(publisher: str, name: str) -> Response:

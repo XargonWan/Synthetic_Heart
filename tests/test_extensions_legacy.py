@@ -373,6 +373,7 @@ class TestMigrate:
                     "official/auris_vosk",
                     "official/document_skill",
                     "official/weather",
+                    "official/vrm_renderer",
                 }
             ],
         )
@@ -574,6 +575,14 @@ def test_the_document_skill_is_fetched_for_an_installation_that_had_the_plugin()
         {"PLUGIN_ENABLED__document_skill": "false"},
     )
     assert not off.install  # switched off: not fetched
+
+
+def test_the_avatar_renderer_is_fetched_for_every_installation_past_its_first_start() -> (
+    None
+):
+    """The 3D view was built into the page: without the extension the avatar would vanish."""
+    decision = decide(component("official/vrm_renderer"), {})
+    assert decision.install and decision.migrate
 
 
 def test_the_weather_is_fetched_with_its_settings_and_its_report_chat() -> None:

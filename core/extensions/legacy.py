@@ -195,6 +195,10 @@ COMPONENTS: tuple[Component, ...] = (
         enabled_keys=("PLUGIN_ENABLED__document_skill",),
         default_package=False,
     ),
+    # The 3D avatar of the chat page was built into the Core. It is the VRM renderer extension
+    # now, so a synth that updates past its first start gets it fetched (the first start has it
+    # among the defaults); with no setting of its own it is used by every synth with an avatar.
+    Component("official/vrm_renderer", {}, default_package=False),
     # The weather plugin worked on its defaults. Its report went to an interface id or a path;
     # the extension takes either in its chat setting. The plugin's switch is named after its
     # module. An existing synth past its first start gets the extension fetched here.

@@ -41,13 +41,6 @@ def test_call_state_event_drives_the_popout() -> None:
     assert "window.__vrmFramingMode = null" in pip
 
 
-def test_viewer_has_closeup_and_full_framing_modes() -> None:
-    viewer = _read("vrm-viewer.mjs")
-    assert "fitCloseupFraming" in viewer
-    assert "mode === 'closeup'" in viewer
-    assert "aspect >= 1 && mode !== 'full'" in viewer
-
-
 def test_pip_button_is_a_webcam_icon() -> None:
     home = Path("core/webui_templates/sections/home.html").read_text(encoding="utf-8")
     button = home[home.index('id="pip-toggle"') :]
@@ -72,11 +65,9 @@ def test_signal_is_played_as_sfx_and_ignored_by_the_mic() -> None:
 
 def test_video_call_makes_the_synth_look_into_the_camera() -> None:
     pip = _read("pip-window.mjs")
-    viewer = _read("vrm-viewer.mjs")
     assert "const video = !!(callActive && pipWindow);" in pip
-    assert "__synthSetCameraGazeLock" in pip and "__synthSetCameraGazeLock" in viewer
-    # Taps must not pull the locked gaze away.
-    assert "if (__synthFollowMouse.lockCamera) return;" in viewer
+    assert "__synthSetCameraGazeLock" in pip
+    # (the viewer's side of the lock is checked in the VRM renderer)
 
 
 def test_client_sends_the_call_id_with_the_clip_and_has_no_vad_ack_path() -> None:
@@ -90,7 +81,6 @@ def test_client_sends_the_call_id_with_the_clip_and_has_no_vad_ack_path() -> Non
 
 def test_call_camera_lends_the_karada_canvas_to_outside_calls() -> None:
     camera = _read("call-camera.mjs")
-    viewer = _read("vrm-viewer.mjs")
     home = Path("core/webui_templates/sections/home.html").read_text(encoding="utf-8")
     # An idle socket tells the server a camera exists; capture runs only between
     # the server's start and stop messages.
@@ -98,12 +88,7 @@ def test_call_camera_lends_the_karada_canvas_to_outside_calls() -> None:
     assert "msg.type === 'start'" in camera and "msg.type === 'stop'" in camera
     assert "canvas.toBlob" in camera or "state.canvas.toBlob" in camera
     assert "image/jpeg" in camera
-    # The canvas is read from the render loop, right after the frame is drawn
-    # (the WebGL buffer is not preserved), through a tap that exists only in a call.
+    # (the render loop's side of the tap is checked in the VRM renderer)
     assert "window.__synthFrameTap = onRendered" in camera
     assert "window.__synthFrameTap = null" in camera
-    render = viewer.index("renderer.render(scene, camera);")
-    assert (
-        "window.__synthFrameTap(renderer.domElement)" in viewer[render : render + 400]
-    )
     assert "/js/call-camera.mjs" in home

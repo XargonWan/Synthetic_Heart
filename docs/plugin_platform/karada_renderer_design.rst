@@ -1,8 +1,11 @@
 Karada without VRM: design and the decisions it needs
 =====================================================
 
-Status as of 2026-12-07: **step 1 is done** (the payloads are renamed, see below); the renderer as
-an extension (steps 2 and 3) is **not built**. The decisions were taken: the neutral prefix is
+Status as of 2026-12-08: **steps 1 to 3 are done**: the payloads are renamed (below), the chat page
+has a renderer slot (:doc:`extension_runtime`, "The avatar renderer slot") and the VRM viewer is the
+extension ``official/vrm_renderer`` (a default install; RetroXR requires it). What is left is a run
+in a real browser against the real Core page (the manual checklist) and the older template
+``synth_webui_index.html``, which still names the viewer file and is not served. The decisions were taken: the neutral prefix is
 ``avatar_*`` (Karada is a bigger concept than the model format), the 3D view and the loading of the
 model go to the VRM renderer extension, the choice of the skin (files, the Skins tab) stays in the
 Core, and the chat page gets a fixed slot the renderer fills.
@@ -104,8 +107,9 @@ Decisions needed
    * - 4
      - **Answered:** the skin selection stays in the Core; the 3D view and the loading of the
        model move to the extension, which fills a fixed slot of the chat page.
-     - Not built. The avatar code is inline in ``core/webui_templates/synth_webui_index.html``
-       (5,600 lines) and ``base.html``, and has to be seen working in a browser at each step:
-       first isolate it into its own module and add the slot (still in the Core), then move the
-       module into ``official/vrm_renderer``. When that extension exists, RetroXR declares
-       ``[[requires.extensions]] id = "official/vrm_renderer"`` (to do).
+     - **Done (2026-12-08).** The viewer was already a module (``vrm-viewer.mjs`` and four helpers);
+       it moved as it was into ``extensions/vrm_renderer/web/`` of the plugins repository (imports
+       made relative), the stage slot is ``renderer_slot.js``, and RetroXR declares
+       ``[[requires.extensions]] id = "official/vrm_renderer"``. The source-text tests of the viewer
+       moved with it (``extensions/vrm_renderer/tests``); three of them (the blink think case, two
+       idle-emotion strings) were already failing in the Core and were left out.

@@ -172,6 +172,7 @@ CAPABILITY_TEXT: dict[str, str] = {
     "extensions.list": "See which extensions are installed.",
     "time.house_zone": "Read the house time zone.",
     "ui.panel": "Show a panel in the WebUI.",
+    "ui.renderer": "Draw the avatar inside the chat page (it runs as part of the WebUI).",
     "web.routes": "Answer web requests of its own.",
     "web.static": "Serve its own web pages.",
     "web.ws": "Open web sockets of its own.",

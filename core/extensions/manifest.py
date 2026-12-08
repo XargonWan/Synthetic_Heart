@@ -252,6 +252,21 @@ VESSEL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 
 
 @dataclass(frozen=True)
+class RendererProvision:
+    """The renderer that draws the avatar in the chat page (the VRM one, later Live2D...).
+
+    ``module`` is an ES module of the package's static files (``provides.web.static``) that the
+    chat page loads into its own window, in the stage slot the Core keeps for it; it is the only
+    thing that knows the model format. It runs **as part of the WebUI page**, so the extension
+    needs ``ui.renderer``, ``web.static`` and ``web.origin`` (the person sees them before
+    allowing it). ``format`` is the model format it draws (``vrm``).
+    """
+
+    format: str
+    module: str
+
+
+@dataclass(frozen=True)
 class SkinProvision:
     """A skin (an avatar's look) shipped as files: no process, nothing to run.
 
@@ -302,6 +317,8 @@ class Provides:
     vessels: tuple[VesselProvision, ...] = ()
     #: Skins shipped as files (see :class:`SkinProvision`).
     skins: tuple[SkinProvision, ...] = ()
+    #: The avatar renderer of the chat page (see :class:`RendererProvision`).
+    renderer: RendererProvision | None = None
 
 
 @dataclass(frozen=True)
@@ -714,6 +731,7 @@ def _parse_provides(data: Mapping[str, Any], c: _Collector) -> Provides:
                 "protocols",
                 "vessels",
                 "skins",
+                "renderer",
             }
         ),
         "provides",
@@ -846,6 +864,7 @@ def _parse_provides(data: Mapping[str, Any], c: _Collector) -> Provides:
         protocols=protocols,
         vessels=vessels,
         skins=_parse_skins(table, c),
+        renderer=_parse_renderer(table, web, c),
     )
 
 
@@ -1058,6 +1077,33 @@ def _parse_vessels(
     for dup in sorted({n for n in names if names.count(n) > 1}):
         c.add("provides.vessels", f"connector {dup!r} is declared twice")
     return tuple(found)
+
+
+def _parse_renderer(
+    provides: Mapping[str, Any], web: WebProvision | None, c: _Collector
+) -> RendererProvision | None:
+    if "renderer" not in provides:
+        return None
+    table = c.table(provides.get("renderer"), "provides.renderer")
+    if table is None:
+        return None
+    c.unknown_keys(table, frozenset({"format", "module"}), "provides.renderer")
+    fmt = c.string(table, "format", "provides.renderer", required=True) or ""
+    module = c.string(table, "module", "provides.renderer", required=True) or ""
+    parts = module.replace("\\", "/").split("/") if module else []
+    if module and (
+        module.startswith("/")
+        or ".." in parts
+        or any(p in ("", ".") for p in parts)
+        or not module.endswith((".mjs", ".js"))
+    ):
+        c.add(
+            "provides.renderer.module",
+            f"must be a relative .mjs or .js file of the static folder, got {module!r}",
+        )
+    if web is None or not web.static:
+        c.add("provides.renderer", "a renderer needs provides.web.static (its files)")
+    return RendererProvision(format=fmt, module=module)
 
 
 def _parse_skins(

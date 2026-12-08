@@ -930,6 +930,27 @@ tool) or ``frame`` (only in ``more``): a whole view that fills the main area und
 bar, like the avatar's 3D page, with no window chrome. It cannot be moved or resized, and
 choosing a tab of the bar, the close button or Escape puts it away. The Stage and the Dashboard are frames.
 
+The avatar renderer slot
+------------------------
+
+The chat page keeps one **stage** (the ``.home-vrm`` area with its canvas) and knows nothing about
+model formats. The avatar is drawn by a **renderer**, an extension that declares
+``[provides.renderer]`` (``format = "vrm"``, ``module = "vrm-viewer.mjs"``: an ES module of its
+``provides.web.static`` folder). ``res/synth_webui/js/renderer_slot.js`` asks
+``GET /api/extensions/renderer`` (WebUI token) which one is running and ``import()``s its module
+into the chat page, where it finds the canvas and the Karada frames as before
+(``core/extensions/ui.py::renderer``). The official one is ``official/vrm_renderer`` (a default).
+
+Unlike a window of the slots above, a renderer runs **as part of the WebUI page** (it shares its
+``window``: the chat, the pop-out and the call camera use the viewer's globals), so it is offered
+only when the person has granted **all three** of ``web.static``, ``web.origin`` and ``ui.renderer``;
+the permissions list says what ``ui.renderer`` means. With no renderer the stage is hidden and the
+chat page shows no 3D environment; the Karada state server keeps running for any other listener
+(the RetroXR mod, a client of ``/api/karada``). A renderer that is still starting is waited for about
+a minute; one installed later takes a page reload. Not run against a real Core page here, only
+against a stand-in page that has the Core's bootstrap script (the module loads, its helpers resolve,
+the scene draws); see :doc:`manual_checklist`.
+
 The process
 -----------
 
