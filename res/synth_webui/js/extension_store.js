@@ -319,6 +319,7 @@
         if (!x.installed) tags.push('not installed');
         if (x.experimental) tags.push('experimental');
         if (x.default_install) tags.push('default');
+        (x.renderers || []).forEach((f) => tags.push('for ' + f));
         return tags;
     }
 
@@ -432,6 +433,8 @@
         if (x.update) badges.appendChild(badge('Update ' + x.available, 'accent'));
         if (x.experimental) badges.appendChild(badge('Experimental', 'warn'));
         if (x.default_install) badges.appendChild(badge('Default', 'muted'));
+        // A skin says which renderers (avatar formats) it works on; one is installed with it.
+        (x.renderers || []).forEach((f) => badges.appendChild(badge('Works with ' + f, 'accent')));
         if (x.repo) badges.appendChild(badge(x.repo, 'muted'));
         info.appendChild(badges);
         hero.appendChild(info);

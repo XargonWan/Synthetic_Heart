@@ -199,6 +199,11 @@ Skins
    turn off and uninstall remove exactly their folder, a skin you made yourself is never
    touched, and **Rei** and **Zero** cannot be deleted. The start-up sync restores an
    installed skin on a fresh image.
+#. Skin renderers (**new**): each skin in the catalog shows *Works with vrm*. On an instance
+   **without** the VRM renderer (uninstall it first), install **Riko**: the renderer is installed
+   with it (the install result lists both), it is granted its permissions without asking, and
+   the avatar appears in the home page after a reload. With the renderer already installed,
+   installing a skin installs nothing else.
 #. ``official/skin_miku``: its ``readme.txt`` forbids redistribution of the model. **Decide**
    whether it stays in the public repository.
 

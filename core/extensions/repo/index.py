@@ -88,6 +88,10 @@ class PackageEntry:
     authors: tuple[str, ...] = ()
     #: ``"skins"`` for an extension that only ships skins; ``""`` for everything else.
     kind: str = ""
+    #: The renderer formats a skin works on (``vrm``...), sorted; empty for the rest.
+    renderers: tuple[str, ...] = ()
+    #: The format this package draws, if it is a renderer (``provides.renderer.format``).
+    renderer: str = ""
     #: The pictures the catalog shows, in file-name order (the ``screenshots/`` folder of the
     #: extension).
     screenshots: tuple[Screenshot, ...] = ()
@@ -257,6 +261,12 @@ def _entry(raw: Any, position: int) -> PackageEntry:
             )
             continue
         shots.append(Screenshot(shot_file, shot_sha, shot_size))
+    raw_renderers = raw.get("renderers", [])
+    if not isinstance(raw_renderers, list) or not all(
+        isinstance(x, str) for x in raw_renderers
+    ):
+        problems.append(f"{where}.renderers must be a list of format names")
+        raw_renderers = []
     for flag in ("experimental", "default_install"):
         if not isinstance(raw.get(flag, False), bool):
             problems.append(f"{where}.{flag} must be true or false")
@@ -280,6 +290,8 @@ def _entry(raw: Any, position: int) -> PackageEntry:
         changelog=tuple(releases),
         screenshots=tuple(shots),
         kind="skins" if kind == "skins" else "",
+        renderers=tuple(x[:24] for x in raw_renderers[:6]),
+        renderer=str(raw.get("renderer") or "")[:24],
         url=url,
     )
 

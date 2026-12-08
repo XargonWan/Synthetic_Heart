@@ -13,7 +13,7 @@ from core.extensions.manifest import (
 )
 from core.extensions.repo import index as repo_index
 from core.extensions.repo.config import Repository
-from core.extensions.repo.installer import Installer
+from core.extensions.repo.installer import InstallError, Installer
 from core.extensions.repo.pack import build_index, pack_extension
 from core.extensions.skins import MARKER, read_marker
 
@@ -34,9 +34,53 @@ core_api = ">=0.1,<1"
 
 [[provides.skins]]
 name = "{skin}"
-type = "{type}"
+renderers = {renderers}
 path = "skin"
 """
+
+RENDERER_TOML = """
+[extension]
+id = "{ext_id}"
+name = "A renderer"
+description = "Draws."
+author = "Someone"
+
+[[changelog]]
+version = "1.0.0"
+date = "2026-01-01"
+notes = ["a renderer"]
+
+[compat]
+core_api = ">=0.1,<1"
+
+[entry]
+module = "ext_main"
+function = "main"
+
+[provides.web]
+static = "web"
+same_origin = true
+
+[provides.renderer]
+format = "{fmt}"
+module = "viewer.mjs"
+
+[permissions]
+capabilities = ["log", "web.static", "web.origin", "ui.renderer"]
+"""
+
+
+def make_renderer_source(
+    base: Path, ext_id: str = "dev/vrm_renderer", fmt: str = "vrm"
+) -> Path:
+    src = base / f"src-{ext_id.replace('/', '-')}"
+    (src / "web").mkdir(parents=True, exist_ok=True)
+    (src / "synth-extension.toml").write_text(
+        RENDERER_TOML.format(ext_id=ext_id, fmt=fmt), encoding="utf-8"
+    )
+    (src / "ext_main.py").write_text("def main():\n    pass\n")
+    (src / "web" / "viewer.mjs").write_text("export {};\n")
+    return src
 
 
 def make_skin_source(
@@ -44,13 +88,17 @@ def make_skin_source(
     ext_id: str = "dev/skin_ada",
     skin: str = "Ada",
     version: str = "1.0.0",
-    skin_type: str = "vrm",
+    renderers: str = '["vrm"]',
 ) -> Path:
     src = base / f"src-{ext_id.replace('/', '-')}-{version}"
     (src / "skin").mkdir(parents=True, exist_ok=True)
     (src / "synth-extension.toml").write_text(
         SKIN_TOML.format(
-            ext_id=ext_id, title=skin, version=version, skin=skin, type=skin_type
+            ext_id=ext_id,
+            title=skin,
+            version=version,
+            skin=skin,
+            renderers=renderers,
         ),
         encoding="utf-8",
     )
@@ -59,10 +107,15 @@ def make_skin_source(
     return src
 
 
-def publish(tmp_path: Path, **kw: Any) -> Path:
+def publish(tmp_path: Path, renderer: str | None = "vrm", **kw: Any) -> Path:
+    """A repository with a skin and (unless ``renderer`` is ``None``) a renderer for ``renderer``."""
     repo = tmp_path / "repo"
     repo.mkdir(exist_ok=True)
     pack_extension(make_skin_source(tmp_path / "s", **kw), repo, bundle_libs=False)
+    if renderer:
+        pack_extension(
+            make_renderer_source(tmp_path / "s", fmt=renderer), repo, bundle_libs=False
+        )
     build_index(repo, name="test")
     return repo
 
@@ -88,18 +141,35 @@ class TestManifest:
         src = make_skin_source(tmp_path)
         manifest = parse_manifest((src / "synth-extension.toml").read_text())
         assert manifest.entry is None and manifest.kind == "skins"
-        assert [(s.name, s.type, s.path) for s in manifest.provides.skins] == [
-            ("Ada", "vrm", "skin")
+        assert [(s.name, s.renderers, s.path) for s in manifest.provides.skins] == [
+            ("Ada", ("vrm",), "skin")
         ]
 
-    @pytest.mark.parametrize("skin_type", ["live2d", "inochi2d", "gif"])
-    def test_only_vrm_is_a_skin_type_for_now(
-        self, tmp_path: Path, skin_type: str
+    def test_a_skin_names_every_renderer_format_it_works_on(
+        self, tmp_path: Path
+    ) -> None:
+        src = make_skin_source(tmp_path, renderers='["vrm", "live2d", "vrm"]')
+        manifest = parse_manifest((src / "synth-extension.toml").read_text())
+        # The Core knows no list of formats: a later renderer needs no Core change.
+        assert manifest.provides.skins[0].renderers == ("vrm", "live2d")
+
+    @pytest.mark.parametrize("renderers", ["[]", '"vrm"', '["VRM"]', "[1]", '["a b"]'])
+    def test_a_skin_must_say_which_renderers_it_works_on(
+        self, tmp_path: Path, renderers: str
     ) -> None:
         text = (
-            make_skin_source(tmp_path, skin_type=skin_type) / "synth-extension.toml"
+            make_skin_source(tmp_path, renderers=renderers) / "synth-extension.toml"
         ).read_text()
-        with pytest.raises(ManifestError, match="must be one of vrm"):
+        with pytest.raises(ManifestError, match="renderers"):
+            parse_manifest(text)
+
+    def test_a_skin_without_renderers_is_refused(self, tmp_path: Path) -> None:
+        text = (
+            (make_skin_source(tmp_path) / "synth-extension.toml")
+            .read_text()
+            .replace('renderers = ["vrm"]\n', "")
+        )
+        with pytest.raises(ManifestError, match="renderers.*required"):
             parse_manifest(text)
 
     @pytest.mark.parametrize("name", ["temp", "../x", "a/b", ""])
@@ -109,7 +179,9 @@ class TestManifest:
         text = (
             make_skin_source(tmp_path, skin=name or "x") / "synth-extension.toml"
         ).read_text()
-        text = text.replace(f'name = "{name or "x"}"\ntype', f'name = "{name}"\ntype')
+        text = text.replace(
+            f'name = "{name or "x"}"\nrenderers', f'name = "{name}"\nrenderers'
+        )
         with pytest.raises(ManifestError):
             parse_manifest(text)
 
@@ -121,19 +193,63 @@ class TestManifest:
         assert manifest.kind == "plugin"
 
 
+class TestRendererDependency:
+    """A skin is drawn by a renderer: installing a skin installs one if none is there."""
+
+    def test_installing_a_skin_installs_a_renderer_for_it_when_none_is_there(
+        self, tmp_path: Path
+    ) -> None:
+        inst = installer_for(tmp_path, publish(tmp_path), tmp_path / "skins")
+        done = inst.install("dev/skin_ada")
+        assert done.installed == ["dev/vrm_renderer 1.0.0", "dev/skin_ada 1.0.0"]
+        assert set(inst.state.load().extensions) == {"dev/vrm_renderer", "dev/skin_ada"}
+
+    def test_a_renderer_that_is_already_installed_is_not_installed_again(
+        self, tmp_path: Path
+    ) -> None:
+        inst = installer_for(tmp_path, publish(tmp_path), tmp_path / "skins")
+        inst.install("dev/vrm_renderer")
+        assert inst.install("dev/skin_ada").installed == ["dev/skin_ada 1.0.0"]
+
+    def test_a_skin_for_a_format_nothing_draws_is_refused_with_the_reason(
+        self, tmp_path: Path
+    ) -> None:
+        inst = installer_for(
+            tmp_path, publish(tmp_path, renderers='["live2d"]'), tmp_path / "skins"
+        )
+        with pytest.raises(InstallError, match="live2d renderers, and none"):
+            inst.install("dev/skin_ada")
+        assert inst.state.load().extensions == {}
+
+    def test_a_skin_that_works_on_several_formats_takes_the_one_that_is_offered(
+        self, tmp_path: Path
+    ) -> None:
+        repo = publish(tmp_path, renderers='["live2d", "vrm"]')
+        inst = installer_for(tmp_path, repo, tmp_path / "skins")
+        assert "dev/vrm_renderer 1.0.0" in inst.install("dev/skin_ada").installed
+
+
 class TestIndexKind:
     def test_the_index_says_which_packages_are_skins(self, tmp_path: Path) -> None:
         repo = publish(tmp_path)
         parsed = repo_index.parse_index((repo / "synth-repo.json").read_bytes())
-        assert [p.kind for p in parsed.packages] == ["skins"]
+        by_id = {p.id: p for p in parsed.packages}
+        assert by_id["dev/skin_ada"].kind == "skins"
+        # The skin says which renderer formats it works on, and a renderer which one it draws.
+        assert by_id["dev/skin_ada"].renderers == ("vrm",)
+        assert (
+            by_id["dev/vrm_renderer"].kind == ""
+            and by_id["dev/vrm_renderer"].renderer == "vrm"
+        )
 
     def test_a_catalog_row_of_a_skin_is_marked_before_and_after_install(
         self, tmp_path: Path
     ) -> None:
         inst = installer_for(tmp_path, publish(tmp_path), tmp_path / "skins")
-        assert [r.kind for r in inst.rows()[0]] == ["skins"]
+        kinds = lambda: {r.id: (r.kind, r.renderers) for r in inst.rows()[0]}  # noqa: E731
+        assert kinds()["dev/skin_ada"] == ("skins", ["vrm"])
         inst.install("dev/skin_ada")
-        assert [r.kind for r in inst.rows()[0]] == ["skins"]
+        assert kinds()["dev/skin_ada"] == ("skins", ["vrm"])
 
 
 def picture(size: int, mode: str = "RGBA") -> bytes:
@@ -156,6 +272,7 @@ def publish_with_preview(
     src = make_skin_source(tmp_path / "s")
     (src / "skin" / name).write_bytes(data)
     pack_extension(src, repo, bundle_libs=False)
+    pack_extension(make_renderer_source(tmp_path / "s"), repo, bundle_libs=False)
     build_index(repo, name="test")
     return repo
 
@@ -195,7 +312,7 @@ class TestPreview:
     def test_the_index_lists_the_preview_of_a_skin_first(self, tmp_path: Path) -> None:
         repo = publish_with_preview(tmp_path, picture(64))
         parsed = repo_index.parse_index((repo / "synth-repo.json").read_bytes())
-        (entry,) = parsed.packages
+        (entry,) = [p for p in parsed.packages if p.kind == "skins"]
         assert [s.file.rsplit("--", 1)[1] for s in entry.screenshots] == [
             "Ada-preview.png"
         ]

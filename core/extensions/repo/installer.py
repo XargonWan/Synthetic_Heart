@@ -127,6 +127,8 @@ class Row:
     authors: list[str] = field(default_factory=list)
     #: ``"skins"`` (files for the Skins tab) or ``"plugin"``.
     kind: str = "plugin"
+    #: For a skin: the renderer formats it works on (``vrm``...); empty otherwise.
+    renderers: list[str] = field(default_factory=list)
     #: How many pictures the catalog shows for it (see ``Installer.screenshot``).
     screenshots: int = 0
     #: The version an update left behind, which "Roll back" returns to ("" if none).
@@ -470,6 +472,13 @@ class Installer:
                 if need.optional:
                     continue
                 visit(need.id, None, depth + 1)
+            # A skin is drawn by a renderer: it names the formats it works on, and if no
+            # renderer for any of them is installed, one is installed with it.
+            wanted_renderer = self._renderer_needed(
+                manifest, [*installed.values(), *chosen.values()], candidates
+            )
+            if wanted_renderer:
+                visit(wanted_renderer, None, depth + 1)
             ordered.append((candidate, path, manifest))
 
         if problems and not any(c.entry.id == extension_id for c in candidates):
@@ -490,6 +499,31 @@ class Installer:
                     f"{manifest.id} {manifest.version} cannot be installed: {'; '.join(blocking)}"
                 )
         return ordered
+
+    @staticmethod
+    def _renderer_needed(
+        manifest: Manifest, have: list[Manifest], candidates: list[Candidate]
+    ) -> str | None:
+        """The renderer to install along with a skin: ``None`` if the skin needs none or one
+        that works for it is there, else the id of one the repositories offer (an official
+        default first). Raises if the skin names formats nothing offered can draw."""
+        formats = sorted({f for s in manifest.provides.skins for f in s.renderers})
+        if not formats:
+            return None
+        if any(
+            m.provides.renderer and m.provides.renderer.format in formats for m in have
+        ):
+            return None
+        offered = sorted(
+            (c for c in candidates if c.entry.renderer in formats),
+            key=lambda c: (not c.entry.default_install, c.entry.id),
+        )
+        if not offered:
+            raise InstallError(
+                f"{manifest.id} works on {', '.join(formats)} renderers, and none is "
+                "installed or offered by a repository"
+            )
+        return offered[0].entry.id
 
     @staticmethod
     def _satisfies(manifest: Manifest, constraint: str) -> bool:
@@ -858,6 +892,7 @@ class Installer:
                 row.description = entry.description
                 row.authors = list(entry.authors)
                 row.kind = "skins" if entry.kind == "skins" else "plugin"
+                row.renderers = list(entry.renderers)
                 row.screenshots = len(entry.screenshots)
                 row.changelog = release_notes(entry.changelog)
         installed_manifests = self._installed_manifests()
@@ -874,6 +909,9 @@ class Installer:
                 row.description = row.description or manifest.description
                 row.authors = row.authors or list(manifest.authors)
                 row.kind = manifest.kind
+                row.renderers = sorted(
+                    {f for s in manifest.provides.skins for f in s.renderers}
+                )
                 row.changelog = row.changelog or release_notes(manifest.changelog)
             newest = self._newest_for(ext_id, record, candidates)
             if newest is not None:

@@ -674,7 +674,7 @@ Skins
 -----
 
 A skin is an extension that ships only files: ``[[provides.skins]]`` (``name`` = the folder
-name in ``skins/``, ``type`` = how the model is rendered, ``path`` = the folder in the
+name in ``skins/``, ``renderers`` = the avatar formats it works on, ``path`` = the folder in the
 package) and no ``[entry]``, so nothing is launched (``Manifest.kind == "skins"``). The index
 marks the package ``kind = "skins"``; the WebUI lists such packages in the **Skins** tab
 (*Get more skins*) and not in Plugins.
@@ -682,9 +682,18 @@ marks the package ``kind = "skins"``; the WebUI lists such packages in the **Ski
 While the extension is installed and on, ``core/extensions/skins.py`` copies the folder into the
 skins directory with a ``.synth-extension`` marker; turning it off, uninstalling and the
 start-up synchronisation keep the directory equal to what is installed. A folder without the
-marker (Rei, Zero, a skin the user made) is never overwritten or removed. ``type`` is only
-``vrm`` today; ``inochi2d`` and ``live2d`` are added when their renderers exist. Rei and Zero
-are bundled with SyntH, not extensions, and cannot be deleted.
+marker (Rei, Zero, a skin the user made) is never overwritten or removed. Rei and Zero are bundled with
+SyntH, not extensions, and cannot be deleted.
+
+**Renderers.** A skin is drawn by a renderer (see :ref:`the avatar renderer slot <renderer-slot>`),
+so it must say on which ones it works: ``renderers = ["vrm"]`` is **required** (a non-empty list of
+format names, the ``format`` of a ``[provides.renderer]``). The Core knows no list of formats, so a
+``live2d`` or ``inochi2d`` renderer needs no Core change, and a skin that holds models for several
+can name them all. It is a dependency like ``requires.extensions``: installing a skin when no
+installed renderer draws any of its formats **also installs one** the repositories offer (an
+official default first; the index carries ``renderer`` for a renderer package and ``renderers`` for a
+skin), and fails with the reason if none is offered. A renderer installed that way is granted what
+it declares when it is an official default. The catalog shows a skin's formats as *Works with vrm*.
 
 Rift Vessel connectors
 ----------------------
@@ -929,6 +938,8 @@ takes no contribution. Not verified in a browser here.
 tool) or ``frame`` (only in ``more``): a whole view that fills the main area under the top
 bar, like the avatar's 3D page, with no window chrome. It cannot be moved or resized, and
 choosing a tab of the bar, the close button or Escape puts it away. The Stage and the Dashboard are frames.
+
+.. _renderer-slot:
 
 The avatar renderer slot
 ------------------------

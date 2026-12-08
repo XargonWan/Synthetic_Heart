@@ -263,6 +263,20 @@ def build_index(
                 "authors": list(manifest.authors),
                 **({"kind": "skins"} if manifest.kind == "skins" else {}),
                 **(
+                    {"renderer": manifest.provides.renderer.format}
+                    if manifest.provides.renderer
+                    else {}
+                ),
+                **(
+                    {
+                        "renderers": sorted(
+                            {f for s in manifest.provides.skins for f in s.renderers}
+                        )
+                    }
+                    if manifest.provides.skins
+                    else {}
+                ),
+                **(
                     {"screenshots": shots}
                     if (shots := _publish_screenshots(archive, repo_dir))
                     else {}

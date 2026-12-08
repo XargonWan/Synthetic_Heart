@@ -277,14 +277,17 @@ class SkinProvision:
 
     #: The skin's folder name in the skins directory (and its name in the Skins tab).
     name: str
-    #: The kind of model: how it is rendered. Only ``vrm`` today.
-    type: str = "vrm"
+    #: The renderer formats (``provides.renderer.format``) the skin works on: a skin is
+    #: drawn by an adapter, and says which ones can. Always stated, never assumed.
+    renderers: tuple[str, ...] = ()
     #: Folder inside the package.
     path: str = "skin"
 
 
-#: Model types a skin can be. Others (``inochi2d``, ``live2d``) arrive with their renderers.
-SKIN_TYPES = ("vrm",)
+#: A renderer format: what a renderer draws (``vrm``, later ``live2d``, ``inochi2d``...) and
+#: what a skin names to say where it works. The Core knows no list of them.
+FORMAT_RE = re.compile(r"^[a-z][a-z0-9_-]{1,23}$")
+MAX_SKIN_RENDERERS = 6
 MAX_SKINS = 4
 SKIN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$")
 #: A skin folder name the Core keeps for itself (uploads, scratch).
@@ -1089,6 +1092,8 @@ def _parse_renderer(
         return None
     c.unknown_keys(table, frozenset({"format", "module"}), "provides.renderer")
     fmt = c.string(table, "format", "provides.renderer", required=True) or ""
+    if fmt and not FORMAT_RE.match(fmt):
+        c.add("provides.renderer.format", f"is not a format name: {fmt!r}")
     module = c.string(table, "module", "provides.renderer", required=True) or ""
     parts = module.replace("\\", "/").split("/") if module else []
     if module and (
@@ -1121,25 +1126,45 @@ def _parse_skins(
         table = c.table(item, path)
         if table is None or not isinstance(item, Mapping):
             continue
-        c.unknown_keys(item, frozenset({"name", "type", "path"}), path)
+        c.unknown_keys(item, frozenset({"name", "renderers", "path"}), path)
         name = c.string(item, "name", path, required=True) or ""
         if name and (
             not SKIN_NAME_RE.match(name) or name.lower() in RESERVED_SKIN_NAMES
         ):
             c.add(f"{path}.name", f"is not a usable skin folder name: {name!r}")
-        kind = c.string(item, "type", path) or "vrm"
-        if kind not in SKIN_TYPES:
-            c.add(
-                f"{path}.type",
-                f"must be one of {', '.join(SKIN_TYPES)}, got {kind!r}",
-            )
+        formats = _skin_renderers(item, path, c)
         folder = c.string(item, "path", path) or "skin"
         if not UI_PAGE_RE.match(folder) or ".." in folder.split("/"):
             c.add(f"{path}.path", f"is not a folder inside the package: {folder!r}")
-        found.append(SkinProvision(name=name, type=kind, path=folder))
+        found.append(SkinProvision(name=name, renderers=formats, path=folder))
     names = [skin.name.lower() for skin in found]
     for dup in sorted({n for n in names if names.count(n) > 1}):
         c.add("provides.skins", f"skin {dup!r} is declared twice")
+    return tuple(found)
+
+
+def _skin_renderers(
+    item: Mapping[str, Any], path: str, c: _Collector
+) -> tuple[str, ...]:
+    """The renderer formats a skin says it works on: a non-empty list, each a format name."""
+    where = f"{path}.renderers"
+    raw = item.get("renderers")
+    if raw is None:
+        c.add(
+            where, 'is required: the renderer formats the skin works on, e.g. ["vrm"]'
+        )
+        return ()
+    if not isinstance(raw, list) or not raw or not all(isinstance(x, str) for x in raw):
+        c.add(where, "must be a non-empty list of renderer format names")
+        return ()
+    found: list[str] = []
+    for fmt in raw[:MAX_SKIN_RENDERERS]:
+        if not FORMAT_RE.match(fmt):
+            c.add(where, f"{fmt!r} is not a format name")
+        elif fmt not in found:
+            found.append(fmt)
+    if len(raw) > MAX_SKIN_RENDERERS:
+        c.add(where, f"at most {MAX_SKIN_RENDERERS} formats")
     return tuple(found)
 
 
