@@ -152,6 +152,25 @@ async def test_a_clip_is_played_on_the_stage_through_vox(monkeypatch) -> None:
     ]
 
 
+@pytest.mark.asyncio
+async def test_an_extensions_clip_is_moved_where_the_clients_can_fetch_it(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The Core's copy of a clip sits in the extension's folder, which no URL reaches: the
+    avatar spoke and nobody heard it (RetroXR). It must reach the Vox output directory."""
+    out = tmp_path / "tts"
+    monkeypatch.setattr("core.media_url_utils.get_vox_output_dir", lambda: out)
+    clip = tmp_path / "inbound" / "line.wav"
+    clip.parent.mkdir()
+    clip.write_bytes(b"RIFF")
+    vox = FakeVox(None)
+    with_vox(monkeypatch, vox)
+    assert await CoreVoice().play(str(clip), "caption", "") is True
+    played = Path(vox.broadcast[0]["audio_path"])
+    assert played.parent == out and played.name.endswith("_line.wav")
+    assert played.read_bytes() == b"RIFF" and not clip.exists()
+
+
 def test_recon_proxies_live_where_the_core_looks_and_only_theirs_are_removed() -> None:
     from core.core_initializer import PLUGIN_REGISTRY
 

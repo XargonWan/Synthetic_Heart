@@ -527,11 +527,56 @@ class CoreVoice:
         vox = self._vox()
         if vox is None or not hasattr(vox, "broadcast_audio_to_webui"):
             return False
+        served = self._where_clients_can_fetch(audio_path)
         return bool(
             await vox.broadcast_audio_to_webui(
-                audio_path=audio_path, text=text or None, engine_name=engine or None
+                audio_path=served, text=text or None, engine_name=engine or None
             )
         )
+
+    #: How long a clip stays fetchable after it was handed to the stage.
+    SERVED_FOR_SECONDS = 900.0
+
+    @classmethod
+    def _where_clients_can_fetch(cls, audio_path: str) -> str:
+        """Put an extension's clip where the clients can download it.
+
+        Every client (the WebUI, the RetroXR mod) fetches a clip by a URL that is derived from
+        its place on disk, and only the static tree and the Vox output directory are served. The
+        Core's copy of an extension's file lives in the extension's own folder, which is not: the
+        URL pointed at nothing and the avatar spoke without anyone hearing. The clip is moved into
+        the Vox output directory (and removed again later); a file that cannot be moved is
+        played from where it is."""
+        import asyncio
+        import secrets
+        import shutil
+        from pathlib import Path
+
+        from core.logging_utils import log_warning
+        from core.media_url_utils import get_vox_output_dir
+
+        source = Path(audio_path)
+        if not source.is_file():
+            return audio_path
+        try:
+            directory = get_vox_output_dir()
+            directory.mkdir(parents=True, exist_ok=True)
+            target = directory / f"ext_{secrets.token_hex(4)}_{source.name}"
+            shutil.move(str(source), target)
+        except OSError as exc:
+            log_warning(
+                f"[extensions] voice.play: could not serve {source.name}: {exc}"
+            )
+            return audio_path
+        try:
+            asyncio.get_running_loop().call_later(
+                cls.SERVED_FOR_SECONDS, lambda: target.unlink(missing_ok=True)
+            )
+        except (
+            RuntimeError
+        ):  # no running loop: the Vox output directory is pruned anyway
+            pass
+        return str(target)
 
     async def transcribe(
         self, audio_path: str, mime_type: str
