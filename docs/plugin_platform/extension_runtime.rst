@@ -939,7 +939,11 @@ model formats. The avatar is drawn by a **renderer**, an extension that declares
 ``provides.web.static`` folder). ``res/synth_webui/js/renderer_slot.js`` asks
 ``GET /api/extensions/renderer`` (WebUI token) which one is running and ``import()``s its module
 into the chat page, where it finds the canvas and the Karada frames as before
-(``core/extensions/ui.py::renderer``). The official one is ``official/vrm_renderer`` (a default).
+(``core/extensions/ui.py::renderer``). The official one is ``official/vrm_renderer``. It is **not a
+Core component**: it is an extension that a fresh SyntH installs on its own (it is in the official
+repository's ``defaults.txt``, and installations that predate it get it from the legacy migration),
+and, like any extension, it can be turned off or uninstalled; the chat page then simply has no 3D
+stage.
 
 Unlike a window of the slots above, a renderer runs **as part of the WebUI page** (it shares its
 ``window``: the chat, the pop-out and the call camera use the viewer's globals), so it is offered
