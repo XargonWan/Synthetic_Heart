@@ -49,6 +49,7 @@ from core.extensions.live import LiveHost, register_live_api
 from core.extensions.gateway import AuditRecord, Gateway
 from core.extensions.grants import FileGrantStore, GrantStore
 from core.extensions.interfaces import InterfacePorts, register_interface_api
+from core.extensions.commands import register_command_api
 from core.extensions.panels import PanelStore, register_panel_api
 from core.extensions.repo.config import StateStore
 from core.extensions.launcher import Launcher
@@ -198,6 +199,7 @@ class ExtensionRuntime:
                     interface_ports.media,
                 )
             register_panel_api(self.gateway, self.panels)
+            register_command_api(self.gateway)
         if protocol_host is not None:
             attach_protocols(self.gateway, protocol_host, self.media, warn=self._warn)
         if karada_host is not None:

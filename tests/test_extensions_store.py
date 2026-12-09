@@ -463,7 +463,6 @@ class TestPluginsPage:
         for page in (
             "core/webui_templates/sections/plugins.html",
             "core/webui_templates/sections/components.html",
-            "core/webui_templates/synth_webui_index.html",
             "res/synth_webui/js/main.js",
         ):
             text = (root / page).read_text(encoding="utf-8")

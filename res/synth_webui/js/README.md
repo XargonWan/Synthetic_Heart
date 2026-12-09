@@ -1,8 +1,13 @@
 # WebUI JavaScript Modules
 
-This directory contains ES6 modules for the SyntH WebUI VRM avatar system.
+This directory contains the WebUI's own scripts. The 3D avatar is **not** part of the Core:
+it is drawn by a renderer extension (``vrm_renderer``, installed by default, removable) that
+the page loads through ``renderer_slot.js``. The VRM modules below (``mixamoVRMRigMap.js``,
+``loadMixamoAnimation.js``, ``vrm-viewer.mjs``) therefore live in that extension, in
+``extensions/vrm_renderer/web/`` of the official plugins repository; this section is kept as
+their reference.
 
-## Module Files
+## VRM renderer modules (in the `vrm_renderer` extension)
 
 ### mixamoVRMRigMap.js
 **Purpose**: Bone name mapping from Mixamo skeleton to VRM humanoid bones
@@ -59,22 +64,23 @@ action.play();
 
 ## Integration with WebUI
 
-These modules are imported via `core/webui_templates/synth_webui_shell.html` and the section templates:
+The renderer extension serves these modules from its own web origin and the page loads them
+through the renderer slot (`renderer_slot.js`); the paths below are the extension's own:
 
 > WebUI configuration control types are documented in the project documentation — see `docs/webui_controls.rst`.
 
 
 
 ```javascript
-import { loadMixamoAnimation } from '/static/js/loadMixamoAnimation.js';
-import { mixamoVRMRigMap } from '/static/js/mixamoVRMRigMap.js';
+import { loadMixamoAnimation } from './loadMixamoAnimation.js';
+import { mixamoVRMRigMap } from './mixamoVRMRigMap.js';
 ```
 
 The import map in the HTML ensures Three.js and addons are resolved correctly (see `core/webui_templates/synth_webui_shell.html`):
 
 ## Bootstrap helper
 
-`webui-bootstrap.js` provides a lightweight runtime stub for the animation handler and VRM loader path configuration until `vrm-viewer.mjs` has finished loading.
+`webui-bootstrap.js` provides a lightweight runtime stub for the animation handler and VRM loader path configuration until the renderer extension's viewer module (`vrm-viewer.mjs` of `vrm_renderer`) has finished loading.
 
 ```html
 <script type="importmap">

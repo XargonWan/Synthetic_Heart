@@ -1633,6 +1633,54 @@ except Exception as e:
     PLUGIN_ENABLED = False
 
 
+async def diary_command(days: str = "7") -> str:
+    """Get diary entries for the specified number of days."""
+    try:
+        if not is_plugin_enabled():
+            return "📔 Diary plugin is currently disabled or unavailable."
+
+        # Parse days argument
+        try:
+            num_days = int(days) if days else 7
+            if num_days <= 0:
+                num_days = 7
+        except ValueError:
+            num_days = 7
+
+        # Get recent entries (no char limit for manual viewing)
+        try:
+            days_arg = int(num_days)
+        except Exception:
+            days_arg = 2
+        entries = await get_recent_entries_async(days=days_arg)
+
+        if not entries:
+            return f"📔 No diary entries found in the last {num_days} days."
+        else:
+            response = f"📔 **synth's Diary - Last {num_days} days ({len(entries)} entries)**\n\n"
+            response += format_diary_for_injection(entries)
+            response += "\n\n_Use `/diary <days>` to view a different time range._"
+            return response
+
+    except ImportError:
+        return "📔 Diary plugin is not installed."
+    except Exception as e:
+        log_debug(f"[command_registry] Error in diary command: {e}")
+        return "❌ Error retrieving diary entries."
+
+
+def register_diary_command() -> None:
+    """Announce ``/diary`` (and tell ``/help``)."""
+    from core.command_registry import register_command
+
+    register_command(
+        "diary",
+        diary_command,
+        usage="/diary [days]",
+        description="View synth's diary entries (default: 7 days)",
+    )
+
+
 class DiaryPlugin:
     """Plugin that manages AI diary and provides static injection of recent entries."""
 
@@ -1640,6 +1688,7 @@ class DiaryPlugin:
 
     def __init__(self):
         register_plugin("ai_diary", self)
+        register_diary_command()
 
     def get_supported_action_types(self):
         return ["static_inject", "create_personal_diary_entry", "update_diary_entry"]

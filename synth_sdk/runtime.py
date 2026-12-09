@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import importlib
+import inspect
 import json
 import os
 import secrets
@@ -1060,6 +1061,57 @@ class Panels(_Namespace):
         self._ctx.handle("panel.action", adapter)
 
 
+class Commands(_Namespace):
+    """Slash commands you add (capability ``commands.register``).
+
+    ``register`` announces one command; the Core answers it on every interface (for the
+    operator only) and lists it in ``/help``. Running it calls your handler with the words
+    after the name, and the text you return is the reply."""
+
+    def __init__(self, ctx: Context) -> None:
+        super().__init__(ctx)
+        self._handlers: dict[str, Callable[..., Awaitable[Any] | Any]] = {}
+
+    async def register(
+        self,
+        name: str,
+        handler: Callable[..., Awaitable[Any] | Any],
+        *,
+        usage: str = "",
+        description: str = "",
+    ) -> None:
+        """Add ``/name``. ``handler(*args)`` gets the words after the command and returns the
+        reply text; if it also takes an ``interface_path`` keyword it is given the Interface
+        Path of the chat the command was typed in (``""`` when unknown). A name the Core or
+        another extension already uses is refused."""
+        if not self._handlers:
+            self._ctx.handle("command.run", self._run)
+        await self._ctx.call(
+            "commands.register", name=name, usage=usage, description=description
+        )
+        self._handlers[name] = handler
+
+    async def unregister(self, name: str) -> None:
+        """Remove one of your commands."""
+        await self._ctx.call("commands.unregister", name=name)
+        self._handlers.pop(name, None)
+
+    async def _run(self, params: dict[str, Any]) -> Any:
+        handler = self._handlers.get(str(params.get("name", "")))
+        if handler is None:
+            return {"text": ""}
+        extra: dict[str, Any] = {}
+        try:
+            if "interface_path" in inspect.signature(handler).parameters:
+                extra["interface_path"] = str(params.get("interface_path") or "")
+        except (TypeError, ValueError):
+            pass
+        result = handler(*[str(a) for a in params.get("args") or []], **extra)
+        if asyncio.iscoroutine(result):
+            result = await result
+        return {"text": result if isinstance(result, str) else ""}
+
+
 class Turns(_Namespace):
     """Turns you start yourself (capability ``turns.request``)."""
 
@@ -1954,6 +2006,7 @@ class Context:
         self.events = Events(self)
         self.interfaces = Interfaces(self)
         self.panels = Panels(self)
+        self.commands = Commands(self)
         self.calls = Calls(self)
         self.live = Live(self)
         self.avatar = Avatar(self)

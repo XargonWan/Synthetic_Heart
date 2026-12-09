@@ -109,6 +109,138 @@ def _is_in_container() -> bool:
     return False
 
 
+async def task_command(*args, interface_context=None) -> str:
+    """List agent tasks, or resume a paused one.
+
+    Usage:
+        /task                 – list the most recent agent tasks
+        /task list            – same as above
+        /task resume <id>     – resume the paused (pending) task <id>
+    """
+    from core.agent_core import AgentLoopManager
+
+    manager = AgentLoopManager()
+
+    sub = args[0].lower() if args else "list"
+
+    # --- Resume a specific task -------------------------------------------
+    if sub == "resume":
+        if len(args) < 2:
+            return "❌ Usage: `/task resume <id>`"
+        try:
+            task_id = int(args[1])
+        except (TypeError, ValueError):
+            return f"❌ Invalid task id: `{args[1]}`"
+
+        resumable = await manager.find_task_by_id(task_id)
+        if not resumable:
+            return (
+                f"⚠️ Task `{task_id}` is not resumable "
+                "(unknown id or not in `pending` state)."
+            )
+
+        # Derive interface_path so the resumed turn's final reply is delivered
+        # back to the interface that issued the command.
+        interface_path = None
+        interface_name = None
+        bot = None
+        message = None
+        if isinstance(interface_context, dict):
+            interface_path = interface_context.get("interface_path")
+            interface_name = interface_context.get("interface_id")
+            bot = interface_context.get("bot")
+            message = interface_context.get("message")
+
+        context: Dict[str, Any] = {}
+        if interface_path:
+            context["interface_path"] = interface_path
+        if interface_name:
+            context["interface_id"] = interface_name
+
+        from core.agent_router import start_task_resume
+
+        scheduled = start_task_resume(
+            task_id, context=context, bot=bot, message=message
+        )
+        if not scheduled:
+            return f"❌ Could not schedule resume for task `{task_id}`."
+        goal = resumable.get("goal") or ""
+        preview = (goal[:120] + "…") if len(goal) > 120 else goal
+        return (
+            f"▶️ Resuming task `{task_id}`. It runs in the background and its "
+            f"result will be delivered here when ready.\n_Goal:_ {preview}"
+        )
+
+    # --- List recent tasks -------------------------------------------------
+    tasks = await manager.list_recent_tasks(limit=15)
+    if not tasks:
+        return "📭 No agent tasks found."
+
+    status_icon = {
+        "pending": "⏸️",
+        "running": "▶️",
+        "waiting_for_approval": "⏳",
+        "paused": "⏸️",
+        "completed": "✅",
+        "failed": "❌",
+        "cancelled": "🚫",
+    }
+
+    def _truncate(text: str, limit: int = 80) -> str:
+        text = " ".join(str(text).split())
+        return text[: limit - 1] + "…" if len(text) > limit else text
+
+    lines = ["🗂️ *Agent tasks* (newest first)\n"]
+    has_resumable = False
+    for t in tasks:
+        icon = status_icon.get(t["status"], "•")
+        if t.get("resumable"):
+            has_resumable = True
+
+        # Header: id + icon + status.
+        header = f"`{t['task_id']}` {icon} *{t['status']}*"
+        lines.append(header)
+
+        # Description: best human-readable label. Fall back to a short reason
+        # for failed tasks, else a neutral placeholder.
+        label = _truncate(t.get("name") or "")
+        if not label:
+            if t["status"] == "failed" and t.get("stop_reason"):
+                label = f"_{_truncate(t['stop_reason'], 60)}_"
+            else:
+                label = "_(no description)_"
+        lines.append(f"    {label}")
+
+        # Metrics line, only when we have concrete numbers.
+        actions = t.get("actions_executed")
+        iters = t.get("iterations")
+        metrics: list[str] = []
+        if isinstance(actions, int) and actions > 0:
+            metrics.append(f"{actions} action{'s' if actions != 1 else ''}")
+        if isinstance(iters, int) and iters > 0:
+            metrics.append(f"{iters} iteration{'s' if iters != 1 else ''}")
+        if metrics:
+            lines.append(f"    _{' · '.join(metrics)}_")
+
+        lines.append("")  # blank spacer between tasks
+
+    if has_resumable:
+        lines.append("_Use_ `/task resume <id>` _to continue a paused task._")
+    return "\n".join(lines).rstrip()
+
+
+def register_task_command() -> None:
+    """Announce ``/task`` (and tell ``/help``)."""
+    from core.command_registry import register_command
+
+    register_command(
+        "task",
+        task_command,
+        usage="/task [list|resume <id>]",
+        description="List recent agent tasks, or resume a paused one",
+    )
+
+
 class AgentPlugin(AIPluginBase):
     display_name = "Agent Plugin"
 
@@ -145,6 +277,7 @@ class AgentPlugin(AIPluginBase):
             except Exception:
                 self._notify_fn = lambda msg: log_info(f"[NOTIFY fallback] {msg}")
         register_plugin("agent", self)
+        register_task_command()
 
         # Config-derived state
         self._enabled = bool(config_registry.get_var("AGENT_ENABLED", True))

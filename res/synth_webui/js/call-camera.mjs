@@ -11,7 +11,7 @@
 //   * between the two, every rendered frame of the canvas is (rate-limited) painted onto a
 //     small offscreen canvas, encoded as JPEG and sent as one binary message.
 //
-// The canvas is read from the render loop itself (vrm-viewer.mjs calls
+// The canvas is read from the render loop itself (the renderer extension's vrm-viewer.mjs calls
 // window.__synthFrameTap right after renderer.render): the WebGL back buffer is not
 // preserved between frames, so reading it later would give a blank image. The tap exists
 // only while a call is capturing, so there is no per-frame cost otherwise.

@@ -41,6 +41,7 @@ getting started.
    vrm_animations
    animation_system
    webui_controls
+   synth_avatar
    turn_cards
    call_service
    synth_stage_frontend

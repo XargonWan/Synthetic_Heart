@@ -1,3 +1,6 @@
+import re
+
+
 def test_chat_maximize_button_not_in_home_template():
     from pathlib import Path
 
@@ -46,7 +49,7 @@ def test_chat_restore_reuses_saved_normal_rect():
         "Maximize path should capture the normal rect before maximizing"
     )
     assert (
-        "const storedRect = (entry.winbox.max || entry.minimized) ? entry.lastNormalRect : null;"
+        "const storedRect = (entry.winbox.max || isMinimized) ? entry.lastNormalRect : null;"
         in txt
     ), (
         "State persistence should keep the non-maximized rect when windows are maximized or minimized"
@@ -82,9 +85,9 @@ def test_native_winbox_maximize_captures_normal_rect():
     p = Path(__file__).parent.parent / "res" / "synth_webui" / "js" / "main.js"
     assert p.exists(), f"Script not found: {p}"
     txt = p.read_text(encoding="utf-8")
-    assert (
-        "const nativeMaximize = typeof winbox.maximize === 'function' ? winbox.maximize.bind(winbox) : null;"
-        in txt
+    assert re.search(
+        r"const nativeMaximize\s*=\s*typeof winbox\.maximize === 'function' \? winbox\.maximize\.bind\(winbox\) : null;",
+        txt,
     ), "Native WinBox maximize should be wrapped before use"
     assert "winbox.maximize = function(...args) {" in txt, (
         "WinBox maximize wrapper not found in main.js"

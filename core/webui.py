@@ -10449,12 +10449,13 @@ class SynthWebUIInterface:
     # Synth avatar
     # ------------------------------------------------------------------
     async def get_synth_avatar(self) -> Response:
-        """The stored avatar PNG; the ``?v=`` cache-buster makes it cacheable."""
+        """The avatar PNG (the uploaded one, else the SyntH logo); the ``?v=``
+        cache-buster makes it cacheable."""
         from core import synth_avatar
 
         loaded = synth_avatar.load_avatar()
         if loaded is None:
-            raise HTTPException(status_code=404, detail="No avatar set")
+            raise HTTPException(status_code=404, detail="No avatar available")
         data, version = loaded
         return Response(
             content=data,
@@ -10470,6 +10471,8 @@ class SynthWebUIInterface:
             {
                 "success": True,
                 "exists": version is not None,
+                # True when somebody uploaded one; False means the SyntH logo is shown.
+                "custom": synth_avatar.has_custom_avatar(),
                 "version": version,
                 "size": synth_avatar.AVATAR_SIZE,
                 "interfaces": synth_avatar.interface_support(),
@@ -10515,6 +10518,8 @@ class SynthWebUIInterface:
     async def delete_synth_avatar(self) -> JSONResponse:
         from core import synth_avatar
 
+        # Removing the uploaded picture puts the SyntH logo back: it is pushed to the
+        # interfaces like any other avatar.
         removed = synth_avatar.clear_avatar()
         await synth_avatar.persist_version(None)
         results = await synth_avatar.broadcast_avatar_changed() if removed else {}

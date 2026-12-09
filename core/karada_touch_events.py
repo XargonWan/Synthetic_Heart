@@ -255,7 +255,7 @@ def _explicit_touch_enabled() -> bool:
 # ---------------------------------------------------------------------------
 
 # Single source of truth for precise touch-zone ids and their term mappings.
-# The same file drives the WebUI 3D zoning (vrm-viewer.mjs). Here we only need
+# The same file drives the 3D zoning of the VRM renderer extension (vrm-viewer.mjs). Here we only need
 # the id -> {technical, neutral} mapping to render the prompt term.
 _CATALOG_PATH = (
     Path(__file__).resolve().parent.parent

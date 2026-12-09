@@ -129,6 +129,12 @@ class IrisPlugin(AIPluginBase):
 
         self.refresh_config()
         register_plugin("iris_plugin", self)
+        from core.media_commands import register_media_command
+        from core.iris_registry import IRIS_REGISTRY
+
+        register_media_command(
+            "iris", "Iris", "ACTIVE_IRIS_ENGINE", IRIS_REGISTRY, kind="vision"
+        )
         log_info("[iris_plugin] Initialized.")
 
     # ------------------------------------------------------------------

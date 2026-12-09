@@ -4,6 +4,7 @@ from pathlib import Path
 from core.webui import SynthWebUIInterface
 from core.config_manager import config_registry
 from fastapi.websockets import WebSocketDisconnect
+from starlette.websockets import WebSocketState
 
 
 def test_multisession_var_registered():
@@ -21,6 +22,8 @@ class FakeWS:
         self.sent = []
         # mimic minimal attributes
         self.client = None
+        self.client_state = WebSocketState.CONNECTED
+        self.application_state = WebSocketState.CONNECTED
 
     async def accept(self):
         pass
@@ -125,6 +128,8 @@ async def test_disconnect_cleans_up(tmp_path, monkeypatch):
         def __init__(self):
             self.sent = []
             self._msgs = ["hello"]
+            self.client_state = WebSocketState.CONNECTED
+            self.application_state = WebSocketState.CONNECTED
 
         async def accept(self):
             pass

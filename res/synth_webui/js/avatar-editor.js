@@ -185,12 +185,13 @@
             if (info && info.exists) {
                 current.src = `${apiBase()}/api/synth_avatar?v=${encodeURIComponent(info.version || '')}`;
                 current.style.display = '';
-                currentLabel.textContent = 'Current avatar';
-                remove.disabled = false;
+                // Nobody uploaded one: the SyntH logo is what the interfaces show.
+                currentLabel.textContent = info.custom ? 'Current avatar' : 'Default avatar (SyntH logo)';
+                remove.disabled = !info.custom;
                 resend.disabled = false;
             } else {
                 current.style.display = 'none';
-                currentLabel.textContent = 'No avatar set';
+                currentLabel.textContent = 'No avatar available';
                 remove.disabled = true;
                 resend.disabled = true;
             }

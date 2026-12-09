@@ -212,8 +212,8 @@ async def get_original_message(trainer_message_id: int) -> Optional[Tuple[int, i
         return None
 
 
-async def cleanup_old_mappings(older_than_hours: int = 24):
-    """Remove old message mappings to prevent table bloat."""
+async def cleanup_old_mappings(older_than_hours: int = 24) -> int:
+    """Remove old message mappings to prevent table bloat; returns how many went."""
     await init_message_map_table()
     cutoff_time = time.time() - (older_than_hours * 3600)
     async with get_conn_ctx() as conn:
@@ -231,8 +231,10 @@ async def cleanup_old_mappings(older_than_hours: int = 24):
                 log_info(
                     f"[message_map] Cleaned up {deleted_count} old message mappings"
                 )
+                return int(deleted_count or 0)
         except Exception as e:
             log_error(f"[message_map] Failed to cleanup old mappings: {e}")
+            return 0
 
 
 async def get_mapping_stats() -> Dict[str, int]:
@@ -258,6 +260,30 @@ async def get_mapping_stats() -> Dict[str, int]:
             return {"total_mappings": 0, "recent_mappings": 0}
 
 
+async def purge_map_command(*args: str) -> str:
+    """Purge old message mappings."""
+    try:
+        days = int(args[0]) if args else 7
+        deleted = await cleanup_old_mappings(days * 24)
+        return f"🗑️ Removed {deleted} mappings older than {days} days."
+    except ValueError:
+        return "❌ Use: `/purge_map [days]`"
+    except Exception as e:
+        return f"❌ Error purging mappings: {e}"
+
+
+def register_purge_map_command() -> None:
+    """Announce ``/purge_map`` (and tell ``/help``)."""
+    from core.command_registry import register_command
+
+    register_command(
+        "purge_map",
+        purge_map_command,
+        usage="/purge_map [days]",
+        description="Purge message mappings older than the given days (default 7)",
+    )
+
+
 class MessageMapPlugin:
     """Plugin for mapping trainer forwarded messages to original messages."""
 
@@ -266,6 +292,7 @@ class MessageMapPlugin:
     def __init__(self):
         register_plugin("message_map", self)
         log_info("[message_map] MessageMapPlugin initialized and registered")
+        register_purge_map_command()
 
     def get_supported_action_types(self):
         return [

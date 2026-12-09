@@ -60,7 +60,7 @@ def test_normalize_rejects_oversized_upload(monkeypatch) -> None:
 
 
 def test_save_load_version_and_clear(store) -> None:
-    assert synth_avatar.load_avatar() is None
+    assert synth_avatar.load_custom_avatar() is None
     info = synth_avatar.save_avatar(_png(64, 64))
     data, version = synth_avatar.load_avatar() or (b"", "")
     assert version == info.version == synth_avatar.current_version()
@@ -69,7 +69,7 @@ def test_save_load_version_and_clear(store) -> None:
     other = synth_avatar.save_avatar(_png(64, 64, (0, 0, 255)))
     assert other.version != info.version
     assert synth_avatar.clear_avatar() is True
-    assert synth_avatar.load_avatar() is None
+    assert synth_avatar.load_custom_avatar() is None
     assert synth_avatar.clear_avatar() is False
 
 
@@ -129,22 +129,48 @@ async def test_broadcast_isolates_failures_and_respects_opt_in(
 
 
 @pytest.mark.asyncio
-async def test_broadcast_after_removal_passes_none(store, monkeypatch, applied) -> None:
+async def test_removing_the_uploaded_avatar_puts_the_synth_logo_back(
+    store, monkeypatch, applied
+) -> None:
     iface = _Iface()
-    applied["x"] = "oldversion"  # a picture was applied earlier
+    custom = synth_avatar.save_avatar(_png(64, 64))
+    applied["x"] = custom.version  # the uploaded picture was applied earlier
     monkeypatch.setattr("core.core_initializer.INTERFACE_REGISTRY", {"x": iface})
+    synth_avatar.clear_avatar()
     await synth_avatar.broadcast_avatar_changed()
-    assert iface.calls == [(None, None, None)]
-    assert applied["x"] == ""
+    logo_bytes, logo_version = synth_avatar.load_avatar()  # type: ignore[misc]
+    assert iface.calls == [(logo_bytes, "image/png", logo_version)]
+    assert applied["x"] == logo_version != custom.version
 
 
 @pytest.mark.asyncio
-async def test_removal_with_nothing_applied_touches_nothing(store, monkeypatch) -> None:
+async def test_with_nothing_uploaded_the_logo_is_already_applied_so_nothing_is_sent(
+    store, monkeypatch, applied
+) -> None:
     iface = _Iface()
+    applied["x"] = synth_avatar.current_version() or ""
     monkeypatch.setattr("core.core_initializer.INTERFACE_REGISTRY", {"x": iface})
     results = await synth_avatar.broadcast_avatar_changed()
     assert iface.calls == []
     assert results["x"] == "skipped: already applied"
+
+
+def test_without_an_upload_the_avatar_is_the_synth_logo(store) -> None:
+    assert not synth_avatar.has_custom_avatar()
+    assert synth_avatar.load_custom_avatar() is None
+    data, version = synth_avatar.load_avatar()  # type: ignore[misc]
+    assert data == synth_avatar.default_avatar_path().read_bytes()
+    assert version == synth_avatar.version_of(data)
+    image = PIL.open(io.BytesIO(data))
+    assert image.size == (synth_avatar.AVATAR_SIZE, synth_avatar.AVATAR_SIZE)
+    # An upload replaces it, and removing the upload brings it back.
+    info = synth_avatar.save_avatar(_png(64, 64))
+    assert (
+        synth_avatar.has_custom_avatar()
+        and synth_avatar.current_version() == info.version
+    )
+    synth_avatar.clear_avatar()
+    assert synth_avatar.current_version() == version
 
 
 @pytest.mark.asyncio
@@ -290,16 +316,17 @@ async def test_upload_endpoint_stores_persists_and_broadcasts(
 
 
 @pytest.mark.asyncio
-async def test_resend_endpoint_forces_a_push_and_needs_an_avatar(
+async def test_resend_endpoint_forces_a_push_of_whatever_avatar_is_shown(
     store, monkeypatch, applied
 ) -> None:
-    from fastapi import HTTPException
-
     from core.webui import WebUI
 
-    with pytest.raises(HTTPException) as excinfo:
-        await WebUI.resend_synth_avatar(None)  # type: ignore[arg-type]
-    assert excinfo.value.status_code == 404
+    # Nothing uploaded: the SyntH logo is what is resent.
+    logo = _Iface()
+    applied["tg"] = synth_avatar.current_version() or ""
+    monkeypatch.setattr("core.core_initializer.INTERFACE_REGISTRY", {"tg": logo})
+    await WebUI.resend_synth_avatar(None)  # type: ignore[arg-type]
+    assert logo.forced is True and len(logo.calls) == 1
 
     info = synth_avatar.save_avatar(_png(64, 64))
     applied["tg"] = info.version
@@ -331,14 +358,17 @@ async def test_a_catch_up_gives_a_fresh_interface_its_first_avatar(
 
 
 @pytest.mark.asyncio
-async def test_a_catch_up_without_an_avatar_changes_nothing(store, monkeypatch) -> None:
+async def test_a_catch_up_without_an_upload_gives_the_interface_the_synth_logo(
+    store, monkeypatch, applied
+) -> None:
     fresh = _Iface()
     monkeypatch.setattr("core.core_initializer.INTERFACE_REGISTRY", {"fresh": fresh})
 
     results = await synth_avatar.broadcast_avatar_changed(catch_up=True)
 
-    assert results["fresh"] == "skipped: already applied"
-    assert fresh.calls == []
+    assert results["fresh"] == "applied"
+    assert applied["fresh"] == synth_avatar.current_version()
+    assert fresh.calls[0][0] == synth_avatar.default_avatar_path().read_bytes()
 
 
 @pytest.mark.asyncio

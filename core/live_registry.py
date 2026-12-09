@@ -141,6 +141,17 @@ class LiveRegistry:
 LIVE_REGISTRY = LiveRegistry()
 
 
+def _announce_live_command() -> None:
+    from core.media_commands import register_media_command
+
+    register_media_command(
+        "live", "Live", "LIVE_CORTEX", LIVE_REGISTRY, kind="real-time audio"
+    )
+
+
+_announce_live_command()
+
+
 def register_live_engine(
     name: str,
     module_path: str,

@@ -370,6 +370,7 @@ class CoreInitializer:
             # 0.6. Register external endpoints BEFORE loading the cortex engine so that
             # ext_* engines are present in CortexRegistry._engines when load_plugin runs.
             try:
+                import core.live_registry  # noqa: F401  (announces /live)
                 from core.external_endpoints.registry import (
                     get_external_endpoint_registry,
                 )

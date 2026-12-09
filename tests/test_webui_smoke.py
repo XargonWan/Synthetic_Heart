@@ -279,16 +279,20 @@ def test_attachments_directory_falls_back_to_temp(monkeypatch):
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
 
     original_mkdir = Path.mkdir
+    # The default location is under the data root (``/config`` in the container).
+    from core.webui import _app_paths
+
+    blocked = str(_app_paths.data_root() / "uploads")
 
     def fake_mkdir(self, parents=False, exist_ok=False):
-        if str(self).startswith("/config"):
-            raise PermissionError("Permission denied: '/config/uploads'")
+        if str(self) == blocked:
+            raise PermissionError(f"Permission denied: '{blocked}'")
         return original_mkdir(self, parents=parents, exist_ok=exist_ok)
 
     monkeypatch.setattr(Path, "mkdir", fake_mkdir)
 
     ui = SynthWebUIInterface(autostart=False)
 
-    assert "/config/uploads" not in str(ui.attachments_dir)
+    assert blocked not in str(ui.attachments_dir)
     assert ui.attachments_dir.exists()
     assert str(ui.attachments_dir).startswith(tempfile.gettempdir())

@@ -4,8 +4,8 @@ Karada without VRM: design and the decisions it needs
 Status as of 2026-12-08: **steps 1 to 3 are done**: the payloads are renamed (below), the chat page
 has a renderer slot (:doc:`extension_runtime`, "The avatar renderer slot") and the VRM viewer is the
 extension ``official/vrm_renderer`` (a default install; RetroXR requires it). What is left is a run
-in a real browser against the real Core page (the manual checklist) and the older template
-``synth_webui_index.html``, which still names the viewer file and is not served. The decisions were taken: the neutral prefix is
+in a real browser against the real Core page (the manual checklist); the older template
+``synth_webui_index.html``, which was not served, is gone (:doc:`removed_code`). The decisions were taken: the neutral prefix is
 ``avatar_*`` (Karada is a bigger concept than the model format), the 3D view and the loading of the
 model go to the VRM renderer extension, the choice of the skin (files, the Skins tab) stays in the
 Core, and the chat page gets a fixed slot the renderer fills.

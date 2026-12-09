@@ -92,8 +92,8 @@ setting), ``extensions.list``.
      - 351
      - db
      - Decided: the **Core**. The Core asks it about every sender before a message is queued
-       (``message_queue``), answers ``/block``, ``/unblock`` and the list from it
-       (``command_registry``) and migrates its table; it is a core component that cannot be
+       (``message_queue``), announces ``/block``, ``/unblock`` and the list itself
+       (``register_blocklist_commands``) and migrates its table; it is a core component that cannot be
        switched off (``CORE_PLUGIN_SHORT_NAMES``).
    * - ``bio_manager`` (*auto*)
      - 1,814

@@ -383,9 +383,10 @@ capability it announces in ``interfaces.register(capabilities=[...])``):
 
 **The synth avatar** (capability ``avatar``; ``core/extensions/avatar.py``). The avatar is
 part of the Core, not of a plugin (Settings > Synth Avatar): one image the operator
-uploads and frames, versioned by the Core. Any extension, an interface or not, can read
+uploads and frames, versioned by the Core; until one is uploaded it is the SyntH logo (the
+heart with the eye), so there is always an avatar. Any extension, an interface or not, can read
 it with ``avatar.get`` and **stay in sync**: the Core publishes ``core.avatar.changed``
-(``{"version"}``, ``null`` when removed) on a real change (an upload, a removal, a
+(``{"version"}``) on a real change (an upload, a removal, which brings the logo back, a
 resend, not a start-up catch-up), and ``ctx.avatar.sync(handler)`` in the SDK calls the
 handler now and on every change (subscribing needs the ``events`` capability). An
 interface additionally gets it pushed, as above.
@@ -399,6 +400,22 @@ draws it with its own script (``extension_panels.js``, DOM calls and ``textConte
 only). The WebUI routes ``/api/extensions/panels/...`` need the WebUI token; a button or
 form becomes ``panel.action`` on the extension with the values typed. Values are never
 logged. Panels are shown in the interface's detail card.
+
+**Commands** (capability ``commands.register``; ``core/extensions/commands.py``). An
+extension that owns a feature owns its slash commands too, so the Core does not need to know
+their names. ``commands.register(name, usage, description)`` announces one command; the Core
+puts it in the command registry, so every interface answers it and ``/help`` lists it under
+*From components*. Running it calls ``command.run`` on the extension with the words after the
+name and the Interface Path of the chat it was typed in, and sends the text it returns back
+(``ctx.commands.register(name, handler, usage=..., description=...)`` in the SDK; a handler
+that takes an ``interface_path`` keyword gets the path). Discord's ``/leave`` is registered this way. ``commands.unregister(name)`` removes one. The Core keeps what
+matters in its own hands: a command registered this way runs **only for the operator** (the
+registry's trainer check, the extension never sees anybody else); an extension cannot take a
+name the Core, a component or another extension already has (so ``/help`` and ``/cortex``
+cannot be replaced); an extension has at most 24 commands; and its commands go away when it
+stops. The Core's own components announce their commands the same way (``/diary``,
+``/block``, ``/purge_map``, ``/task``, ``/vox``, ``/auris``, ``/iris``, ``/live``): the
+registry keeps only the commands that belong to the Core itself.
 
 **Calls** (capability ``calls``; ``core/extensions/calls.py``). The Core owns the call:
 the session, speech detection and transcription, the spoken reply, the SyntH's face. The

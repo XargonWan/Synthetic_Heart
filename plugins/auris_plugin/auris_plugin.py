@@ -97,6 +97,12 @@ class AurisPlugin(AIPluginBase):
 
         self.refresh_config()
         register_plugin("auris_plugin", self)
+        from core.media_commands import register_media_command
+        from core.auris_registry import AURIS_REGISTRY
+
+        register_media_command(
+            "auris", "Auris", "ACTIVE_AURIS_ENGINE", AURIS_REGISTRY, kind="STT"
+        )
         log_info("[auris_plugin] Initialized.")
 
     # ------------------------------------------------------------------

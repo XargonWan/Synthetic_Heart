@@ -2,7 +2,7 @@ Remaining Work and Designs
 ==========================
 
 What the platform has **not** moved out of the Core yet, why, and the API each piece
-needs first. Status as of 2026-11-28.
+needs first. Status as of 2026-12-09.
 
 .. list-table::
    :header-rows: 1
@@ -52,6 +52,19 @@ needs first. Status as of 2026-11-28.
        slot and the VRM view is ``official/vrm_renderer`` (:doc:`karada_renderer_design`).
      - A run in a browser against the real chat page (the avatar loads, speaks, reacts to touch,
        the pop-out and the call camera work), with the renderer present, absent and booting.
+   * - Skins and the renderer they need
+     - **Done (2026-12-09):** a skin declares the renderers it works on
+       (``[[provides.skins]] renderers = ["vrm"]``, a format token the Core does not know in
+       advance); installing a skin installs a renderer for that format when none is there, and
+       the Store shows "Works with vrm".
+     - Hand test with a second renderer format once one exists (:doc:`manual_checklist`).
+   * - The avatar and the commands
+     - **Done (2026-12-09):** with no uploaded avatar it is the SyntH logo (the heart with the
+       blue eye) on every interface and in the Settings preview (:doc:`../synth_avatar`).
+       Extensions add slash commands with ``commands.register`` and the Core's own components
+       announce theirs the same way (``/diary``, ``/block``, ``/purge_map``, ``/task``, ``/vox``,
+       ``/auris``, ``/iris``, ``/live``); see "Commands" in :doc:`extension_runtime`.
+     - The manual checks in :doc:`manual_checklist` ("Component commands", the avatar items).
    * - ``engines/external_engines/*``
      - **Removed** (:doc:`removed_code`): the endpoint system serves the same providers.
      - One real turn per provider through the endpoint of the same name, which the start-up

@@ -45,7 +45,8 @@ Located in ``core/animation_handler.py``, this component is the canonical VRM st
 Client‑side Animation Renderer
 ------------------------------
 
-Located in ``res/synth_webui/js/vrm-viewer.mjs``, this frontend component:
+Located in the ``vrm_renderer`` extension (``extensions/vrm_renderer/web/vrm-viewer.mjs`` in the official
+plugins repository; the Core ships no viewer), this frontend component:
 
 - Receives animation commands from the backend
 - Loads and manages FBX animation files

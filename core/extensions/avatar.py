@@ -6,11 +6,12 @@ interface or not, may use it through this API (capability ``avatar``):
 
 ``avatar.get``
     the current avatar: ``{"available", "version", "mime", "image"}`` (``image`` is the
-    PNG in base64), or ``{"available": false}`` when none is set;
+    PNG in base64): the uploaded avatar, else the SyntH logo, so it is available unless the
+    logo file itself is missing;
 
 topic ``core.avatar.changed`` (needs the ``events`` capability)
     the Core publishes ``{"version": <str|null>}`` whenever the avatar really changes
-    (an upload, a removal, a resend; ``null`` means removed), so an extension can fetch it
+    (an upload, a removal, which brings the SyntH logo back, a resend), so an extension can fetch it
     again and stay in sync. The SDK wraps both in ``ctx.avatar.sync(handler)``.
 
 An *interface* extension also gets the avatar pushed (``interface.set_avatar``) and the

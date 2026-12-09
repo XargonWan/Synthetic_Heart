@@ -439,7 +439,7 @@ class TestQuestionsAreAnInAppModal:
     root = Path(__file__).resolve().parent.parent
 
     def test_the_dialog_script_is_loaded_before_the_scripts_that_use_it(self) -> None:
-        for page in ("synth_webui_shell.html", "synth_webui_index.html"):
+        for page in ("synth_webui_shell.html",):
             html = (self.root / "core/webui_templates" / page).read_text(
                 encoding="utf-8"
             )

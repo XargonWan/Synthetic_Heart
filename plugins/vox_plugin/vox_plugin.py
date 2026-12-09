@@ -478,6 +478,12 @@ class VoxPlugin(AIPluginBase):
 
         self.refresh_config()
         register_plugin("vox_plugin", self)
+        from core.media_commands import register_media_command
+        from core.vox_registry import VOX_REGISTRY
+
+        register_media_command(
+            "vox", "Vox", "ACTIVE_VOX_ENGINE", VOX_REGISTRY, kind="TTS"
+        )
         log_info("[vox_plugin] Initialized.")
 
     # ------------------------------------------------------------------

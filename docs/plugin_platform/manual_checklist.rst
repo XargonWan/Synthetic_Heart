@@ -396,6 +396,20 @@ Rift Vessel
    ``/rift status`` names the worlds; ``/rift join minecraft`` enters the world (``/rift join``
    alone when only one is on); ``/rift logout`` leaves it. A world whose extension is still
    booting is named with the available ones, not entered. The old ``/vessel`` name is gone.
+#. **Component commands** (any chat, WebUI included): ``/help`` lists ``/diary``, ``/block``,
+   ``/unblock``, ``/block_list``, ``/purge_map``, ``/task``, ``/vox``, ``/auris``, ``/iris`` and
+   ``/live`` under *From components*, each with its usage; ``/diary 3``, ``/block_list`` and
+   ``/vox`` answer as before (``/purge_map 3`` now reports how many mappings it removed). An extension
+   with the ``commands.register`` capability that registers ``/ping`` makes ``/ping`` answer on
+   every interface for the operator only, and ``/ping`` disappears when the extension stops.
+#. **Command levels:** ``/cortex zen-llm-engine gemini`` switches to that engine and to the only
+   model with ``gemini`` in its name (with two such models it lists them instead);
+   ``/cortex llm_provider/zen-llm-engine/<model>`` names all three levels; ``/vox``, ``/auris``,
+   ``/iris`` and ``/live`` take ``<engine> <model>`` (or ``<engine>/<model>``) the same way, and
+   ``/vox list`` shows every engine with its models.
+#. **Discord ``/leave``** (with the extension at 0.2.9): typed by the operator in a server channel
+   while the SyntH is in that server's voice channel it leaves it; typed by anybody else it does
+   nothing (the Core refuses it) and ``/help`` lists it under *From components*.
 #. **RetroXR is an extension** (``official/retroxr``, experimental): install it, switch on the
    Rift Vessel **and** Goals, and in RetroXR use the mod built on 2026-12-07 (it connects to
    ``/x/official/retroxr/ws/rift``; the old ``/api/vessel/retroxr/ws`` no longer exists). The

@@ -4,6 +4,17 @@ Synth Avatar
 Core owns a single profile picture for the synth. Interfaces that can set an
 account avatar use it as their own, and are updated whenever it changes.
 
+The default
+-----------
+
+With nothing uploaded, the avatar is the **SyntH logo** (the heart with the eye, the
+WebUI's app icon, ``res/synth_webui/static/synth_icon_512.png``). It is not special-cased
+anywhere: it is the avatar the Core hands to every interface and extension, its version is
+the hash of the file, and it is pushed to the interfaces that opt in like an uploaded one (the
+start-up catch-up gives a fresh interface its first avatar). ``GET /api/synth_avatar`` serves
+it, and ``GET /api/synth_avatar/info`` says ``"custom": false``. The Telegram user account
+stays off by default (its picture is visible to every contact).
+
 Setting it
 ----------
 
@@ -17,7 +28,8 @@ WebUI → Settings → **Synth Avatar** (``SYNTH_AVATAR``, ``ui_type="avatar"``)
    re-encodes it (Pillow; centered square crop, EXIF rotation applied, metadata
    dropped), stores it as ``<data root>/avatar/synth_avatar.png`` and pushes it
    to the interfaces. The per-interface result is shown next to the buttons.
-   **Remove avatar** clears it and notifies the interfaces too.
+   **Remove avatar** deletes the uploaded picture, puts the SyntH logo back and pushes it to the
+   interfaces too (it is disabled while the logo is what is shown).
    **Resend avatar** pushes the stored picture to every opted-in interface again,
    ignoring the "already applied" shortcut: use it to bring back an account whose
    picture was changed elsewhere, to repair a push that failed, or to give a

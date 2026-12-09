@@ -67,3 +67,9 @@ repository as it was deployed.
        (``source`` ``mate``) already does, and promoting an upload stays the operator's
        ``POST /api/animations/promote`` (``SYNTH_MATEENGINE_PROMOTE_ENABLED``); the model can no
        longer promote an upload by itself.
+   * - ``bec3127a``
+     - ``core/webui_templates/synth_webui_index.html`` (the legacy single-file WebUI) and the ten
+       tests that only read it (``test_ui_raycast_global``, ``test_webui_face_keys`` and the
+       other ``test_webui_*`` string checks on it)
+     - The sectioned shell (``synth_webui_shell.html`` plus ``sections/`` and ``res/synth_webui/js/``).
+       Find it with ``git log --diff-filter=D -- core/webui_templates/synth_webui_index.html``.

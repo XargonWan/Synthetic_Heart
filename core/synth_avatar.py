@@ -122,14 +122,42 @@ def version_of(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:16]
 
 
-def load_avatar() -> Optional[tuple[bytes, str]]:
-    """Return ``(png_bytes, version)`` or ``None`` when no avatar is set."""
+def default_avatar_path() -> Path:
+    """The SyntH logo (the heart with the eye), shipped with the WebUI's static files."""
+    return (
+        Path(__file__).resolve().parent.parent
+        / "res"
+        / "synth_webui"
+        / "static"
+        / "synth_icon_512.png"
+    )
+
+
+def load_custom_avatar() -> Optional[tuple[bytes, str]]:
+    """Return ``(png_bytes, version)`` of the avatar somebody uploaded, or ``None``."""
     path = avatar_path()
     try:
         data = path.read_bytes()
     except OSError:
         return None
     return (data, version_of(data)) if data else None
+
+
+def load_avatar() -> Optional[tuple[bytes, str]]:
+    """Return ``(png_bytes, version)`` of the avatar every interface shows: the one
+    somebody uploaded, else the SyntH logo. ``None`` only if the logo file is missing."""
+    custom = load_custom_avatar()
+    if custom is not None:
+        return custom
+    try:
+        data = default_avatar_path().read_bytes()
+    except OSError:
+        return None
+    return (data, version_of(data)) if data else None
+
+
+def has_custom_avatar() -> bool:
+    return load_custom_avatar() is not None
 
 
 def current_version() -> Optional[str]:
