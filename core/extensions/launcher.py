@@ -30,6 +30,8 @@ from core.extensions.sandbox import (
     SandboxError,
     SandboxPolicy,
     UidAllocator,
+    fit_uid_range,
+    mapped_uid_ranges,
     build_environment,
     effective_limits,
     popen_privilege_kwargs,
@@ -136,16 +138,28 @@ class Launcher:
         self.sdk_dir = sdk_dir
         self._on_stderr = on_stderr
         self._on_warning = on_warning
-        self._uids = UidAllocator(
-            layout.uid_file, self.policy.uid_base, self.policy.uid_count
-        )
+        self._uids: UidAllocator | None = None
+        if self.policy.will_drop_privileges():
+            try:
+                uid_base, uid_count = fit_uid_range(
+                    self.policy.uid_base, self.policy.uid_count, mapped_uid_ranges()
+                )
+            except SandboxError:
+                uid_base = uid_count = 0  # no user but root in this namespace
+            if uid_count:
+                self._uids = UidAllocator(layout.uid_file, uid_base, uid_count)
         self._warned_same_user = False
 
     def uid_for(self, extension_id: str) -> int | None:
         """The numeric user an extension runs as, or ``None`` (same user as the Core)."""
-        if not self.policy.will_drop_privileges():
+        if not self.policy.will_drop_privileges() or self._uids is None:
             return None
         return self._uids.allocate(extension_id)
+
+    def _warn_same_user(self, message: str) -> None:
+        if not self._warned_same_user:
+            self._warned_same_user = True
+            self._warn(message)
 
     def _warn(self, message: str) -> None:
         if self._on_warning is not None:
@@ -173,12 +187,18 @@ class Launcher:
         )
         if problems:
             raise SandboxError("; ".join(problems))
-        uid: int | None = None
-        if self.policy.will_drop_privileges():
-            uid = self._uids.allocate(manifest.id)
-        elif not self._warned_same_user:
-            self._warned_same_user = True
-            self._warn(
+        uid = self.uid_for(manifest.id)
+        if uid is None and self.policy.will_drop_privileges():
+            if self.policy.drop_privileges:
+                raise SandboxError(
+                    "the policy requires a dedicated user but this container has no spare user id"
+                )
+            self._warn_same_user(
+                "this container has no spare user id for extensions (user namespace): "
+                "they run as the same user as the Core"
+            )
+        elif uid is None:
+            self._warn_same_user(
                 "extensions run as the same user as the Core (not root): they can read "
                 "the Core's files, including .env. This is for development only."
             )

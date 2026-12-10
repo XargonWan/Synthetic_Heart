@@ -23,12 +23,51 @@ from core.extensions.sandbox import (
     SandboxError,
     SandboxPolicy,
     UidAllocator,
+    fit_uid_range,
+    mapped_uid_ranges,
     build_environment,
     effective_limits,
     popen_privilege_kwargs,
     prepare_data_dir,
     sandbox_problems,
 )
+
+
+class TestUserNamespace:
+    """Rootless Docker only has ids 0..65536: chown to 200000 fails with EINVAL."""
+
+    def test_reads_the_mapping(self, tmp_path: Path) -> None:
+        path = tmp_path / "uid_map"
+        path.write_text(
+            "         0       1000          1\n         1     100000      65536\n"
+        )
+        assert mapped_uid_ranges(str(path)) == [(0, 1), (1, 65537)]
+
+    def test_an_unreadable_mapping_means_no_known_limit(self, tmp_path: Path) -> None:
+        assert mapped_uid_ranges(str(tmp_path / "missing")) is None
+        assert fit_uid_range(200_000, 10_000, None) == (200_000, 10_000)
+
+    def test_a_mapped_range_is_kept(self) -> None:
+        assert fit_uid_range(200_000, 10_000, [(0, 4_294_967_295)]) == (200_000, 10_000)
+
+    def test_an_unmapped_range_moves_to_the_top_of_the_mapped_one(self) -> None:
+        base, count = fit_uid_range(200_000, 10_000, [(0, 1), (1, 65537)])
+        assert (base, count) == (55_537, 10_000)
+        assert 1 <= base and base + count <= 65_537
+
+    def test_a_small_namespace_shrinks_the_range(self) -> None:
+        assert fit_uid_range(200_000, 10_000, [(0, 1), (1, 101)]) == (1, 100)
+
+    def test_root_alone_leaves_no_user_to_run_as(self) -> None:
+        with pytest.raises(SandboxError):
+            fit_uid_range(200_000, 10_000, [(0, 1)])
+
+    def test_an_id_stored_outside_the_range_is_replaced(self, tmp_path: Path) -> None:
+        path = tmp_path / "uids.json"
+        path.write_text(json.dumps({"a/one": 200_000, "b/two": 55_540}))
+        allocator = UidAllocator(path, 55_537, 10_000)
+        assert allocator.allocate("b/two") == 55_540
+        assert allocator.allocate("a/one") == 55_537
 
 
 class TestUidAllocator:

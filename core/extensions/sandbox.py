@@ -117,11 +117,56 @@ class RuntimeLayout:
         return self.root / "uids.json"
 
 
+def mapped_uid_ranges(path: str = "/proc/self/uid_map") -> list[tuple[int, int]] | None:
+    """The user ids this process can name, as ``(first, end_exclusive)`` pairs.
+
+    Under rootless Docker (or any user namespace) only a small range of ids exists
+    inside the container: ``chown`` and ``setuid`` to any other id fail with
+    ``EINVAL``. ``None`` when the mapping cannot be read (not Linux): no limit is known.
+    """
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    ranges: list[tuple[int, int]] = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) != 3:
+            continue
+        try:
+            first, length = int(parts[0]), int(parts[2])
+        except ValueError:
+            continue
+        ranges.append((first, first + length))
+    return ranges or None
+
+
+def fit_uid_range(
+    base: int, count: int, mapped: list[tuple[int, int]] | None
+) -> tuple[int, int]:
+    """The ``(base, count)`` of the extension users that exist in this namespace.
+
+    Unchanged when the wanted range is mapped (or the mapping is unknown); otherwise
+    the top of the largest mapped range, never including root."""
+    if mapped is None:
+        return base, count
+    for first, end in mapped:
+        if first <= base and base + count <= end:
+            return base, count
+    usable = [(max(first, 1), end) for first, end in mapped if end > 1]
+    if not usable:
+        raise SandboxError("no user id besides root exists in this container")
+    first, end = max(usable, key=lambda span: span[1] - span[0])
+    fitted = min(count, end - first)
+    return end - fitted, fitted
+
+
 class UidAllocator:
     """Gives each extension its own numeric uid, persisted across restarts.
 
     Ids are allocated sequentially and never reused for another extension, so two
-    extensions never share a user (a hash would collide).
+    extensions never share a user (a hash would collide). A stored id outside the
+    range (the range was fitted to the user namespace since) is given a new one.
     """
 
     def __init__(self, path: Path, base: int, count: int) -> None:
@@ -141,7 +186,11 @@ class UidAllocator:
         }
 
     def allocate(self, extension_id: str) -> int:
-        table = self._load()
+        table = {
+            key: uid
+            for key, uid in self._load().items()
+            if self._base <= uid < self._base + self._count
+        }
         if extension_id in table:
             return table[extension_id]
         used = set(table.values())

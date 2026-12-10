@@ -262,6 +262,19 @@ Interfaces
 #. Nothing named after one interface leaks any more: after the Core's name clean-up check
    a message round trip, ``/commands`` and wake/sleep phrases on **each** interface.
 
+Extension users under rootless Docker (**new**)
+------------------------------------------------
+
+On a server whose Docker is rootless (the .42 is): ``docker exec synth cat /proc/self/uid_map``
+shows ``1 100000 65536``.
+
+#. After the update every installed extension starts (``[extensions] ...: running``): no
+   ``[Errno 22] Invalid argument`` on ``/config/extensions/data/...``.
+#. ``/config/extensions/uids.json`` holds ids between 55537 and 65536, and each data folder is
+   owned by its extension's id (``ls -lan /config/extensions/data/official``).
+#. An extension cannot read ``/app/.env`` or another extension's data folder (the dedicated
+   user works inside the namespace too).
+
 Discord (**new**: the extension replaces the built-in interface)
 -----------------------------------------------------------------
 

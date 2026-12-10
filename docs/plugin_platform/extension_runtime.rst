@@ -1007,11 +1007,20 @@ Command line (``Launcher``)::
 
 **A dedicated user.** When the Core runs as root (it does in the container) each
 extension runs as its **own numeric user**, allocated once and kept in
-``uids.json`` (range from 200000), with no supplementary groups. It then cannot
+``uids.json`` (range from 200000, see below for rootless Docker), with no supplementary groups. It then cannot
 read the Core's files or another extension's data, cannot write its own code, and
 cannot signal the Core. The process-count limit is only applied in this mode,
 because the limit counts *every* process of a user and would break forking for an
 extension that shares the Core's user.
+
+**Rootless Docker.** Inside a user namespace only some ids exist: rootless Docker
+maps ``0`` to the host user and ``1``-``65536`` to its sub-uids (``/proc/self/uid_map``),
+and ``chown`` or ``setuid`` to any other id fails with ``EINVAL``. The Core reads the
+mapping and, when the wanted range (from 200000) is not mapped, takes the top of the
+largest mapped range instead (``55537``-``65536`` for the usual mapping). A stored id
+outside the range gets a new one at the next start, and the data directory is chowned
+again at launch. If root is the only mapped id, extensions run as the Core's user with a
+warning (or are refused when the policy requires a dedicated user).
 
 **Same-user development mode.** Without root (a developer on the host) the Core
 cannot change the user of a child. The extension still gets the clean
