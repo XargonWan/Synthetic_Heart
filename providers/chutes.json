@@ -14,7 +14,8 @@
   "suggested_label": "Chutes (TEE)",
   "extra_config": {
     "pinned_model": "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
-    "chutes_e2ee": false
+    "chutes_e2ee": false,
+    "reasoning_effort": "low"
   },
   "extra_fields": [
     {
@@ -23,6 +24,14 @@
       "type": "toggle",
       "default": false,
       "hint": "Opt-in: encrypts every prompt and response client-side via /e2e/invoke (needs the optional chutes-e2ee package in the venv). Only works for models with confidential_compute=true."
+    },
+    {
+      "key": "reasoning_effort",
+      "label": "Reasoning effort",
+      "type": "select",
+      "default": "low",
+      "options": ["default", "none", "low", "medium", "high", "max"],
+      "hint": "default leaves the model default. none asks for no reasoning where the model supports it; always-on models such as GLM-5.3 ignore none and fall back to their default (max), so use low/high/max there."
     },
     {
       "key": "pinned_model",

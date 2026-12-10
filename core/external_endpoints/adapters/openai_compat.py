@@ -294,8 +294,12 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
         body = extra_body if isinstance(extra_body, dict) else {}
         enabled = kwargs.pop("enable_thinking", None)
         legacy_disabled = kwargs.pop("disable_thinking", None)
+        effort = kwargs.pop("reasoning_effort", None)
         body.pop("enable_thinking", None)
         top_level_disabled = body.pop("disable_thinking", None)
+        if effort is None:
+            effort = body.pop("reasoning_effort", None)
+        effort = str(effort or "").strip().lower()
         venice_body = body.get("venice_parameters")
         nested_disabled = (
             venice_body.get("disable_thinking")
@@ -303,7 +307,11 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
             else None
         )
 
-        if enabled is not None:
+        if effort:
+            # The explicit reasoning-effort setting wins over the legacy bool
+            # aliases. "none" means no reasoning where the model supports it.
+            disabled = effort == "none"
+        elif enabled is not None:
             disabled = not bool(enabled)
         elif legacy_disabled is not None:
             disabled = bool(legacy_disabled)
@@ -342,6 +350,24 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
                 template_kwargs.setdefault("enable_thinking", not disabled)
                 template_kwargs.setdefault("thinking", not disabled)
                 body["chat_template_kwargs"] = template_kwargs
+                if effort in {"low", "medium", "high", "max"}:
+                    # Chutes/GLM expose low|high|max (GLM-5.3 cannot disable
+                    # thinking at all); map OpenAI's "medium" onto "high".
+                    body["reasoning_effort"] = (
+                        "high" if effort == "medium" else effort
+                    )
+                # "none"/absent: no top-level reasoning_effort. Switchable
+                # models honour chat_template_kwargs=False; always-on models
+                # (GLM-5.3) ignore it and keep their lightest default.
+            elif effort in {"low", "medium", "high"}:
+                body["reasoning_effort"] = effort
+            elif effort == "none":
+                # vLLM-based OpenAI-compatible servers accept "none" and
+                # translate it to enable_thinking=False; _create_chat_completion
+                # strips it on rejection and retries once.
+                body["reasoning_effort"] = "none"
+            elif effort == "max":
+                body["reasoning_effort"] = "high"
             elif enabled is True:
                 # Preserve explicit opt-in for providers that use the common
                 # OpenAI-compatible extension, while keeping the default
@@ -355,6 +381,24 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
         message = str(exc).lower()
         return ("disable_thinking" in message or "enable_thinking" in message) and (
             "unrecognized" in message or "unknown" in message
+        )
+
+    @staticmethod
+    def _is_reasoning_effort_rejection(exc: BaseException) -> bool:
+        """Recognize a provider rejecting the optional reasoning_effort field."""
+        message = str(exc).lower()
+        if "reasoning_effort" not in message:
+            return False
+        return any(
+            marker in message
+            for marker in (
+                "unrecognized",
+                "unknown",
+                "unsupported",
+                "invalid",
+                "bad request",
+                "400",
+            )
         )
 
     @staticmethod
@@ -447,6 +491,29 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
                     # the provider's original error for useful diagnostics.
                     if not self._is_thinking_parameter_rejection(compatibility_exc):
                         raise
+            if (
+                self._is_reasoning_effort_rejection(exc)
+                and "reasoning_effort" in extra_body
+            ):
+                # Not every OpenAI-compatible server implements the optional
+                # effort field. Drop it once instead of failing the turn; the
+                # provider then uses its own default level.
+                retry_body = {
+                    key: value
+                    for key, value in extra_body.items()
+                    if key != "reasoning_effort"
+                }
+                log_warning(
+                    "[openai_compat] Provider rejected reasoning_effort; "
+                    "retrying once without it"
+                )
+                return await client.chat.completions.create(
+                    model=model,
+                    messages=messages,
+                    stream=stream,
+                    extra_body=retry_body or None,
+                    **filtered,
+                )
             if not (
                 self._is_venice_endpoint()
                 and self._is_thinking_parameter_rejection(exc)

@@ -176,16 +176,30 @@ cache discount is visible in the cortex-API log and Langfuse (labelled
 prefixes, so the hit rate may fall. Published rates per 1M tokens: input
 $0.25, cached input $0.025, output $1.07.
 
-Thinking is off by default. Chutes reasoning chutes (GLM, Qwen, DeepSeek,
-Kimi) default their thinking mode ON, so the adapter sends ``chat_template_kwargs``
-with both ``enable_thinking`` and ``thinking`` set from SyntH's
-``enable_thinking`` setting (off unless opted in). The two spellings are
-normalized by the gateway; an explicit ``chat_template_kwargs`` in the
-endpoint's extra config wins. This is inside the encrypted payload under E2E
-as well. Langfuse logs the raw response body, which includes a separate
-``reasoning`` field for reasoning-capable models; the assistant content is
-extracted from ``content``, so a visible ``reasoning`` field in a trace is not
-proof the thinking switch failed.
+Thinking is off by default where the model allows it, and the *Engine
+Configuration* editor exposes a **Reasoning effort** dropdown:
+``Default`` (provider/model default), ``None``, ``Low``, ``Medium``, ``High``,
+``Max``. The value is stored as ``extra_config.reasoning_effort`` and is sent as
+the OpenAI-compatible top-level ``reasoning_effort`` field plus, on Chutes,
+``chat_template_kwargs`` with both ``enable_thinking`` and ``thinking`` (off
+only when the level is ``none``). ``Medium`` maps to ``high`` on Chutes, which
+publishes ``low|high|max``.
+
+Model limits matter:
+
+- GLM-5.3 (including ``dealignai/GLM-5.3-Flash-UNCENSORED-TEE``) has thinking
+  **always on** and no disable switch. ``None`` has no effect there and the
+  model falls back to its default ``max``; pick ``Low`` for the lightest level.
+  Chutes documents this in "How to use GLM-5.3" (reasoning_effort low/high/max).
+- GLM-5.1/5.2, Qwen, Kimi and DeepSeek chutes accept their template switch
+  (``enable_thinking`` or ``thinking``) and honour ``none``.
+- A provider that rejects ``reasoning_effort`` is retried once without it, so an
+  unsupported level cannot take down a turn.
+
+Langfuse logs the raw response body, which includes a separate ``reasoning``
+field for reasoning-capable models; the assistant content is extracted from
+``content``, so a visible ``reasoning`` field in a trace is not proof the effort
+setting failed. This control is inside the encrypted payload under E2E as well.
 
 Probe status
 ------------
@@ -264,11 +278,20 @@ keys. Common ones:
 
 - ``timeout`` (number): per-endpoint request timeout in seconds. Overrides the
   global ``LLM_GENERATION_TIMEOUT_SEC`` for this endpoint.
-- ``enable_thinking`` (bool): opt into thinking/reasoning (default: ``false``).
-  ``disable_thinking`` remains accepted for backwards compatibility, but is no
-  longer needed. For Venice endpoints, SyntH translates this at the adapter
-  boundary to the nested ``venice_parameters.disable_thinking`` request field;
-  the alias is never sent at the top level or into action payloads.
+- ``reasoning_effort`` (string): ``default`` | ``none`` | ``low`` | ``medium``
+  | ``high`` | ``max``. The Engine Configuration dropdown writes this key. It
+  wins over ``enable_thinking``; ``none`` asks for no reasoning where the model
+  supports it. On Chutes it is sent as the top-level ``reasoning_effort``
+  (``medium`` maps to ``high``; ``none`` is only the template switch, because
+  always-on models such as GLM-5.3 reject no-reasoning), alongside
+  ``chat_template_kwargs`` with both ``enable_thinking`` and ``thinking``. An
+  unsupported value is retried once without ``reasoning_effort``.
+- ``enable_thinking`` (bool): legacy alias for the same setting; opt into
+  thinking/reasoning (default: ``false``). ``disable_thinking`` remains accepted
+  for backwards compatibility. For Venice endpoints, SyntH translates this at
+  the adapter boundary to the nested ``venice_parameters.disable_thinking``
+  request field; the alias is never sent at the top level or into action
+  payloads.
 - ``enable_tools`` (bool): opt this endpoint into native function/tool calling.
   Native tools remain disabled by default globally; ``disable_tools`` or
   ``force_action_grammar`` still takes precedence when present.

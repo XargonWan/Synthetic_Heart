@@ -579,6 +579,72 @@ def test_chutes_thinking_switch_uses_chat_template_kwargs() -> None:
     assert explicit["chat_template_kwargs"]["thinking"] is False
 
 
+def test_reasoning_effort_maps_to_chutes_levels() -> None:
+    """Chutes accepts low|high|max; medium maps to high, none sends no effort."""
+    plain = OpenAICompatAdapter(
+        base_url=chutes_e2ee.DEFAULT_BASE_URL, api_key=FAKE_KEY, provider_tag="chutes"
+    )
+
+    low_body: dict[str, Any] = {}
+    plain._resolve_disable_thinking({"reasoning_effort": "low"}, low_body)
+    assert low_body["reasoning_effort"] == "low"
+    assert low_body["chat_template_kwargs"] == {
+        "enable_thinking": True,
+        "thinking": True,
+    }
+
+    medium_body: dict[str, Any] = {}
+    plain._resolve_disable_thinking({"reasoning_effort": "medium"}, medium_body)
+    assert medium_body["reasoning_effort"] == "high"
+
+    max_body: dict[str, Any] = {}
+    plain._resolve_disable_thinking({"reasoning_effort": "max"}, max_body)
+    assert max_body["reasoning_effort"] == "max"
+
+    none_body: dict[str, Any] = {}
+    plain._resolve_disable_thinking({"reasoning_effort": "none"}, none_body)
+    assert "reasoning_effort" not in none_body
+    assert none_body["chat_template_kwargs"] == {
+        "enable_thinking": False,
+        "thinking": False,
+    }
+
+
+def test_reasoning_effort_on_generic_openai_endpoints() -> None:
+    generic = OpenAICompatAdapter(base_url="http://127.0.0.1:8081/v1", api_key=FAKE_KEY)
+    body: dict[str, Any] = {}
+    generic._resolve_disable_thinking({"reasoning_effort": "none"}, body)
+    assert body == {"reasoning_effort": "none"}
+    high: dict[str, Any] = {}
+    generic._resolve_disable_thinking({"reasoning_effort": "max"}, high)
+    assert high == {"reasoning_effort": "high"}
+
+
+@pytest.mark.asyncio
+async def test_reasoning_effort_rejection_retries_once_without_it() -> None:
+    adapter = OpenAICompatAdapter(
+        base_url=chutes_e2ee.DEFAULT_BASE_URL, api_key=FAKE_KEY, provider_tag="chutes"
+    )
+
+    class EffortRejected(BadRequest):
+        def __init__(self) -> None:
+            Exception.__init__(
+                self, "Error code: 400 - Bad Request (unsupported reasoning_effort)"
+            )
+            self.status_code = 400
+
+    fake = FakeSDKClient(errors=[EffortRejected()])
+    adapter._client = fake
+    response = await adapter.chat_completion(
+        [{"role": "user", "content": "hi"}],
+        model=chutes_e2ee.PINNED_MODEL,
+        reasoning_effort="max",
+    )
+    assert response.content == "hello"
+    assert fake.calls[0]["extra_body"]["reasoning_effort"] == "max"
+    assert "reasoning_effort" not in fake.calls[1]["extra_body"]
+
+
 def test_toggle_accepts_boolean_and_string_values() -> None:
     assert chutes_e2ee.e2ee_enabled({"chutes_e2ee": True}) is True
     assert chutes_e2ee.e2ee_enabled({"chutes_e2ee": "true"}) is True
@@ -591,4 +657,4 @@ def test_preset_json_has_no_key_and_is_valid_json() -> None:
     data = json.loads(raw)
     assert data["api_key_placeholder"] and "cpk_" in data["api_key_placeholder"]
     assert data["extra_config"]["chutes_e2ee"] is False
-    assert len(data["extra_fields"]) == 2
+    assert len(data["extra_fields"]) == 3

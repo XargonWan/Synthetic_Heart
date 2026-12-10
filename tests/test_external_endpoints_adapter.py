@@ -1731,6 +1731,26 @@ def test_thinking_is_opt_in_and_native_tools_are_per_endpoint():
     assert legacy_override._native_tools_enabled() is False
 
 
+def test_reasoning_effort_drives_the_thinking_alias():
+    """The effort dropdown wins over the legacy enable_thinking bool."""
+    from core.external_endpoints.bridges.cortex_bridge import ExternalCortexEngine
+
+    low = ExternalCortexEngine(
+        _openai_endpoint({"reasoning_effort": "low", "enable_thinking": False}),
+        cast(Any, SimpleNamespace()),
+    )
+    kwargs = low._extra_api_kwargs()
+    assert kwargs["reasoning_effort"] == "low"
+    assert kwargs["enable_thinking"] is True
+
+    none = ExternalCortexEngine(
+        _openai_endpoint({"reasoning_effort": "none"}), cast(Any, SimpleNamespace())
+    )
+    kwargs = none._extra_api_kwargs()
+    assert kwargs["reasoning_effort"] == "none"
+    assert kwargs["enable_thinking"] is False
+
+
 def test_venice_native_tools_are_scoped_and_capped_for_vessel_turns():
     """Venice receives only embodied tools and never more than its model limit."""
     from core.external_endpoints.bridges.cortex_bridge import ExternalCortexEngine

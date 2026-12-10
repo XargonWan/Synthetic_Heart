@@ -2740,7 +2740,15 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
         // switches; number fields as value boxes (empty = keep engine default,
         // the key is omitted on save).
         const ENGINE_CONFIG_FIELDS = [
-            { key: 'enable_thinking', id: 'cfg-bool-enable-thinking', type: 'bool', label: 'Enable thinking', desc: 'Opt-in model thinking (translated to disable_thinking for providers that nest it).' },
+            { key: 'reasoning_effort', id: 'cfg-select-reasoning-effort', type: 'select', label: 'Reasoning effort', desc: 'Thinking budget. Default leaves the provider/model default. None requests no reasoning where supported; always-on models such as Chutes GLM-5.3 ignore None and fall back to max, so use Low/High/Max there.', options: [
+                { value: '', label: 'Default (provider/model)' },
+                { value: 'none', label: 'None' },
+                { value: 'low', label: 'Low' },
+                { value: 'medium', label: 'Medium' },
+                { value: 'high', label: 'High' },
+                { value: 'max', label: 'Max' },
+            ] },
+            { key: 'enable_thinking', id: 'cfg-bool-enable-thinking', type: 'legacy', label: 'Enable thinking', desc: 'Legacy alias; superseded by Reasoning effort.' },
             { key: 'enable_tools', id: 'cfg-bool-enable-tools', type: 'bool', label: 'Enable tools', desc: 'Opt-in native function calling (tool definitions).' },
             { key: 'enable_tools_parallel', id: 'cfg-bool-enable-tools-parallel', type: 'bool', label: 'Parallel tool calls', desc: 'Allow parallel native tool-calling.' },
             { key: 'disable_tools', id: 'cfg-bool-disable-tools', type: 'bool', label: 'Disable tools', desc: 'Force the legacy in-prompt JSON protocol instead of native tools.' },
@@ -2787,6 +2795,43 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
             if (!fieldsEl) return;
             const ec = (active && active.extra_config) || {};
             fieldsEl.innerHTML = '';
+
+            // Select fields — label + dropdown (thinking/reasoning effort).
+            const selectGrid = document.createElement('div');
+            selectGrid.style.cssText = 'display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:8px 16px; margin-bottom:10px;';
+            for (const f of ENGINE_CONFIG_FIELDS) {
+                if (f.type !== 'select') continue;
+                if (f.provider && f.provider !== (ec.provider_id || '')) continue;
+                const col = document.createElement('div');
+                col.style.cssText = 'display:flex; flex-direction:column; gap:3px;';
+                const lbl = document.createElement('label');
+                lbl.setAttribute('for', f.id);
+                lbl.style.cssText = 'font-size:0.82rem; font-weight:600; color:var(--text);';
+                lbl.textContent = f.label;
+                const sel = document.createElement('select');
+                sel.id = f.id;
+                sel.style.cssText = _engineCfgInputStyle();
+                for (const opt of (f.options || [])) {
+                    const o = document.createElement('option');
+                    o.value = opt.value;
+                    o.textContent = opt.label;
+                    sel.appendChild(o);
+                }
+                // Legacy rows store enable_thinking instead of an effort level.
+                const legacyEffort = ec.enable_thinking === true ? 'low'
+                    : (ec.enable_thinking === false ? 'none' : '');
+                sel.value = String(ec[f.key] ?? legacyEffort ?? '');
+                col.appendChild(lbl);
+                col.appendChild(sel);
+                if (f.desc) {
+                    const desc = document.createElement('div');
+                    desc.style.cssText = 'font-size:0.74rem; color:var(--muted); line-height:1.25;';
+                    desc.textContent = f.desc;
+                    col.appendChild(desc);
+                }
+                selectGrid.appendChild(col);
+            }
+            if (selectGrid.childElementCount) fieldsEl.appendChild(selectGrid);
 
             // Boolean toggles — compact responsive grid
             const boolGrid = document.createElement('div');
@@ -2884,6 +2929,14 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                 if (!el) continue;
                 if (f.type === 'bool') {
                     cfg[f.key] = el.checked;
+                } else if (f.type === 'select') {
+                    const raw = (el.value || '').trim();
+                    if (raw === '') continue;
+                    cfg[f.key] = raw;
+                    // Keep the legacy alias in sync for older consumers.
+                    if (f.key === 'reasoning_effort') cfg.enable_thinking = raw !== 'none';
+                } else if (f.type === 'legacy') {
+                    continue;
                 } else {
                     const raw = (el.value || '').trim();
                     if (raw === '') continue;

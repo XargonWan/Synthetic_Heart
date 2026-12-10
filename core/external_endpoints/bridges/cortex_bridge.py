@@ -443,7 +443,15 @@ class ExternalCortexEngine(AIPluginBase):
             # Thinking is opt-in. Keep the readable alias as the internal
             # setting and translate it at the adapter boundary; old configs
             # using disable_thinking are inverted here for compatibility.
-            if "enable_thinking" in extra:
+            # ``reasoning_effort`` (default/none/low/medium/high/max) is the
+            # newer control and wins over the legacy booleans: "none" means
+            # no reasoning, any other level opts in at that effort.
+            effort = extra.get("reasoning_effort")
+            if isinstance(effort, str) and effort.strip():
+                effort = effort.strip().lower()
+                kwargs["reasoning_effort"] = effort
+                kwargs["enable_thinking"] = effort != "none"
+            elif "enable_thinking" in extra:
                 kwargs["enable_thinking"] = extra.get("enable_thinking") is True
             elif "disable_thinking" in extra:
                 kwargs["enable_thinking"] = not bool(extra.get("disable_thinking"))
