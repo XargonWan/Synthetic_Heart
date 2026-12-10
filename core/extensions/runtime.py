@@ -137,9 +137,7 @@ class ExtensionRuntime:
         self.gateway = Gateway(
             grants=self.grants,
             on_audit=self._on_audit,
-            on_error=lambda method, exc: self._warn(
-                f"extension API {method} failed: {type(exc).__name__}"
-            ),
+            on_error=self._on_api_error,
         )
         self._config_port = ports.config
         register_core_api(self.gateway, ports)
@@ -236,6 +234,15 @@ class ExtensionRuntime:
         manifests = self.manager.manifests
         enabled = {i for i in manifests if self.installed.is_enabled(i)}
         return manifests, enabled, set(self.gateway.sessions)
+
+    def _on_api_error(self, method: str, exc: BaseException) -> None:
+        """Log a failed extension API call with its reason: the caller only sees
+        ``internal error``, so this is the one place the cause can be read."""
+        import traceback
+
+        reason = f"{type(exc).__name__}: {exc}".strip(": ")
+        self._warn(f"extension API {method} failed: {reason}")
+        self._log("".join(traceback.format_exception(exc)).rstrip())
 
     def _on_audit(self, record: AuditRecord) -> None:
         self._warn(

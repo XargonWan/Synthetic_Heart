@@ -486,3 +486,21 @@ class TestSandboxInTheRealProcess:
         self, h: Harness
     ) -> None:
         assert h.launcher.interpreter == sys.executable
+
+
+def test_a_failed_api_call_is_logged_with_its_reason(tmp_path: Path) -> None:
+    from core.extensions.runtime import ExtensionRuntime
+
+    warnings: list[str] = []
+    logs: list[str] = []
+    runtime = ExtensionRuntime(
+        tmp_path, memory_ports(), warn=warnings.append, log=logs.append
+    )
+    try:
+        raise RuntimeError("the actions block could not be built")
+    except RuntimeError as exc:
+        runtime._on_api_error("interfaces.register", exc)  # noqa: SLF001
+    assert warnings == [
+        "extension API interfaces.register failed: RuntimeError: the actions block could not be built"
+    ]
+    assert "Traceback" in logs[0] and "the actions block could not be built" in logs[0]
