@@ -49,6 +49,17 @@ Provider credentials:
 - ``DISCORD_BOT_TOKEN``
 - ``MATRIX_*``
 
+Chutes (direct TEE account, see :doc:`external_endpoints`):
+
+- ``CHUTES_API_KEY`` — ``cpk_...`` key, environment-only (never stored in the
+  config table or shown in the settings grid). The endpoint wizard keeps its
+  own encrypted copy in ``external_endpoints.api_key_enc``.
+- ``CHUTES_MODEL`` — exact pinned model id
+  (``dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE``). Never an aggregate
+  or failover alias.
+- ``CHUTES_BASE_URL`` — ``https://llm.chutes.ai/v1``. Do not substitute
+  ``research-data-opt-in-proxy.chutes.ai``: it records prompts and responses.
+
 - **SYNTH_WEBUI_TLS**: If not set, the application falls back to enabling TLS by default (value `1`) to provide a secure developer experience. You only need to set this to `0` when you explicitly want to disable HTTPS.
 - **SYNTH_WEBUI_CERT_DIR**: If no certificate/key are provided, the Web UI will look for certificates in `/config/ssl` and, if missing, will attempt to generate a self-signed certificate there at startup.
 - **SYNTH_ATTACHMENTS_ROOT**: Optional root directory for Web UI attachments. If set, uploaded files are stored there. If unset, the application will use `$XDG_DATA_HOME/attachments` when `XDG_DATA_HOME` is defined, otherwise `/config/uploads`.

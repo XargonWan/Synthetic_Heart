@@ -281,6 +281,52 @@ LLM_MAX_REQUEST_TIMEOUT_SEC = config_registry.get_var(
     component="cortex",
 )
 
+# Chutes (direct TEE account) inference settings. The provider itself is added
+# as an external endpoint from the WebUI (providers/chutes.json); these registry
+# keys expose the same values to the config surface and the smoke client.
+# CHUTES_API_KEY is environment-only: sensitive, hidden from the settings grid
+# and read-only so a key is never written into the config table. The endpoint
+# wizard stores its own encrypted copy in external_endpoints.api_key_enc.
+CHUTES_API_KEY = config_registry.get_var(
+    "CHUTES_API_KEY",
+    "",
+    label="Chutes API Key",
+    description=(
+        "API key for the direct Chutes account (cpk_...). Environment only: "
+        "set CHUTES_API_KEY in .env, never in the WebUI or source."
+    ),
+    group="core",
+    component="cortex",
+    sensitive=True,
+    hidden=True,
+    readonly=True,
+)
+
+CHUTES_MODEL = config_registry.get_var(
+    "CHUTES_MODEL",
+    "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
+    label="Chutes Model",
+    description=(
+        "Exact Chutes model id. Never 'default', 'default:latency' or a "
+        "comma-separated failover alias: those may route to a Standard Model "
+        "served by a third party."
+    ),
+    group="core",
+    component="cortex",
+)
+
+CHUTES_BASE_URL = config_registry.get_var(
+    "CHUTES_BASE_URL",
+    "https://llm.chutes.ai/v1",
+    label="Chutes Base URL",
+    description=(
+        "OpenAI-compatible inference gateway. Do not use "
+        "research-data-opt-in-proxy.chutes.ai: it records prompts and responses."
+    ),
+    group="core",
+    component="cortex",
+)
+
 # Staged cortex fallback chain (primary -> local -> cached/safe), implemented
 # in core/cortex_fallback.py and wired at the single chat-turn generation choke
 # point in core/plugin_instance.py. All keys are fail-open: an unset/empty

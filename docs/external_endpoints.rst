@@ -109,6 +109,60 @@ voice. The API key is sent as an ``Authorization: Bearer`` header
 automatically; requests use the Fish ``{text, reference_id, format}`` payload
 schema with the model tier passed as a ``model`` HTTP header.
 
+Chutes (TEE)
+------------
+
+``providers/chutes.json`` adds Chutes to the preset grid as **Chutes (TEE)**.
+It uses a direct Chutes account (``https://llm.chutes.ai/v1``), OpenAI-compatible
+protocol, and pre-fills Cortex + Iris capabilities, a ``cpk_`` API key, and the
+pinned model ``dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE``. Adding it
+registers it as a Cortex engine in the same way as any other external endpoint;
+select it in *Engine Configuration* to use it.
+
+The wizard shows two provider-specific fields, both persisted into the
+endpoint's ``extra_config``:
+
+- **End-to-end encryption (E2EE)** — a toggle (``chutes_e2ee``, off by
+  default). The same toggle also appears in the structured *Engine
+  Configuration* editor for endpoints created from this preset. When on, every
+  prompt-carrying path (chat, streaming, vision description and the probe ping)
+  goes through ``AsyncChutesE2EETransport`` from the optional ``chutes-e2ee``
+  package, which rewrites requests to ``POST /e2e/invoke`` and decrypts
+  responses. Install it into the instance's venv first::
+
+      .venv/Scripts/python.exe -m pip install chutes-e2ee
+
+  Without the package the probe reports a readable failure instead of silently
+  falling back to plaintext. E2E costs the same per token as the plain path.
+- **Pinned model** — ``pinned_model``. The endpoint starts on this exact id when
+  it appears in the probe's ``GET /v1/models`` result, instead of the generic
+  ``ENDPOINT_MODEL_PREFERENCES`` auto-selection.
+
+Guardrails (``core/external_endpoints/chutes_e2ee.py``):
+
+- ``default``, ``default:latency`` and comma-separated failover aliases are
+  rejected: the platform may route them to a Standard Model served by a third
+  party. If failover is ever required, use only other ids whose
+  ``confidential_compute`` is true.
+- With E2E on, the startup check filters the probed model listing on the
+  declared ``confidential_compute`` boolean, not on the ``-TEE`` name suffix;
+  a model outside that set fails closed before any request is sent.
+- ``https://research-data-opt-in-proxy.chutes.ai/v1`` is refused: it is cheaper
+  but records prompts and responses for research.
+- The shipped transport does not verify the TEE quote by default. Real
+  attestation needs ``GET https://api.chutes.ai/chutes/<chute_id>/evidence?nonce=<64 hex chars>``
+  with Bearer auth and DCAP validation; parsed evidence is not a passed
+  verification.
+
+Vision turns build an OpenAI-style user message with the text part first and an
+``image_url`` part; a data URI is tried first and bare base64 is retried on an
+HTTP 400. There is no separate image rate: the image counts as input tokens.
+Usage logging captures ``usage.prompt_tokens_details.cached_tokens`` so the
+cache discount is visible in the cortex-API log and Langfuse (labelled
+``chutes`` / ``chutes_e2ee``). Under E2E the gateway cannot hash plaintext
+prefixes, so the hit rate may fall. Published rates per 1M tokens: input
+$0.25, cached input $0.025, output $1.07.
+
 Probe status
 ------------
 
