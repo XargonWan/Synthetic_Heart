@@ -2866,7 +2866,7 @@ class CoreInitializer:
             f"[core_initializer] Loading actions from {len(PLUGIN_REGISTRY)} plugins: {list(PLUGIN_REGISTRY.keys())}"
         )
         log_debug("[core_initializer] Starting plugin loop")
-        for name, plugin in PLUGIN_REGISTRY.items():
+        for name, plugin in list(PLUGIN_REGISTRY.items()):
             log_debug(f"[core_initializer] Processing plugin: {name}")
             plugin_enabled = True
             if hasattr(plugin, "is_enabled"):
@@ -2924,7 +2924,7 @@ class CoreInitializer:
 
         # --- Load interface actions from registry ---
         log_debug("[core_initializer] Starting interface loop")
-        for name, iface in INTERFACE_REGISTRY.items():
+        for name, iface in list(INTERFACE_REGISTRY.items()):
             # Registered means present in the prompt. Only interfaces the loader
             # activated contribute: one switched off at runtime, disabled by
             # config or missing its required configuration is not in
@@ -2954,7 +2954,7 @@ class CoreInitializer:
         log_debug("[core_initializer] Starting static context collection")
         static_context: dict[str, Any] = {}
         log_debug("[core_initializer] Starting static injection from plugins")
-        for plugin in PLUGIN_REGISTRY.values():
+        for plugin in list(PLUGIN_REGISTRY.values()):
             log_debug(
                 f"[core_initializer] Checking static injection for plugin: {plugin.__class__.__name__}"
             )
@@ -2990,7 +2990,7 @@ class CoreInitializer:
                     log_warning(
                         f"[core_initializer] Static injection from {plugin.__class__.__name__} must be a dict, got {type(data)}"
                     )
-        for iface_name, iface in INTERFACE_REGISTRY.items():
+        for iface_name, iface in list(INTERFACE_REGISTRY.items()):
             if iface_name not in self.active_interfaces:
                 continue
             if hasattr(iface, "get_static_injection"):
