@@ -225,8 +225,16 @@ use ``avatar_expression_set`` instead.)
 
     {
         "type": "avatar_face",
-        "values": {"happy": 0.8, "neutral": 0.1}
+        "values": {"mouth_smile": 0.07, "eyes_smile": 0.06}
     }
+
+The values are **final**: the Karada state server resolves the emotion state with the active skin's
+own ``emotions`` presets (``happy 0.65`` becomes that skin's ``mouth_smile`` / ``eyes_smile`` weights)
+and scales each weight by what the avatar is doing (``KaradaStateServer.resolve_face_values`` and
+``scale_face_value_for_state``): a micro-expression at rest, fuller while a clip plays, the
+mouth-opening ones capped. The frame is sent again when the voice starts and when it stops. A client
+draws the weights as they are, through the skin's ``blendshape_map``, and never scales them itself, so
+the WebUI, the Rift body in RetroXR and the server-side renderer show the same face for the same state.
 
 ``avatar_expression_set`` / ``avatar_expression_clear`` — instantaneous facial overrides
 ----------------------------------------------------------------------------------------

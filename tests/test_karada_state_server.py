@@ -407,10 +407,16 @@ class TestPriorityPreemption:
         handler, transport = _make_handler()
 
         await handler.set_face_values({"happy": 0.6, "sad": 0.2})
-        assert transport.face_payloads[-1]["values"] == {"happy": 0.6, "sad": 0.2}
+        # the frame is what to draw (scaled for a face at rest); the state below stays the raw emotions
+        assert transport.face_payloads[-1]["values"] == {
+            "happy": pytest.approx(0.02 + 0.6 * 0.04),
+            "sad": pytest.approx(0.05 + 0.2 * 0.13),
+        }
 
         await handler.set_face_values({"sad": 0.0})
-        assert transport.face_payloads[-1]["values"] == {"happy": 0.6}
+        assert transport.face_payloads[-1]["values"] == {
+            "happy": pytest.approx(0.02 + 0.6 * 0.04)
+        }
 
         full_state = await handler.get_full_state()
         assert full_state["face_values"] == {"happy": 0.6}
@@ -424,18 +430,30 @@ class TestPriorityPreemption:
     @pytest.mark.asyncio
     async def test_face_frames_carry_the_skins_own_blendshape_weights(self) -> None:
         """An emotion is sent as the ACTIVE SKIN's weights, never as a bare name each client must interpret
-        (a raw ``happy 0.65`` was drawn as the model's whole joy face by a client that took it literally)."""
+        (a raw ``happy 0.65`` was drawn as the model's whole joy face by a client that took it literally),
+        and already scaled by what the avatar is doing: a client draws the frame as it is."""
         handler, transport = _make_handler()
         handler._emotion_presets = lambda: {  # type: ignore[method-assign]
             "happy": {"mouth_smile": 0.25, "eyes_smile": 0.2},
             "relaxed": {"eyes_smile": 0.15, "mouth_smile": 0.1},
             "neutral": {},
         }
-        await handler.set_face_values({"happy": 0.5, "relaxed": 1.0, "neutral": 0.3, "mouth_open": 0.4})
+        scale = handler.scale_face_value_for_state
+        await handler.set_face_values(
+            {"happy": 0.5, "relaxed": 1.0, "neutral": 0.3, "mouth_open": 0.4}
+        )
         sent = transport.face_payloads[-1]["values"]
-        assert sent["mouth_smile"] == pytest.approx(0.125)  # happy 0.25*0.5 beats relaxed 0.1*1.0
-        assert sent["eyes_smile"] == pytest.approx(0.15)  # relaxed 0.15*1.0 beats happy 0.2*0.5
-        assert sent["mouth_open"] == pytest.approx(0.4)  # not an emotion of this skin: unchanged
+        # happy 0.25*0.5 beats relaxed 0.1*1.0; at rest each is a micro-expression
+        assert sent["mouth_smile"] == pytest.approx(
+            round(scale("mouth_smile", 0.125, False), 4)
+        )
+        assert sent["eyes_smile"] == pytest.approx(
+            round(scale("eyes_smile", 0.15, False), 4)
+        )
+        assert sent["mouth_open"] == pytest.approx(
+            round(scale("mouth_open", 0.4, False), 4)
+        )
+        assert sent["mouth_smile"] < 0.125  # attenuated, not the skin's raw weight
         assert "happy" not in sent and "neutral" not in sent
         # the authoritative EMOTION state is untouched
         assert handler._current_face_values["happy"] == pytest.approx(0.5)
@@ -444,11 +462,28 @@ class TestPriorityPreemption:
         assert transport.face_payloads[-1]["values"] == sent
 
     @pytest.mark.asyncio
-    async def test_a_skin_without_presets_is_sent_the_values_as_they_are(self) -> None:
+    async def test_a_skin_without_presets_is_sent_the_values_scaled(self) -> None:
         handler, transport = _make_handler()
         handler._emotion_presets = lambda: {}  # type: ignore[method-assign]
         await handler.set_face_values({"happy": 0.6})
-        assert transport.face_payloads[-1]["values"] == {"happy": 0.6}
+        assert transport.face_payloads[-1]["values"] == {
+            "happy": pytest.approx(0.02 + 0.6 * 0.04)  # mouth-opening: lower still
+        }
+
+    @pytest.mark.asyncio
+    async def test_the_face_frame_changes_when_the_voice_starts_and_stops(self) -> None:
+        """The scale depends on whether the avatar speaks, so the server resends the frame at both edges
+        (the clients never scale on their own)."""
+        handler, transport = _make_handler()
+        handler._emotion_presets = lambda: {}  # type: ignore[method-assign]
+        await handler.set_face_values({"sad": 0.7})
+        resting = transport.face_payloads[-1]["values"]["sad"]
+        assert resting == pytest.approx(0.05 + 0.7 * 0.13)
+        handler.set_current_audio("/static/audio/tts/test.wav", 0.1)
+        await asyncio.sleep(0.05)
+        assert transport.face_payloads[-1]["values"]["sad"] == pytest.approx(0.7)
+        await asyncio.sleep(0.8)  # the clip ends (0.1 + the 0.5 buffer)
+        assert transport.face_payloads[-1]["values"]["sad"] == pytest.approx(resting)
 
 
 # ---------------------------------------------------------------------------

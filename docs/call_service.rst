@@ -351,9 +351,9 @@ render of the model. ``CALL_VIDEO_SOURCE`` says where the frames come from:
 * The face is the Karada's: the renderer asks the Karada state server for the same face the WebUI
   gets (``get_vrm_expression_weights``: the skin's own emotion presets, the playing animation's
   timed expressions such as the eyes closed while thinking, and the transient expression
-  override, all translated with the persona's ``blendshape_map``). Emotions are scaled like the
-  WebUI does: a micro-expression at rest, in full (mouth-opening presets capped) while the
-  voice plays. On top of it come blinking and the mouth following the loudness of the SyntH's
+  override, all translated with the persona's ``blendshape_map``). The emotions are scaled by the
+  server (``resolve_face_values``), the same frame every client gets: a micro-expression at rest,
+  in full (mouth-opening presets capped) while the voice plays. On top of it come blinking and the mouth following the loudness of the SyntH's
   voice while it speaks.
 * The body is the Karada's too: ``get_animation_for_render`` gives the renderer what the clients
   get in the Karada v2 payload (the clip file, its descriptor and ``started_at``).

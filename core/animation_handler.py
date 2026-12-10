@@ -352,28 +352,64 @@ class KaradaStateServer:
             log_debug(f"[KaradaStateServer] no emotion presets: {exc}")
             return {}
 
-    def resolve_face_values(self, values: Dict[str, float]) -> Dict[str, float]:
-        """What clients are sent for ``values`` (an emotion state): blendshape weights, resolved per skin.
+    def resolve_face_values(
+        self, values: Dict[str, float], speaking: Optional[bool] = None
+    ) -> Dict[str, float]:
+        """What clients are sent for ``values`` (an emotion state): the weights to DRAW, resolved per skin.
 
         ``happy: 0.65`` becomes the skin's own ``{mouth_smile: 0.25, eyes_smile: 0.2}`` scaled by 0.65; the same
         target from two emotions keeps the stronger. A name the persona has no preset for (a raw blendshape or an
-        emotion this skin does not define) goes through unchanged. The authoritative emotion state
-        (``_current_face_values``) is never touched.
+        emotion this skin does not define) goes through unchanged. Then each weight is scaled by what the avatar
+        is doing (:meth:`scale_face_value_for_state`: a micro-expression at rest, fuller while the voice plays),
+        here and only here: a client draws the frame as it is and never scales it again, so the WebUI, the
+        Rift body and the server-side renderer cannot disagree. ``speaking`` defaults to :meth:`is_speaking`.
+        The authoritative emotion state (``_current_face_values``) is never touched.
         """
+        if speaking is None:
+            speaking = self.is_speaking()
         presets = self._emotion_presets()
-        if not presets:
-            return dict(values)
-        out: Dict[str, float] = {}
+        resolved: Dict[str, float] = {}
         for name, value in values.items():
             preset = presets.get(name)
             if preset is None:
-                out[name] = max(out.get(name, 0.0), float(value))
+                resolved[name] = max(resolved.get(name, 0.0), float(value))
                 continue
             for target, weight in preset.items():
                 scaled = float(weight) * float(value)
                 if scaled > 0.0001:
-                    out[target] = max(out.get(target, 0.0), scaled)
-        return {k: round(v, 4) for k, v in out.items()}
+                    resolved[target] = max(resolved.get(target, 0.0), scaled)
+        return {
+            name: round(self.scale_face_value_for_state(name, value, speaking), 4)
+            for name, value in resolved.items()
+        }
+
+    def is_speaking(self) -> bool:
+        """Whether a clip is playing now (the face is fuller while it does)."""
+        audio = self.get_current_audio()
+        return audio is not None and float(audio.get("audio_duration_s") or 0) > 0
+
+    async def _broadcast_face_frame(self) -> None:
+        """Send the current resolved ``avatar_face`` frame to every transport (best effort)."""
+        if not self._has_any_transport():
+            return
+        payload = {
+            "type": "avatar_face",
+            "values": self.resolve_face_values(self._current_face_values),
+        }
+        for transport in self._transports:
+            try:
+                await transport.broadcast_face(payload)
+            except Exception as exc:  # pragma: no cover - best effort
+                log_warning(
+                    f"[KaradaStateServer] failed to broadcast face_values via {type(transport).__name__}: {exc}"
+                )
+
+    def _schedule_face_frame(self) -> None:
+        """Send a fresh face frame without waiting: speaking started or stopped, so the scale changed."""
+        try:
+            asyncio.get_running_loop().create_task(self._broadcast_face_frame())
+        except RuntimeError:
+            pass
 
     async def set_face_values(self, values: Dict[str, float]) -> None:
         """Broadcast raw face values to all connected clients.
@@ -405,19 +441,7 @@ class KaradaStateServer:
         self._current_face_values = merged
         self._face_values_initialized = True
 
-        if not self._has_any_transport():
-            return
-        payload = {
-            "type": "avatar_face",
-            "values": self.resolve_face_values(self._current_face_values),
-        }
-        for transport in self._transports:
-            try:
-                await transport.broadcast_face(payload)
-            except Exception as exc:  # pragma: no cover - best effort
-                log_warning(
-                    f"[KaradaStateServer] failed to broadcast face_values via {type(transport).__name__}: {exc}"
-                )
+        await self._broadcast_face_frame()
 
     PRESENCE_SUMMON = "summon"
 
@@ -2605,6 +2629,7 @@ class KaradaStateServer:
         self._current_audio_lipsync = lipsync_data
         self._current_audio_started_at = datetime.now(tz=timezone.utc)
         self._current_audio_turn_id = turn_id
+        self._schedule_face_frame()
 
         # Cancel previous auto-clear task
         if self._audio_clear_task and not self._audio_clear_task.done():
@@ -2628,6 +2653,7 @@ class KaradaStateServer:
             self._current_audio_lipsync = None
             self._current_audio_started_at = None
             self._current_audio_turn_id = None
+            await self._broadcast_face_frame()
         except asyncio.CancelledError:
             pass
 
@@ -2682,8 +2708,8 @@ class KaradaStateServer:
     def scale_face_value_for_state(
         cls, name: str, value: float, speaking: bool
     ) -> float:
-        """What the WebUI shows of a server face value (``vrm-viewer.mjs``
-        ``_scaleRemoteEmotionForState``): a resting face is only a micro-expression; while the
+        """What every client shows of a face value, decided here (the WebUI used to do it itself, in
+        ``vrm-viewer.mjs`` ``_scaleRemoteEmotionForState``): a resting face is only a micro-expression; while the
         voice plays the emotion is full, except the mouth-opening presets, which are capped so
         they do not stack on the lipsync. Visemes, blinks and gaze are never scaled."""
         v = max(0.0, min(1.0, float(value)))
@@ -2742,11 +2768,11 @@ class KaradaStateServer:
             preset = blend_map.get(str(target), str(target))
             out[preset] = weight if override else max(out.get(preset, 0.0), weight)
 
-        # Emotions are scaled by what the avatar is doing, as in the WebUI.
+        # The emotions as the clients are sent them: already scaled by what the avatar is doing.
         for target, value in self.resolve_face_values(
-            self._current_face_values
+            self._current_face_values, speaking
         ).items():
-            put(target, self.scale_face_value_for_state(target, value, speaking))
+            put(target, value)
 
         descriptor = self._current_animation_descriptor
         started = self._current_animation_started_at
