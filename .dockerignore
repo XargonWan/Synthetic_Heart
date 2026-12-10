@@ -10,7 +10,7 @@ persona*/
 backups/
 tests/
 run_tests.sh
-.venv/
+.venv*/
 venv/
 ENV/
 .env.*
