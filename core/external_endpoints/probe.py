@@ -155,6 +155,7 @@ def _openai_compat_endpoint_adapter(
                 models_metadata=endpoint.models_metadata,
                 pinned_model=pinned_model(extra),
                 e2ee_api_base=extra.get("chutes_e2ee_api_base"),
+                e2ee_catalogue_base=extra.get("chutes_e2ee_catalogue_base"),
             )
     return OpenAICompatAdapter(
         base_url=base_url,

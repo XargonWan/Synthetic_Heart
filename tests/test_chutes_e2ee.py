@@ -217,8 +217,8 @@ def test_e2ee_client_uses_the_official_async_transport(monkeypatch) -> None:
     built: list[dict[str, Any]] = []
 
     class FakeTransport:
-        def __init__(self, api_key: str) -> None:
-            built.append({"api_key": api_key})
+        def __init__(self, api_key: str, api_base: str | None = None) -> None:
+            built.append({"api_key": api_key, "api_base": api_base})
 
     fake_module = types.ModuleType("chutes_e2ee")
     fake_module.AsyncChutesE2EETransport = FakeTransport
@@ -230,7 +230,7 @@ def test_e2ee_client_uses_the_official_async_transport(monkeypatch) -> None:
         models_metadata=TEE_METADATA,
     )
     client = adapter._get_client()
-    assert built == [{"api_key": FAKE_KEY}]
+    assert built == [{"api_key": FAKE_KEY, "api_base": chutes_e2ee.E2EE_API_BASE}]
     assert client is adapter._client
     # The SDK points at the plain /v1 URL; the transport rewrites to /e2e/invoke.
     assert str(adapter._sdk_base_url()) == chutes_e2ee.DEFAULT_BASE_URL
@@ -281,6 +281,62 @@ def test_e2ee_api_base_override_reaches_the_adapter(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "chutes_e2ee", fake_module)
     chutes_e2ee.build_async_e2ee_transport(FAKE_KEY, api_base="https://api.chutes.ai")
     assert built == [{"api_key": FAKE_KEY, "api_base": "https://api.chutes.ai"}]
+
+
+def test_e2ee_transport_splits_catalogue_from_invoke_base(monkeypatch) -> None:
+    """0.1.0's single api_base cannot serve both /v1/models and /e2e/... ."""
+    built: list[dict[str, Any]] = []
+
+    class FakeDiscovery:
+        def __init__(self) -> None:
+            self._auth_headers = {"Authorization": "Bearer test"}
+            self._model_map: dict[str, str] = {}
+            self._model_map_loaded_at = 0.0
+            self._MODEL_MAP_TTL = 300
+
+    class FakeTransport:
+        def __init__(self, api_key: str, api_base: str | None = None) -> None:
+            self._api_key = api_key
+            self._api_base = api_base
+            self._discovery = FakeDiscovery()
+            built.append({"api_key": api_key, "api_base": api_base})
+
+    fake_module = types.ModuleType("chutes_e2ee")
+    fake_module.AsyncChutesE2EETransport = FakeTransport
+    monkeypatch.setitem(sys.modules, "chutes_e2ee", fake_module)
+
+    transport = chutes_e2ee.build_async_e2ee_transport(FAKE_KEY)
+    assert built == [{"api_key": FAKE_KEY, "api_base": chutes_e2ee.E2EE_API_BASE}]
+    assert transport._api_base == "https://api.chutes.ai"
+
+    requested: list[str] = []
+
+    class FakeCatalogueClient:
+        async def get(self, url: str, **kwargs: Any) -> Any:
+            requested.append(url)
+
+            class Resp:
+                def raise_for_status(self) -> None:
+                    return None
+
+                def json(self) -> dict[str, Any]:
+                    return {
+                        "data": [
+                            {"id": "org/TEE", "chute_id": "chute-1"},
+                            {"id": "org/no-chute"},
+                        ]
+                    }
+
+            return Resp()
+
+    async def exercise() -> None:
+        await transport._discovery._maybe_refresh_model_map_async(FakeCatalogueClient())
+        assert requested == ["https://llm.chutes.ai/v1/models"]
+        assert transport._discovery._model_map == {"org/TEE": "chute-1"}
+
+    import asyncio
+
+    asyncio.run(exercise())
 
 
 def test_research_proxy_is_refused() -> None:

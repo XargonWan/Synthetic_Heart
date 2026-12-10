@@ -30,6 +30,12 @@ DISPLAY_NAME = "Chutes (TEE)"
 # cheaper because it records prompts and responses for research.
 DEFAULT_BASE_URL = "https://llm.chutes.ai/v1"
 MANAGEMENT_BASE_URL = "https://api.chutes.ai"
+# chutes-e2ee 0.1.0 defaults its api_base to https://api.chutes.dev, which
+# answers with a TLS certificate for another name from this host. Its discovery
+# reads <api_base>/v1/models, but that path is 404 on api.chutes.ai while the
+# public catalogue lives on llm.chutes.ai. So E2E calls use api.chutes.ai for
+# /e2e/instances and /e2e/invoke, and the catalogue base for the model map.
+E2EE_API_BASE = MANAGEMENT_BASE_URL
 RESEARCH_PROXY_HOST = "research-data-opt-in-proxy.chutes.ai"
 _CHUTES_HOSTS = frozenset({"llm.chutes.ai", "api.chutes.ai"})
 
@@ -205,7 +211,48 @@ def e2ee_transport_available() -> bool:
         return False
 
 
-def build_async_e2ee_transport(api_key: str, api_base: str | None = None) -> Any:
+def _patch_model_map_discovery(transport: Any, catalogue_base: str) -> None:
+    """Point 0.1.0's model-name -> chute_id lookup at the public catalogue.
+
+    ``AsyncChutesE2EETransport`` uses one ``api_base`` for everything. On
+    Chutes as of this version, ``/e2e/instances/<id>`` and ``/e2e/invoke`` live
+    on ``api.chutes.ai`` while ``/v1/models`` (the listing carrying ``chute_id``)
+    lives on ``llm.chutes.ai``. Its ``DiscoveryManager`` would otherwise GET
+    ``api.chutes.ai/v1/models`` -> 404 -> ``APIConnectionError('Connection
+    error.')`` before any prompt is sent. Replacing the async refresh keeps the
+    package's crypto, nonce cache and invoke path intact.
+    """
+    discovery = getattr(transport, "_discovery", None)
+    if discovery is None:
+        return
+    import time
+
+    headers = getattr(discovery, "_auth_headers", {}) or {}
+
+    async def refresh(client: Any) -> None:
+        ttl = getattr(discovery, "_MODEL_MAP_TTL", 300)
+        if time.time() - discovery._model_map_loaded_at < ttl:
+            return
+        resp = await client.get(
+            f"{catalogue_base.rstrip('/')}/models", headers=headers, timeout=15
+        )
+        resp.raise_for_status()
+        entries = resp.json().get("data", [])
+        discovery._model_map = {
+            entry["id"]: entry["chute_id"]
+            for entry in entries
+            if isinstance(entry, dict) and entry.get("id") and entry.get("chute_id")
+        }
+        discovery._model_map_loaded_at = time.time()
+
+    discovery._maybe_refresh_model_map_async = refresh
+
+
+def build_async_e2ee_transport(
+    api_key: str,
+    api_base: str | None = None,
+    catalogue_base: str | None = None,
+) -> Any:
     """Build the official async httpx transport for ``/e2e/invoke``.
 
     ``AsyncChutesE2EETransport`` rewrites chat requests to ``POST /e2e/invoke``
@@ -216,20 +263,23 @@ def build_async_e2ee_transport(api_key: str, api_base: str | None = None) -> Any
     with Bearer auth and DCAP validation; parsed evidence is not a passed
     verification.
 
-    ``api_base`` overrides the package's discovery base (0.1.0 defaults to
-    ``https://api.chutes.dev``). An endpoint can set
+    ``api_base`` overrides the invocation base (defaults to ``api.chutes.ai``;
+    0.1.0's own default is the unusable ``api.chutes.dev``). An endpoint can set
     ``extra_config.chutes_e2ee_api_base`` if its network reaches a different
-    management host; discovery calls ``<api_base>/v1/models`` and
-    ``<api_base>/e2e/instances/<chute_id>``, and invocations go to
-    ``<api_base>/e2e/invoke``.
+    management host. Instances and invocations go to ``<api_base>/e2e/...``;
+    the model-name -> chute_id map is read from ``catalogue_base``
+    (``https://llm.chutes.ai/v1``) because the management host returns 404 for
+    ``/v1/models``.
     """
     try:
         from chutes_e2ee import AsyncChutesE2EETransport
     except ImportError as exc:
         raise RuntimeError(_PACKAGE_HINT) from exc
-    if api_base:
-        return AsyncChutesE2EETransport(api_key=api_key, api_base=api_base)
-    return AsyncChutesE2EETransport(api_key=api_key)
+    transport = AsyncChutesE2EETransport(
+        api_key=api_key, api_base=(api_base or E2EE_API_BASE)
+    )
+    _patch_model_map_discovery(transport, catalogue_base or DEFAULT_BASE_URL)
+    return transport
 
 
 def validate_endpoint_config(

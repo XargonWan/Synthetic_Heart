@@ -133,13 +133,15 @@ endpoint's ``extra_config``:
   install them on every launch; there is no manual pip step (this venv has no
   pip). If the venv ever needs repair, ``uv sync --frozen`` does it.
 
-  ``chutes-e2ee`` 0.1.0 defaults its discovery base to
-  ``https://api.chutes.dev``; from this host that name answers with a
-  certificate/principal mismatch. If E2E discovery fails against it, set
-  ``extra_config.chutes_e2ee_api_base`` on the endpoint to the management base
-  that works for your account (discovery reads ``<api_base>/v1/models`` and
-  ``<api_base>/e2e/instances/<chute_id>``, invocations go to
-  ``<api_base>/e2e/invoke``). Confirm with a real key before relying on E2E.
+  ``chutes-e2ee`` 0.1.0 defaults its invocation base to
+  ``https://api.chutes.dev``, which answers with a certificate/principal
+  mismatch from this host, and its discovery reads ``<api_base>/v1/models``
+  (404 on ``api.chutes.ai``). SyntH therefore builds the transport with
+  ``api_base=https://api.chutes.ai`` for ``/e2e/instances`` and
+  ``/e2e/invoke``, and reads the model-name -> ``chute_id`` map from the public
+  ``https://llm.chutes.ai/v1/models`` catalogue instead. Set
+  ``extra_config.chutes_e2ee_api_base`` only if a different management host is
+  needed; ``extra_config.chutes_e2ee_catalogue_base`` overrides the catalogue.
 
   Without the transport the probe reports a readable failure instead of silently
   falling back to plaintext. Capability probing reads the declared model
