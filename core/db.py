@@ -1439,7 +1439,12 @@ async def _heal_cortex_config(cur: Any) -> None:
     base_value = current.get("BASE_CORTEX", "")
     base_engine, _base_model = parse_cortex_scope_value(base_value)
     if base_value and base_engine not in valid_names:
-        fallback = _pick_preferred_cortex(enabled_endpoints)
+        # An enabled endpoint is not necessarily a cortex (a voice or vision-only one
+        # is not): prefer the ones the cortex registry knows, or the alphabetical first
+        # of the lot would be picked, whatever it is for.
+        fallback = _pick_preferred_cortex(
+            enabled_endpoints & registered_engines
+        ) or _pick_preferred_cortex(enabled_endpoints)
         if fallback is None and registry is not None:
             try:
                 default_engine = registry.get_default_engine()
@@ -1524,6 +1529,14 @@ async def init_db() -> None:
                 # enabled external endpoint names.
                 # Wrapped in a separate try/except because external_endpoints may
                 # not exist on a first run (it is created by the plugin layer).
+                try:
+                    # A renamed endpoint must be followed by the scopes naming it before
+                    # the heal reads them, or it would call them stale.
+                    from core.migrations import _migrate_selenium_endpoint_name
+
+                    await _migrate_selenium_endpoint_name()
+                except Exception:
+                    pass
                 try:
                     await _heal_cortex_config(cur)
                 except Exception:
