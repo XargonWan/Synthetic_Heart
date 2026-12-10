@@ -14,6 +14,7 @@ during normal startup auto-heal, before any plugin touches the schema.
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -711,9 +712,14 @@ async def _migrate_selenium_config_keys() -> None:
         async with conn.cursor() as cur:
             try:
                 await cur.execute("SELECT config_key FROM config")
-                existing = {row["config_key"] if isinstance(row, dict) else row[0] for row in await cur.fetchall()}
+                existing = {
+                    row["config_key"] if isinstance(row, dict) else row[0]
+                    for row in await cur.fetchall()
+                }
             except Exception as exc:
-                log_warning(f"[migrations] Cannot read config table for SELENIUM→ZEN rename: {exc}")
+                log_warning(
+                    f"[migrations] Cannot read config table for SELENIUM→ZEN rename: {exc}"
+                )
                 return
 
             migrated = 0
@@ -729,14 +735,18 @@ async def _migrate_selenium_config_keys() -> None:
                     )
                     migrated += 1
                 except Exception as exc:
-                    log_warning(f"[migrations] Failed to rename config key {old_key} → {new_key}: {exc}")
+                    log_warning(
+                        f"[migrations] Failed to rename config key {old_key} → {new_key}: {exc}"
+                    )
 
             if migrated:
                 try:
                     await conn.commit()
                 except Exception:
                     pass
-                log_info(f"[migrations] Renamed {migrated} SELENIUM_* config key(s) → ZEN_*")
+                log_info(
+                    f"[migrations] Renamed {migrated} SELENIUM_* config key(s) → ZEN_*"
+                )
 
 
 # Interface paths that only ever come from the test suite: the ``fake``
@@ -863,7 +873,9 @@ async def _migrate_ollama_serve_to_openai_api() -> None:
     follow the new name."""
     done = await _rename_interface("ollama_serve", "openai_api")
     if done:
-        log_info("[migrations] Renamed interface ollama_serve -> openai_api in stored paths")
+        log_info(
+            "[migrations] Renamed interface ollama_serve -> openai_api in stored paths"
+        )
 
 
 async def _migrate_matrix_chat_to_matrix() -> None:
@@ -910,8 +922,8 @@ async def _migrate_matrix_chat_to_matrix() -> None:
     log_info("[migrations] Renamed the Matrix trainer entry matrix_chat -> matrix")
 
 
-#: Config keys whose value is the name of an engine (a bare name; a scope value that
-#: carries a model is JSON and is left to the engine heal).
+#: Config keys whose value is the name of an engine (a bare name, or for a scope that
+#: carries a model the JSON ``{"engine": ..., "model": ...}``).
 _ENGINE_NAME_KEYS: tuple[str, ...] = (
     "BASE_CORTEX",
     "GRILLO_CORTEX",
@@ -923,6 +935,55 @@ _ENGINE_NAME_KEYS: tuple[str, ...] = (
     "ACTIVE_IRIS_ENGINE",
     "CORTEX_FALLBACK_ENGINE",
 )
+
+
+async def _rename_engine_in_settings(cur: Any, old: str, new: str) -> None:
+    """Point the settings that name the engine ``old`` at ``new``.
+
+    A bare name is replaced as is. A scope that carries a model is the JSON
+    ``{"engine": ..., "model": ...}``: its engine is replaced and the model is kept."""
+    marks = ", ".join(["%s"] * len(_ENGINE_NAME_KEYS))
+    try:
+        await cur.execute(
+            f"UPDATE config SET value = %s WHERE value = %s AND config_key IN ({marks})",
+            (new, old, *_ENGINE_NAME_KEYS),
+        )
+    except Exception as exc:
+        log_warning(f"[migrations] Cannot rename engine {old}->{new} in config: {exc}")
+    try:
+        await cur.execute(
+            f"SELECT config_key, value FROM config WHERE config_key IN ({marks})",
+            _ENGINE_NAME_KEYS,
+        )
+        rows = await cur.fetchall()
+    except Exception as exc:
+        log_warning(
+            f"[migrations] Cannot read the engine settings to rename {old}: {exc}"
+        )
+        return
+    for row in rows:
+        key, value = (
+            (row["config_key"], row["value"]) if isinstance(row, dict) else row[:2]
+        )
+        text = str(value or "").strip()
+        if not text.startswith("{"):
+            continue
+        try:
+            data = json.loads(text)
+        except ValueError:
+            continue
+        if not isinstance(data, dict) or data.get("engine") != old:
+            continue
+        data["engine"] = new
+        try:
+            await cur.execute(
+                "UPDATE config SET value = %s WHERE config_key = %s",
+                (json.dumps(data), key),
+            )
+        except Exception as exc:
+            log_warning(
+                f"[migrations] Cannot rename engine {old}->{new} in {key}: {exc}"
+            )
 
 
 async def _rename_endpoint(old: str, new: str) -> bool:
@@ -949,14 +1010,7 @@ async def _rename_endpoint(old: str, new: str) -> bool:
             await cur.execute(
                 "UPDATE external_endpoints SET name = %s WHERE name = %s", (new, old)
             )
-            marks = ", ".join(["%s"] * len(_ENGINE_NAME_KEYS))
-            try:
-                await cur.execute(
-                    f"UPDATE config SET value = %s WHERE value = %s AND config_key IN ({marks})",
-                    (new, old, *_ENGINE_NAME_KEYS),
-                )
-            except Exception as exc:
-                log_warning(f"[migrations] Cannot rename engine {old}->{new} in config: {exc}")
+            await _rename_engine_in_settings(cur, old, new)
             try:
                 await conn.commit()
             except Exception:
@@ -964,11 +1018,41 @@ async def _rename_endpoint(old: str, new: str) -> bool:
     return True
 
 
+async def _follow_renamed_endpoint(old: str, new: str) -> None:
+    """Fix the settings still naming ``old`` once the endpoint is called ``new``.
+
+    Does nothing while an endpoint named ``old`` exists or ``new`` does not."""
+    from core.db import _get_db_type, get_conn_ctx
+
+    db_type = _get_db_type()
+    async with get_conn_ctx() as conn:
+        async with conn.cursor() as cur:
+            if not await _table_exists(cur, "external_endpoints", db_type):
+                return
+            await cur.execute(
+                "SELECT name FROM external_endpoints WHERE name IN (%s, %s)", (old, new)
+            )
+            names = {
+                (row["name"] if isinstance(row, dict) else row[0])
+                for row in await cur.fetchall()
+            }
+            if old in names or new not in names:
+                return
+            await _rename_engine_in_settings(cur, old, new)
+            try:
+                await conn.commit()
+            except Exception:
+                pass
+
+
 async def _migrate_selenium_endpoint_name() -> None:
     """The Zen endpoint was once named ``selenium-llm-engine``; the Zen extension looks
     for ``zen-llm-engine``."""
     if await _rename_endpoint("selenium-llm-engine", "zen-llm-engine"):
         log_info("[migrations] Renamed endpoint selenium-llm-engine -> zen-llm-engine")
+    else:
+        # Already renamed by an earlier start that left a JSON scope value behind.
+        await _follow_renamed_endpoint("selenium-llm-engine", "zen-llm-engine")
 
 
 async def _migrate_searxng_url() -> None:
@@ -1023,7 +1107,9 @@ async def _migrate_live_history_paths() -> None:
                     (new, len(old) + 1, len(old), old),
                 )
             except Exception as exc:
-                log_warning(f"[migrations] Could not rename the live history paths: {exc}")
+                log_warning(
+                    f"[migrations] Could not rename the live history paths: {exc}"
+                )
                 return
             changed = getattr(cur, "rowcount", 0) or 0
         if changed:
@@ -1031,7 +1117,9 @@ async def _migrate_live_history_paths() -> None:
                 await conn.commit()
             except Exception:
                 pass
-            log_info(f"[migrations] Live history paths: {old}* -> {new}* ({changed} rows)")
+            log_info(
+                f"[migrations] Live history paths: {old}* -> {new}* ({changed} rows)"
+            )
 
 
 async def _migrate_weather_events() -> None:

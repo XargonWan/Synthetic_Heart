@@ -273,3 +273,89 @@ def test_the_matrix_migration_is_registered() -> None:
     from core.migrations import _STARTUP_MIGRATIONS
 
     assert "migrate_matrix_chat_to_matrix" in dict(_STARTUP_MIGRATIONS)
+
+
+class _ScopeCursor(_EndpointCursor):
+    """Adds the ``config`` rows that carry a scope value."""
+
+    config_rows: list[tuple[str, str]] = []
+
+    async def execute(self, sql: str, params: Any = None) -> None:
+        await super().execute(sql, params)
+        if self._sql.startswith("SELECT config_key, value FROM config"):
+            self._rows = list(self.config_rows)
+
+
+def _patch_scopes(
+    monkeypatch: pytest.MonkeyPatch, names: set[str], config_rows: list[tuple[str, str]]
+):
+    import core.db as core_db
+
+    log: list[tuple[str, tuple[Any, ...]]] = []
+
+    class Cursor(_ScopeCursor):
+        pass
+
+    Cursor.config_rows = config_rows
+
+    class Conn(_Conn):
+        def cursor(self) -> _Cursor:
+            return Cursor(self.log, self.missing, names)
+
+    conn = Conn(log, set())
+
+    @asynccontextmanager
+    async def ctx():
+        yield conn
+
+    monkeypatch.setattr(core_db, "get_conn_ctx", ctx)
+    monkeypatch.setattr(core_db, "_get_db_type", lambda: "postgres")
+    return log
+
+
+_JSON_SCOPE = [
+    ("BASE_CORTEX", '{"engine": "selenium-llm-engine", "model": "gemini"}'),
+    ("GRILLO_CORTEX", '{"engine": "gemini_api", "model": "flash"}'),
+    ("TRAINER_CORTEX", "selenium-llm-engine"),
+    ("AGENT_CORTEX", "{not json"),
+]
+
+
+def _scope_updates(log: list[tuple[str, tuple[Any, ...]]]) -> list[tuple[str, ...]]:
+    return [
+        p for s, p in log if s == "UPDATE config SET value = %s WHERE config_key = %s"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_scope_with_a_model_follows_the_renamed_endpoint(monkeypatch) -> None:
+    from core.migrations import _rename_endpoint
+
+    log = _patch_scopes(monkeypatch, {"selenium-llm-engine"}, _JSON_SCOPE)
+    assert await _rename_endpoint("selenium-llm-engine", "zen-llm-engine") is True
+    assert _scope_updates(log) == [
+        ('{"engine": "zen-llm-engine", "model": "gemini"}', "BASE_CORTEX")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_scope_left_behind_by_an_earlier_rename_is_fixed(monkeypatch) -> None:
+    from core.migrations import _migrate_selenium_endpoint_name
+
+    log = _patch_scopes(monkeypatch, {"zen-llm-engine"}, _JSON_SCOPE)
+    await _migrate_selenium_endpoint_name()
+    assert _scope_updates(log) == [
+        ('{"engine": "zen-llm-engine", "model": "gemini"}', "BASE_CORTEX")
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("names", [set(), {"selenium-llm-engine", "zen-llm-engine"}])
+async def test_a_scope_is_left_alone_when_the_old_endpoint_is_still_there_or_none_exists(
+    monkeypatch, names: set[str]
+) -> None:
+    from core.migrations import _migrate_selenium_endpoint_name
+
+    log = _patch_scopes(monkeypatch, names, _JSON_SCOPE)
+    await _migrate_selenium_endpoint_name()
+    assert not any(s.startswith("UPDATE") for s, _ in log)
