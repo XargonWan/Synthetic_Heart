@@ -90,7 +90,9 @@ MAX_FIELDS = 12
 _FIELD_TYPES = {"string": str, "integer": int, "boolean": bool}
 
 _ID_RE = re.compile(r"[a-z][a-z0-9_]*")
-_USERNAME_RE = re.compile(r"[A-Za-z0-9_.@-]*")
+#: A bot's name as its platform shows it: spaces, symbols and any script are fine (a Discord
+#: bot may be "Rekku Synth"), control characters are not.
+_USERNAME_RE = re.compile(r"[^\x00-\x1f\x7f]*")
 MAX_TEXT = 20_000
 MAX_NAME = 200
 SEND_TIMEOUT = 30.0

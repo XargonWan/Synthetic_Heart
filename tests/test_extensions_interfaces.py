@@ -228,8 +228,18 @@ class TestRegistration:
             "interfaces.register",
             interface_id="chat",
             display_name="x",
-            bot_username="bad name!",
+            bot_username="bad\nname",
         )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("name", ["Rekku Synth", "レック", "bot!", "rei.synth_01"])
+    async def test_a_bot_name_may_have_spaces_symbols_and_any_script(
+        self, rig: Rig, name: str
+    ) -> None:
+        client = await rig.connect()
+        result = await register(client, bot_username=name, bot_id="42")
+        assert result["registered"] == "chat"
+        assert rig.host.interfaces["chat"].spec.bot_username == name
 
     @pytest.mark.asyncio
     async def test_unregister(self, rig: Rig) -> None:
