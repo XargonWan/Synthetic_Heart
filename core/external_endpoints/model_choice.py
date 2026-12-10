@@ -64,16 +64,24 @@ def configured_preferences() -> str:
 
 
 def select_default_model(
-    models: Iterable[Any], raw_preferences: str | None = None
+    models: Iterable[Any],
+    raw_preferences: str | None = None,
+    pinned_model: str | None = None,
 ) -> str | None:
     """Return the model to start an endpoint on, or ``None`` for an empty list.
 
-    A preferred match wins; otherwise the endpoint's first model is used, which is
-    what the auto-selection did before preferences existed.
+    A pinned model set by a provider preset (``extra_config.pinned_model``)
+    wins when the endpoint's own listing contains that exact id — never an id
+    invented locally, so a pinned model that has disappeared cannot silently
+    redirect a turn to an aggregate alias.  Otherwise a preferred match wins,
+    and with no match the endpoint's first model is used.
     """
     identifiers = [model_id(model) for model in models]
     if not identifiers:
         return None
+    pin = str(pinned_model or "").strip()
+    if pin and pin in identifiers:
+        return pin
     if raw_preferences is None:
         raw_preferences = configured_preferences()
     return (

@@ -118,15 +118,54 @@ def _headers(endpoint: ExternalEndpoint) -> dict[str, str]:
     return {str(k): str(v) for k, v in raw.items() if k and v is not None}
 
 
-def _openai_adapter(endpoint: ExternalEndpoint, api_key: str) -> Any:
+def _openai_compat_endpoint_adapter(
+    endpoint: ExternalEndpoint, api_key: str, default_timeout: float
+) -> Any:
+    """OpenAI-compatible adapter, or the Chutes E2E wrapper when enabled."""
     from core.external_endpoints.adapters.openai_compat import OpenAICompatAdapter
-
-    return OpenAICompatAdapter(
-        base_url=_need_base_url(endpoint),
-        api_key=api_key,
-        timeout=_timeout(endpoint),
-        headers=_headers(endpoint),
+    from core.external_endpoints.chutes_e2ee import (
+        e2ee_enabled,
+        is_chutes_endpoint,
+        pinned_model,
+        validate_endpoint_config,
     )
+
+    base_url = _need_base_url(endpoint)
+    extra = endpoint.extra_config or {}
+    is_chutes = is_chutes_endpoint(
+        base_url, name=endpoint.name, extra_config=extra
+    )
+    if is_chutes:
+        validate_endpoint_config(
+            base_url=base_url,
+            extra_config=extra,
+            models_metadata=endpoint.models_metadata,
+        )
+        if e2ee_enabled(extra):
+            # Opt-in E2E: every prompt-carrying path uses the encrypted
+            # transport from chutes-e2ee (see ChutesE2EEAdapter).
+            from core.external_endpoints.adapters.chutes_e2ee_adapter import (
+                ChutesE2EEAdapter,
+            )
+
+            return ChutesE2EEAdapter(
+                base_url=base_url,
+                api_key=api_key,
+                timeout=_timeout(endpoint, default_timeout),
+                models_metadata=endpoint.models_metadata,
+                pinned_model=pinned_model(extra),
+            )
+    return OpenAICompatAdapter(
+        base_url=base_url,
+        api_key=api_key,
+        timeout=_timeout(endpoint, default_timeout),
+        headers=_headers(endpoint),
+        provider_tag="chutes" if is_chutes else "openai_compat",
+    )
+
+
+def _openai_adapter(endpoint: ExternalEndpoint, api_key: str) -> Any:
+    return _openai_compat_endpoint_adapter(endpoint, api_key, 300.0)
 
 
 def _gemini_adapter(endpoint: ExternalEndpoint, api_key: str) -> Any:
@@ -155,14 +194,7 @@ def _custom_adapter(endpoint: ExternalEndpoint, api_key: str) -> Any:
             extra_config=endpoint.extra_config,
         )
     # Without a special mode a custom endpoint speaks the OpenAI-compatible dialect.
-    from core.external_endpoints.adapters.openai_compat import OpenAICompatAdapter
-
-    return OpenAICompatAdapter(
-        base_url=_need_base_url(endpoint),
-        api_key=api_key,
-        timeout=_timeout(endpoint, 60.0),
-        headers=_headers(endpoint),
-    )
+    return _openai_compat_endpoint_adapter(endpoint, api_key, 60.0)
 
 
 for _protocol, _factory in (
@@ -268,7 +300,10 @@ async def probe_endpoint(endpoint: ExternalEndpoint, api_key: str = "") -> Probe
     # used instead of an arbitrary first-in-list model that may be rate-limited.
     from core.external_endpoints.model_choice import select_default_model
 
-    ping_model = endpoint.default_model or select_default_model(model_infos)
+    ping_model = endpoint.default_model or select_default_model(
+        model_infos,
+        pinned_model=(endpoint.extra_config or {}).get("pinned_model"),
+    )
     ping_task = asyncio.create_task(
         adapter.ping_test(model=ping_model or None, models=model_infos)
     )
