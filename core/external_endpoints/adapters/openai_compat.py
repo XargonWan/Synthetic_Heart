@@ -257,6 +257,22 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
             or label.startswith("venice")
         )
 
+    def _is_chutes_endpoint(self) -> bool:
+        """Return whether this adapter targets the Chutes inference gateway.
+
+        ``probe.get_adapter_for_endpoint`` sets ``provider_tag`` to ``chutes``
+        (plain) or ``chutes_e2ee``; the host is a fallback for hand-built
+        adapters. Chutes needs the vLLM-style ``chat_template_kwargs`` thinking
+        switch, unlike Venice's nested envelope.
+        """
+        if str(getattr(self, "_provider_tag", "") or "").lower().startswith("chutes"):
+            return True
+        try:
+            host = (urlparse(self._base_url).hostname or "").lower()
+        except Exception:
+            host = ""
+        return host == "llm.chutes.ai" or host.endswith(".chutes.ai")
+
     def _resolve_disable_thinking(
         self, kwargs: dict[str, Any], extra_body: dict[str, Any] | None = None
     ) -> bool:
@@ -312,10 +328,24 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
             # not a portable OpenAI-compatible extension.  Drop it for other
             # providers rather than turning a default-off setting into a 400.
             body.pop("venice_parameters", None)
-            # Preserve explicit opt-in for providers that use the common
-            # OpenAI-compatible extension, while keeping the default request
-            # free of an unknown provider-specific key.
-            if enabled is True:
+            if self._is_chutes_endpoint():
+                # Chutes reasoning chutes (GLM, Qwen, DeepSeek, Kimi, ...)
+                # default thinking ON. The provider-facing switch is vLLM's
+                # chat_template_kwargs, not a top-level key: GLM/Qwen templates
+                # read `enable_thinking`, Kimi/MiMo/DeepSeek templates read
+                # `thinking`, and the Chutes gateway normalizes the two. Send
+                # both, but never override a value the endpoint configured.
+                # This travels inside the encrypted payload under E2E too.
+                template_kwargs = body.get("chat_template_kwargs")
+                if not isinstance(template_kwargs, dict):
+                    template_kwargs = {}
+                template_kwargs.setdefault("enable_thinking", not disabled)
+                template_kwargs.setdefault("thinking", not disabled)
+                body["chat_template_kwargs"] = template_kwargs
+            elif enabled is True:
+                # Preserve explicit opt-in for providers that use the common
+                # OpenAI-compatible extension, while keeping the default
+                # request free of an unknown provider-specific key.
                 body["enable_thinking"] = True
         return disabled
 

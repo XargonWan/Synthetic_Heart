@@ -174,6 +174,17 @@ cache discount is visible in the cortex-API log and Langfuse (labelled
 prefixes, so the hit rate may fall. Published rates per 1M tokens: input
 $0.25, cached input $0.025, output $1.07.
 
+Thinking is off by default. Chutes reasoning chutes (GLM, Qwen, DeepSeek,
+Kimi) default their thinking mode ON, so the adapter sends ``chat_template_kwargs``
+with both ``enable_thinking`` and ``thinking`` set from SyntH's
+``enable_thinking`` setting (off unless opted in). The two spellings are
+normalized by the gateway; an explicit ``chat_template_kwargs`` in the
+endpoint's extra config wins. This is inside the encrypted payload under E2E
+as well. Langfuse logs the raw response body, which includes a separate
+``reasoning`` field for reasoning-capable models; the assistant content is
+extracted from ``content``, so a visible ``reasoning`` field in a trace is not
+proof the thinking switch failed.
+
 Probe status
 ------------
 

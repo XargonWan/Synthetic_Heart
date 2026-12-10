@@ -386,6 +386,27 @@ async def test_e2ee_capability_probe_never_uses_plaintext_http(monkeypatch) -> N
 
 
 @pytest.mark.asyncio
+async def test_e2ee_chat_payload_carries_the_thinking_switch() -> None:
+    """The E2E payload must still disable thinking after encryption."""
+    adapter = ChutesE2EEAdapter(
+        base_url=chutes_e2ee.DEFAULT_BASE_URL,
+        api_key=FAKE_KEY,
+        models_metadata=TEE_METADATA,
+        pinned_model=chutes_e2ee.PINNED_MODEL,
+    )
+    fake = FakeSDKClient()
+    adapter._client = fake
+    await adapter.chat_completion(
+        [{"role": "user", "content": "hi"}], model=chutes_e2ee.PINNED_MODEL
+    )
+    body = fake.calls[0].get("extra_body") or {}
+    assert body["chat_template_kwargs"] == {
+        "enable_thinking": False,
+        "thinking": False,
+    }
+
+
+@pytest.mark.asyncio
 async def test_e2ee_ping_goes_through_the_sdk_not_plaintext_http() -> None:
     adapter = ChutesE2EEAdapter(
         base_url=chutes_e2ee.DEFAULT_BASE_URL,
@@ -475,6 +496,31 @@ def test_pinned_model_wins_over_preferences_only_when_listed() -> None:
     assert select_default_model(["other/model"], "", chutes_e2ee.PINNED_MODEL) == (
         "other/model"
     )
+
+
+def test_chutes_thinking_switch_uses_chat_template_kwargs() -> None:
+    """Chutes reasoning chutes default thinking ON; SyntH's off switch must
+    actually reach the gateway as vLLM-style chat_template_kwargs."""
+    plain = OpenAICompatAdapter(
+        base_url=chutes_e2ee.DEFAULT_BASE_URL, api_key=FAKE_KEY, provider_tag="chutes"
+    )
+    body: dict[str, Any] = {}
+    assert plain._resolve_disable_thinking({}, body) is True
+    assert body == {
+        "chat_template_kwargs": {"enable_thinking": False, "thinking": False}
+    }
+
+    enabled_body: dict[str, Any] = {}
+    assert plain._resolve_disable_thinking({"enable_thinking": True}, enabled_body) is False
+    assert enabled_body == {
+        "chat_template_kwargs": {"enable_thinking": True, "thinking": True}
+    }
+
+    # An explicit template value from extra_config is never overridden.
+    explicit: dict[str, Any] = {"chat_template_kwargs": {"enable_thinking": True}}
+    plain._resolve_disable_thinking({}, explicit)
+    assert explicit["chat_template_kwargs"]["enable_thinking"] is True
+    assert explicit["chat_template_kwargs"]["thinking"] is False
 
 
 def test_toggle_accepts_boolean_and_string_values() -> None:
