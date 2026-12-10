@@ -253,6 +253,36 @@ def test_wizard_payload_activates_the_encrypted_adapter(monkeypatch) -> None:
     assert adapter._pinned_model == chutes_e2ee.PINNED_MODEL
 
 
+def test_e2ee_api_base_override_reaches_the_adapter(monkeypatch) -> None:
+    monkeypatch.setattr(chutes_e2ee, "e2ee_transport_available", lambda: True)
+    adapter = get_adapter_for_endpoint(
+        _endpoint(
+            extra_config={
+                "provider_id": "chutes",
+                "pinned_model": chutes_e2ee.PINNED_MODEL,
+                "chutes_e2ee": True,
+                "chutes_e2ee_api_base": "https://api.chutes.ai",
+            },
+            models_metadata=TEE_METADATA,
+        ),
+        api_key=FAKE_KEY,
+    )
+    assert isinstance(adapter, ChutesE2EEAdapter)
+    assert adapter._e2ee_api_base == "https://api.chutes.ai"
+
+    built: list[dict[str, Any]] = []
+
+    class FakeTransport:
+        def __init__(self, api_key: str, api_base: str | None = None) -> None:
+            built.append({"api_key": api_key, "api_base": api_base})
+
+    fake_module = types.ModuleType("chutes_e2ee")
+    fake_module.AsyncChutesE2EETransport = FakeTransport
+    monkeypatch.setitem(sys.modules, "chutes_e2ee", fake_module)
+    chutes_e2ee.build_async_e2ee_transport(FAKE_KEY, api_base="https://api.chutes.ai")
+    assert built == [{"api_key": FAKE_KEY, "api_base": "https://api.chutes.ai"}]
+
+
 def test_research_proxy_is_refused() -> None:
     with pytest.raises(ValueError, match="research"):
         get_adapter_for_endpoint(

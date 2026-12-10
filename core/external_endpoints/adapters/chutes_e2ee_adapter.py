@@ -51,11 +51,13 @@ class ChutesE2EEAdapter(OpenAICompatAdapter):
         *,
         models_metadata: list[dict[str, Any]] | None = None,
         pinned_model: str | None = None,
+        e2ee_api_base: str | None = None,
     ) -> None:
         super().__init__(base_url=base_url, api_key=api_key, timeout=timeout)
         self._provider_tag = "chutes_e2ee"
         self._models_metadata = list(models_metadata or [])
         self._pinned_model = pinned_model
+        self._e2ee_api_base = e2ee_api_base
 
     # ------------------------------------------------------------------
     # Encrypted HTTP client
@@ -68,7 +70,9 @@ class ChutesE2EEAdapter(OpenAICompatAdapter):
             except ImportError as exc:  # pragma: no cover - base dependency
                 raise RuntimeError("[chutes_e2ee] The 'openai' package is required.") from exc
 
-            transport = chutes_e2ee.build_async_e2ee_transport(self._api_key)
+            transport = chutes_e2ee.build_async_e2ee_transport(
+                self._api_key, api_base=self._e2ee_api_base
+            )
             http_client = httpx.AsyncClient(
                 transport=transport,
                 timeout=httpx.Timeout(self._timeout or 300.0),

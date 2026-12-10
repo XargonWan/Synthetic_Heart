@@ -55,9 +55,11 @@ RATES_PER_MILLION = {
     "output": 1.07,
 }
 
-_OPTIONAL_PACKAGE_HINT = (
-    "Chutes E2E needs the optional 'chutes-e2ee' package in this instance's "
-    "venv (e.g. .venv/Scripts/python.exe -m pip install chutes-e2ee). "
+_PACKAGE_HINT = (
+    "Chutes E2E could not load its 'chutes-e2ee' transport. It is a declared "
+    "project dependency installed by `uv run` / `uv sync`; run `uv sync --frozen` "
+    "to repair the venv. chutes-e2ee 0.1.0 requires pqcrypto<1 (0.4.0): "
+    "pqcrypto 1.0.0 removed the pqcrypto.kem.ml_kem_768 API it imports. "
     "Turn off the end-to-end encryption toggle to use the plain path."
 )
 
@@ -188,16 +190,22 @@ def validate_e2ee_model(
 
 
 def e2ee_transport_available() -> bool:
-    """Return whether the optional ``chutes-e2ee`` package is importable."""
-    import importlib.util
+    """Return whether the ``chutes-e2ee`` transport really imports.
+
+    A bare ``find_spec`` is not enough: the module can be present while a
+    transitive dependency (pqcrypto, its compiled .pyd) is broken or missing.
+    An actual import is the same check ``build_async_e2ee_transport`` makes.
+    """
+    import importlib
 
     try:
-        return importlib.util.find_spec("chutes_e2ee") is not None
-    except (ImportError, ValueError):
+        importlib.import_module("chutes_e2ee")
+        return True
+    except Exception:
         return False
 
 
-def build_async_e2ee_transport(api_key: str) -> Any:
+def build_async_e2ee_transport(api_key: str, api_base: str | None = None) -> Any:
     """Build the official async httpx transport for ``/e2e/invoke``.
 
     ``AsyncChutesE2EETransport`` rewrites chat requests to ``POST /e2e/invoke``
@@ -207,11 +215,20 @@ def build_async_e2ee_transport(api_key: str) -> Any:
     ``GET https://api.chutes.ai/chutes/<chute_id>/evidence?nonce=<64 hex chars>``
     with Bearer auth and DCAP validation; parsed evidence is not a passed
     verification.
+
+    ``api_base`` overrides the package's discovery base (0.1.0 defaults to
+    ``https://api.chutes.dev``). An endpoint can set
+    ``extra_config.chutes_e2ee_api_base`` if its network reaches a different
+    management host; discovery calls ``<api_base>/v1/models`` and
+    ``<api_base>/e2e/instances/<chute_id>``, and invocations go to
+    ``<api_base>/e2e/invoke``.
     """
     try:
         from chutes_e2ee import AsyncChutesE2EETransport
     except ImportError as exc:
-        raise RuntimeError(_OPTIONAL_PACKAGE_HINT) from exc
+        raise RuntimeError(_PACKAGE_HINT) from exc
+    if api_base:
+        return AsyncChutesE2EETransport(api_key=api_key, api_base=api_base)
     return AsyncChutesE2EETransport(api_key=api_key)
 
 
@@ -242,7 +259,7 @@ def validate_endpoint_config(
     if not e2ee_enabled(extra):
         return
     if require_package and not e2ee_transport_available():
-        raise ValueError(_OPTIONAL_PACKAGE_HINT)
+        raise ValueError(_PACKAGE_HINT)
     # Only enforce the TEE declaration once a model listing has been probed.
     # On the very first probe there is no metadata yet; that probe supplies it.
     if pin and tee_model_ids(models_metadata):

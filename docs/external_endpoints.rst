@@ -126,13 +126,22 @@ endpoint's ``extra_config``:
   default). The same toggle also appears in the structured *Engine
   Configuration* editor for endpoints created from this preset. When on, every
   prompt-carrying path (chat, streaming, vision description and the probe ping)
-  goes through ``AsyncChutesE2EETransport`` from the optional ``chutes-e2ee``
-  package, which rewrites requests to ``POST /e2e/invoke`` and decrypts
-  responses. Install it into the instance's venv first::
+  goes through ``AsyncChutesE2EETransport`` from the ``chutes-e2ee`` package,
+  which rewrites requests to ``POST /e2e/invoke`` and decrypts
+  responses. ``chutes-e2ee`` and its compatible ``pqcrypto<1`` are declared in
+  ``pyproject.toml`` and locked in ``uv.lock``, so ``uv run`` / ``uv sync``
+  install them on every launch; there is no manual pip step (this venv has no
+  pip). If the venv ever needs repair, ``uv sync --frozen`` does it.
 
-      .venv/Scripts/python.exe -m pip install chutes-e2ee
+  ``chutes-e2ee`` 0.1.0 defaults its discovery base to
+  ``https://api.chutes.dev``; from this host that name answers with a
+  certificate/principal mismatch. If E2E discovery fails against it, set
+  ``extra_config.chutes_e2ee_api_base`` on the endpoint to the management base
+  that works for your account (discovery reads ``<api_base>/v1/models`` and
+  ``<api_base>/e2e/instances/<chute_id>``, invocations go to
+  ``<api_base>/e2e/invoke``). Confirm with a real key before relying on E2E.
 
-  Without the package the probe reports a readable failure instead of silently
+  Without the transport the probe reports a readable failure instead of silently
   falling back to plaintext. Capability probing reads the declared model
   metadata only (no raw-HTTP image/TTS/STT probes), and the ping uses the
   encrypted client. E2E costs the same per token as the plain path.
