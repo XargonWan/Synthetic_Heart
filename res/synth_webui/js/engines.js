@@ -654,23 +654,29 @@
 
     // Render provider-specific fields (preset.extra_fields) into step 2.
     // `values` overrides each field's default (used when editing an endpoint).
+    // Supported types: "text", "select", "toggle" (a real boolean checkbox,
+    // used by the Chutes E2E encryption capability).
     function renderExtraFields(fields, values) {
         const container = document.getElementById('ext-ep-extra-fields');
         if (!container) return;
         container.innerHTML = '';
         _activeExtraFields = Array.isArray(fields) ? fields : [];
         for (const spec of _activeExtraFields) {
+            const isToggle = spec.type === 'toggle';
             const row = document.createElement('div');
-            row.style.cssText = 'margin-bottom:14px;';
+            row.style.cssText = isToggle
+                ? 'margin-bottom:14px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;'
+                : 'margin-bottom:14px;';
 
             const label = document.createElement('label');
-            label.style.cssText = 'display:block; margin-bottom:4px; font-weight:600;';
+            label.style.cssText = isToggle
+                ? 'margin-bottom:0; font-weight:600; cursor:pointer;'
+                : 'display:block; margin-bottom:4px; font-weight:600;';
             label.textContent = spec.label || spec.key;
-            row.appendChild(label);
 
             const value = (values && values[spec.key] !== undefined && values[spec.key] !== null)
-                ? String(values[spec.key])
-                : String(spec.default ?? '');
+                ? values[spec.key]
+                : (spec.default ?? '');
 
             let input;
             if (spec.type === 'select') {
@@ -681,21 +687,37 @@
                     o.textContent = typeof opt === 'object' ? (opt.label || opt.value) : String(opt);
                     input.appendChild(o);
                 }
-                input.value = value;
+                input.value = String(value);
+            } else if (isToggle) {
+                input = document.createElement('input');
+                input.type = 'checkbox';
+                input.checked = value === true || String(value).toLowerCase() === 'true' || value === 1 || value === '1';
+                input.style.cssText = 'width:auto; accent-color:var(--primary,#7b61ff);';
             } else {
                 input = document.createElement('input');
                 input.type = 'text';
                 input.autocomplete = 'off';
                 input.placeholder = spec.placeholder || '';
-                input.value = value;
+                input.value = String(value);
             }
             input.id = `ext-ep-extra-${spec.key}`;
-            input.style.cssText = 'width:100%; padding:9px 12px; background:var(--background); color:var(--text); border:1px solid var(--primary); border-radius:8px; box-sizing:border-box;';
-            row.appendChild(input);
+            if (!isToggle) {
+                input.style.cssText = 'width:100%; padding:9px 12px; background:var(--background); color:var(--text); border:1px solid var(--primary); border-radius:8px; box-sizing:border-box;';
+            }
+            if (isToggle) {
+                label.setAttribute('for', input.id);
+                row.appendChild(input);
+                row.appendChild(label);
+            } else {
+                row.appendChild(label);
+                row.appendChild(input);
+            }
 
             if (spec.hint) {
                 const hint = document.createElement('div');
-                hint.style.cssText = 'margin-top:5px; font-size:0.8rem; color:var(--muted);';
+                hint.style.cssText = isToggle
+                    ? 'flex-basis:100%; margin-top:2px; font-size:0.8rem; color:var(--muted);'
+                    : 'margin-top:5px; font-size:0.8rem; color:var(--muted);';
                 hint.textContent = spec.hint;
                 row.appendChild(hint);
             }
@@ -703,12 +725,13 @@
         }
     }
 
-    // Collect the current values of the rendered extra fields.
+    // Collect the current values of the rendered extra fields. Toggles are
+    // booleans so the backend's e2ee_enabled() check sees a real bool.
     function collectExtraFields() {
         const out = {};
         for (const spec of _activeExtraFields) {
             const el = document.getElementById(`ext-ep-extra-${spec.key}`);
-            if (el) out[spec.key] = el.value;
+            if (el) out[spec.key] = spec.type === 'toggle' ? !!el.checked : el.value;
         }
         return out;
     }

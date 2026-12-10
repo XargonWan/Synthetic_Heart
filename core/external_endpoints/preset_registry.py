@@ -46,8 +46,9 @@ _DEFAULTS: dict[str, Any] = {
     # the dedicated "TTS Endpoints" section below the divider.
     "category": "llm",
     # Provider-specific form fields rendered in step 2 of the add wizard.
-    # Each entry: {key, label, type: "text"|"select", options, default,
-    # placeholder, hint}. Values are persisted into the endpoint extra_config.
+    # Each entry: {key, label, type: "text"|"select"|"toggle", options, default,
+    # placeholder, hint}. "toggle" renders a checkbox and stores a real boolean.
+    # Values are persisted into the endpoint extra_config.
     "extra_fields": [],
     "sort_order": 500,
 }

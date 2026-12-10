@@ -1,0 +1,37 @@
+{
+  "provider_id": "chutes",
+  "display_name": "Chutes (TEE)",
+  "description": "Direct Chutes account: uncensored TEE inference with vision, tools and JSON mode (llm.chutes.ai)",
+  "icon": "chutes",
+  "protocol": "openai",
+  "base_url": "https://llm.chutes.ai/v1",
+  "base_url_locked": true,
+  "requires_api_key": true,
+  "api_key_placeholder": "cpk_…",
+  "api_key_hint": "Create a cpk_ key at https://chutes.ai and paste it here. Never use the research-data-opt-in-proxy: it records prompts and responses.",
+  "default_capabilities": { "cortex": true, "vox": false, "auris": false, "live": false, "vision": true },
+  "suggested_name": "Chutes",
+  "suggested_label": "Chutes (TEE)",
+  "extra_config": {
+    "pinned_model": "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
+    "chutes_e2ee": false
+  },
+  "extra_fields": [
+    {
+      "key": "chutes_e2ee",
+      "label": "End-to-end encryption (E2EE)",
+      "type": "toggle",
+      "default": false,
+      "hint": "Opt-in: encrypts every prompt and response client-side via /e2e/invoke (needs the optional chutes-e2ee package in the venv). Only works for models with confidential_compute=true."
+    },
+    {
+      "key": "pinned_model",
+      "label": "Pinned model",
+      "type": "text",
+      "default": "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
+      "placeholder": "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
+      "hint": "Exact model id. Never use default, default:latency or a comma-separated failover alias; only ids whose confidential_compute is true may serve E2E."
+    }
+  ],
+  "sort_order": 110
+}
