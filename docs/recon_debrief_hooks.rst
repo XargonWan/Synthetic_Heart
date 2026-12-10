@@ -91,14 +91,19 @@ typing). It never changes actual TTS/STT enablement. Current location/posture
 belongs in the tracked scene, not in that standing note.
 
 Configuration: ``SCENE_CONTEXT_ENABLED``,
-``SCENE_CONTEXT_MAX_AGE_SECONDS`` (default 21600, per field) and
-``SCENE_CONTEXT_POSTFLIGHT_ENABLED``. The master and postflight switches both
-default to False: tracking and the additional postflight model request require
-explicit opt-in. Both are visible boolean controls under Scene Context in the
-WebUI Control Deck; disabling the master skips all scene work. Existing saved
-choices are preserved. State persists in the plugin-local
-``data/scene_context.sqlite3``, not the deployment database; include it in file
-backups if required. See ``plugins/scene_context/guide.md`` for the full contract.
+``SCENE_CONTEXT_MAX_AGE_SECONDS`` (default 21600, per field),
+``SCENE_CONTEXT_POSTFLIGHT_ENABLED`` and
+``SCENE_CONTEXT_POSTFLIGHT_TIMEOUT_SECONDS`` (default 10). The master and
+postflight switches both default to False: tracking and the additional
+postflight model request require explicit opt-in. Both are visible boolean
+controls under Scene Context in the WebUI Control Deck; disabling the master
+skips all scene work. The timeout is a visible number control there too: the
+postflight call is best-effort, and its expiry is recorded as a 499
+"request cancelled" trace without failing the reply, so raise it on slow or
+encrypted endpoints. Existing saved choices are preserved. State persists in the
+plugin-local ``data/scene_context.sqlite3``, not the deployment database;
+include it in file backups if required. See
+``plugins/scene_context/guide.md`` for the full contract.
 
 Debrief situational notes
 -------------------------

@@ -120,9 +120,56 @@ async def test_postflight_uses_turn_scope_and_never_loads_an_engine(monkeypatch)
         return "trainer-engine", None
 
     class Engine:
+        def __init__(self):
+            self.kwargs: dict = {}
+
         async def generate_response(self, messages, **kwargs):
+            self.kwargs = kwargs
             return '{"changes":[]}'
 
+    engine = Engine()
+    monkeypatch.setattr(config, "get_active_cortex_scope", active)
+    monkeypatch.setattr(
+        registry,
+        "get_cortex_registry",
+        lambda: SimpleNamespace(get_engine=lambda name: engine),
+    )
+    plugin = SceneContextPlugin()
+    assert await plugin._extract_postflight([], context={"is_trainer": True}) == {
+        "changes": []
+    }
+    assert scopes == ["trainer"]
+    # The dashboard-exposed postflight budget (default 10 s) reaches both the
+    # engine call and the outer wait_for.
+    assert engine.kwargs["timeout"] == 10.0
+
+
+@pytest.mark.asyncio
+async def test_postflight_timeout_honours_the_dashboard_setting(monkeypatch):
+    import core.config as config
+    import core.cortex_registry as registry
+    from core.config_manager import config_registry
+
+    seen = {}
+
+    async def active(scope=None):
+        return "trainer-engine", None
+
+    class Engine:
+        async def generate_response(self, messages, **kwargs):
+            seen.update(kwargs)
+            return '{"changes":[]}'
+
+    original = config_registry.get_value
+    monkeypatch.setattr(
+        config_registry,
+        "get_value",
+        lambda key, default=None, **kw: (
+            17
+            if key == "SCENE_CONTEXT_POSTFLIGHT_TIMEOUT_SECONDS"
+            else original(key, default, **kw)
+        ),
+    )
     monkeypatch.setattr(config, "get_active_cortex_scope", active)
     monkeypatch.setattr(
         registry,
@@ -133,7 +180,7 @@ async def test_postflight_uses_turn_scope_and_never_loads_an_engine(monkeypatch)
     assert await plugin._extract_postflight([], context={"is_trainer": True}) == {
         "changes": []
     }
-    assert scopes == ["trainer"]
+    assert seen["timeout"] == 17.0
 
 
 @pytest.mark.asyncio

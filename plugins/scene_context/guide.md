@@ -79,12 +79,16 @@ hardcoded project default. `SCENE_NOTE` is independent of this plugin.
   separate opt-in, default `False`. Enable only when the additional postflight
   model request/cost is wanted. Master tracking must also be enabled. Leaving
   this off retains human-only preflight updates when the master is on.
+- `SCENE_CONTEXT_POSTFLIGHT_TIMEOUT_SECONDS`: budget for that request, default
+  `10`. The call is best-effort; on expiry it is cancelled and logged as a 499
+  "request cancelled" cortex-API trace without failing the reply. Raise it on
+  slow or encrypted endpoints.
 
-Both switches are ordinary, non-advanced boolean controls in WebUI Dashboard /
-Control Deck under **Scene Context**, and in the Current Scene plugin's settings.
-The plugin itself can also be powered off from its component card. Switches
-take effect on the next hook without a restart. The standing `SCENE_NOTE` is
-independent and does not add an extraction request.
+Both switches and the timeout are ordinary, non-advanced controls in WebUI
+Dashboard / Control Deck under **Scene Context**, and in the Current Scene
+plugin's settings. The plugin itself can also be powered off from its component
+card. Settings take effect on the next hook without a restart. The standing
+`SCENE_NOTE` is independent and does not add an extraction request.
 
 No-change extraction results avoid rewriting scene state; they do not eliminate
 the model request that determines there was no change. Fresh deployments are

@@ -41,6 +41,13 @@ for key, default, value_type, label, description in (
         "Track own movements (extra LLM call)",
         "Separate opt-in: make an additional paid model call after new delivered replies to track Synth's enacted movements. Requires Current Scene enabled. Off by default.",
     ),
+    (
+        "SCENE_CONTEXT_POSTFLIGHT_TIMEOUT_SECONDS",
+        10,
+        int,
+        "Postflight timeout (s)",
+        "Budget for the extra scene-tracking model call. The call is best-effort: on expiry it is cancelled and the reply is unaffected. Raise it on slow or encrypted endpoints where a 5 s budget kept expiring.",
+    ),
 ):
     register_exposed_var(
         key,
@@ -300,14 +307,20 @@ class SceneContextPlugin(PluginBase):
         if engine is None:
             return {}
         parameters = inspect.signature(engine.generate_response).parameters
-        options = {"timeout": 5, "max_tokens": 512}
+        timeout_seconds = float(
+            config_registry.get_value(
+                "SCENE_CONTEXT_POSTFLIGHT_TIMEOUT_SECONDS", 10
+            )
+        )
+        options = {"timeout": timeout_seconds, "max_tokens": 512}
         if not any(
             p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values()
         ):
             options = {k: v for k, v in options.items() if k in parameters}
         with scope_model_override(engine, model):
             response = await asyncio.wait_for(
-                engine.generate_response(messages, **options), timeout=5
+                engine.generate_response(messages, **options),
+                timeout=timeout_seconds,
             )
         return extract_json_from_text(response, return_metadata=False)
 
