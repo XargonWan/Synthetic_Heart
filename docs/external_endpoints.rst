@@ -133,7 +133,9 @@ endpoint's ``extra_config``:
       .venv/Scripts/python.exe -m pip install chutes-e2ee
 
   Without the package the probe reports a readable failure instead of silently
-  falling back to plaintext. E2E costs the same per token as the plain path.
+  falling back to plaintext. Capability probing reads the declared model
+  metadata only (no raw-HTTP image/TTS/STT probes), and the ping uses the
+  encrypted client. E2E costs the same per token as the plain path.
 - **Pinned model** — ``pinned_model``. The endpoint starts on this exact id when
   it appears in the probe's ``GET /v1/models`` result, instead of the generic
   ``ENDPOINT_MODEL_PREFERENCES`` auto-selection.

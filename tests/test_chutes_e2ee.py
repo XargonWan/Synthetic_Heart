@@ -330,6 +330,32 @@ async def test_e2ee_vision_data_uri_then_bare_base64_fallback() -> None:
 
 
 @pytest.mark.asyncio
+async def test_e2ee_capability_probe_never_uses_plaintext_http(monkeypatch) -> None:
+    adapter = ChutesE2EEAdapter(
+        base_url=chutes_e2ee.DEFAULT_BASE_URL,
+        api_key=FAKE_KEY,
+        models_metadata=TEE_METADATA,
+    )
+    from core.external_endpoints.adapters.base import ModelInfo
+
+    def forbidden(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("raw HTTP capability probe must not run under E2E")
+
+    monkeypatch.setattr(adapter, "_probe_vision_support", forbidden)
+    models = [
+        ModelInfo(
+            id=chutes_e2ee.PINNED_MODEL,
+            name="TEE",
+            capabilities={"cortex": True, "vision": True, "confidential_compute": True},
+        )
+    ]
+    caps = await adapter.probe_capabilities(models=models)
+    assert caps["vision"] is True
+    assert caps["cortex"] is False  # decided by the encrypted ping
+    assert caps["vox"] is False and caps["auris"] is False
+
+
+@pytest.mark.asyncio
 async def test_e2ee_ping_goes_through_the_sdk_not_plaintext_http() -> None:
     adapter = ChutesE2EEAdapter(
         base_url=chutes_e2ee.DEFAULT_BASE_URL,

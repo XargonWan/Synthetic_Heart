@@ -184,8 +184,36 @@ class ChutesE2EEAdapter(OpenAICompatAdapter):
         return None
 
     # ------------------------------------------------------------------
-    # Probe: keep the ping on the encrypted path too
+    # Probe: keep the ping and capability detection on the encrypted path
     # ------------------------------------------------------------------
+
+    async def probe_capabilities(
+        self, models: list[ModelInfo] | None = None
+    ) -> dict[str, bool]:
+        """Derive capability flags from the declared model metadata only.
+
+        The generic adapter's fallback probes POST an image, a TTS "test" string
+        and an STT form over raw ``aiohttp``.  Those are real prompts and would
+        bypass the encrypted transport with the toggle on, so an E2E endpoint
+        never runs them.  ``cortex`` is left to ``ping_test`` (also encrypted).
+        """
+        if models is None:
+            try:
+                models = await self.list_models()
+            except Exception:
+                models = []
+        capabilities = {
+            "cortex": False,
+            "vox": False,
+            "auris": False,
+            "live": False,
+            "vision": False,
+        }
+        for model in models or []:
+            if self._supports_vision_capability(model):
+                capabilities["vision"] = True
+                break
+        return capabilities
 
     async def ping_test(
         self,
