@@ -60,3 +60,22 @@ async def test_the_backfill_uses_created_at(
     monkeypatch.setattr(core_db, "_get_db_type", lambda: db_type)
     assert await interface_paths.backfill_interface_paths_from_history() == 3
     assert epoch in sqls[0] and "timestamp" not in sqls[0].replace("UNIX_TIMESTAMP", "")
+
+
+@pytest.mark.asyncio
+async def test_a_path_wider_than_the_column_is_left_out(monkeypatch) -> None:
+    """One 34601-character path in the history made the whole insert fail with
+    ``value too long for type character varying(512)``."""
+    import core.db as core_db
+
+    sqls: list[str] = []
+
+    @asynccontextmanager
+    async def ctx():
+        yield _Conn(sqls)
+
+    monkeypatch.setattr(interface_paths, "get_conn_ctx", ctx)
+    monkeypatch.setattr(core_db, "_get_db_type", lambda: "postgres")
+    await interface_paths.backfill_interface_paths_from_history()
+    assert "CHAR_LENGTH(c.interface_path) <= 512" in sqls[0]
+    assert interface_paths.MAX_PATH_LENGTH == 512

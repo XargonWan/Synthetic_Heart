@@ -621,6 +621,10 @@ async def init_interface_paths_table() -> None:
         log_warning(f"[interface_paths] backfill from history failed: {exc}")
 
 
+#: Width of ``interface_paths.interface_path`` (the primary key).
+MAX_PATH_LENGTH = 512
+
+
 async def backfill_interface_paths_from_history() -> int:
     """Seed ``interface_paths`` from ``chat_history_cache`` where rows are missing.
 
@@ -631,6 +635,10 @@ async def backfill_interface_paths_from_history() -> int:
     :func:`touch_interface_path` remains authoritative). Backend-aware:
     Postgres uses ``EXTRACT(EPOCH FROM ...)``, MariaDB uses
     ``UNIX_TIMESTAMP(...)``. Returns the number of rows inserted.
+
+    A path longer than the ``interface_paths`` column (``MAX_PATH_LENGTH``) is skipped:
+    ``chat_history_cache`` keeps it as text, and one such row (an old runaway id) must not
+    stop every other path from being seeded.
 
     ``segment_labels`` is left NULL here; it is refreshed on the next
     ``touch_interface_path`` / ``resolve_and_touch`` for that path. Consumers
@@ -649,6 +657,7 @@ async def backfill_interface_paths_from_history() -> int:
         SELECT c.interface_path, {epoch_expr} AS last_used
         FROM chat_history_cache c
         WHERE c.interface_path IS NOT NULL
+          AND CHAR_LENGTH(c.interface_path) <= {MAX_PATH_LENGTH}
           AND c.interface_path NOT IN (
               SELECT interface_path FROM interface_paths
           )
