@@ -512,3 +512,50 @@ def test_the_playing_animation_is_offered_to_a_renderer_without_a_browser(
     assert playing["path"] == clip
     assert playing["started_at"] == pytest.approx(1234.0)
     assert playing["descriptor"] == {"fps": 30, "play_once": True}
+
+
+def test_a_skin_without_face_sections_uses_the_reference_skins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A skin that defines no ``emotions`` / ``blendshape_map`` borrows Rei's, entry by entry: a bare
+    ``happy`` would otherwise reach the model's own preset (VRoid's whole open-mouth smile)."""
+    import sys
+    import types
+
+    skins = {
+        "Rei": {
+            "emotions": {
+                "happy": {"mouth_smile": 0.25},
+                "sad": {"mouth_frown": 0.25},
+            },
+            "blendshape_map": {"mouth_smile": "happy", "mouth_frown": "sad"},
+        },
+        "Mine": {"emotions": {"happy": {"mouth_smile": 0.5}}},
+        "Bare": {"name": "Bare"},
+    }
+
+    class _Persona:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+    class _Manager:
+        _current_persona = _Persona("Mine")
+
+        def _load_persona_json(self, name: str) -> dict | None:
+            return skins.get(name)
+
+    manager = _Manager()
+    fake = types.SimpleNamespace(get_persona_manager=lambda: manager)
+    monkeypatch.setitem(sys.modules, "core.persona_manager", fake)
+    server = KaradaStateServer()
+
+    mine = server._emotion_presets()
+    assert mine["happy"] == {"mouth_smile": 0.5}  # its own wins, entry by entry
+    assert mine["sad"] == {"mouth_frown": 0.25}  # the rest is the reference's
+    assert server._persona_blendshape_map()["mouth_smile"] == "happy"
+
+    manager._current_persona = _Persona("Bare")
+    assert server._emotion_presets()["happy"] == {"mouth_smile": 0.25}
+
+    manager._current_persona = _Persona("Rei")
+    assert server._emotion_presets()["happy"] == {"mouth_smile": 0.25}

@@ -320,11 +320,16 @@ class KaradaStateServer:
     # Face / expression helpers
     # ------------------------------------------------------------------
 
-    def _emotion_presets(self) -> Dict[str, Dict[str, float]]:
-        """The active skin's ``emotions`` from its persona.json: emotion name -> logical blendshape targets.
+    #: The skin whose persona.json is the reference: a skin that does not define a face section borrows it
+    #: (the same fallback the animations have, AGENTS.md section 7; the WebUI's ``_getEffectivePersona`` does the same).
+    _REFERENCE_SKIN = "Rei"
 
-        Every skin defines its own (one is more "sad" than another, a ``happy`` is a different smile), which is why
-        the SERVER turns an emotion into weights and not each client. {} when there is no persona or no section.
+    def _persona_section(self, key: str) -> Dict[str, Any]:
+        """The ``key`` section of the persona.json: the reference skin's, overlaid by the active persona's own.
+
+        Merged entry by entry (a skin that defines ``happy`` replaces the reference ``happy`` only), so a skin
+        that has not tuned its face still gets the reference one instead of the model's raw presets: a VRM 1.0
+        from VRoid draws a bare ``happy`` as its whole open-mouth smile. {} when there is no persona manager.
         """
         try:
             import sys
@@ -335,22 +340,33 @@ class KaradaStateServer:
                 if pm_mod and hasattr(pm_mod, "get_persona_manager")
                 else None
             )
-            current = getattr(pm, "_current_persona", None) if pm else None
-            name = getattr(current, "name", None) if current else None
-            if not name:
+            if pm is None:
                 return {}
-            data = pm._load_persona_json(name)
-            emotions = data.get("emotions") if isinstance(data, dict) else None
-            if not isinstance(emotions, dict):
-                return {}
-            return {
-                str(k): {str(t): float(w) for t, w in v.items()}
-                for k, v in emotions.items()
-                if isinstance(v, dict)
-            }
+            current = getattr(pm, "_current_persona", None)
+            active = getattr(current, "name", None) if current else None
+            merged: Dict[str, Any] = {}
+            for name in dict.fromkeys([self._REFERENCE_SKIN, active]):
+                data = pm._load_persona_json(name) if name else None
+                section = data.get(key) if isinstance(data, dict) else None
+                if isinstance(section, dict):
+                    merged.update(section)
+            return merged
         except Exception as exc:  # pragma: no cover - best effort
-            log_debug(f"[KaradaStateServer] no emotion presets: {exc}")
+            log_debug(f"[KaradaStateServer] no persona section {key}: {exc}")
             return {}
+
+    def _emotion_presets(self) -> Dict[str, Dict[str, float]]:
+        """The ``emotions`` of the persona.json: emotion name -> logical blendshape targets.
+
+        Every skin may define its own (one is more "sad" than another, a ``happy`` is a different smile), which
+        is why the SERVER turns an emotion into weights and not each client; a skin that defines none uses the
+        reference skin's (:meth:`_persona_section`).
+        """
+        return {
+            str(k): {str(t): float(w) for t, w in v.items()}
+            for k, v in self._persona_section("emotions").items()
+            if isinstance(v, dict)
+        }
 
     def resolve_face_values(
         self, values: Dict[str, float], speaking: Optional[bool] = None
@@ -2723,26 +2739,12 @@ class KaradaStateServer:
         return min(ceil, floor + v * (ceil - floor))
 
     def _persona_blendshape_map(self) -> Dict[str, str]:
-        """The active persona's ``blendshape_map``: logical target -> VRM expression preset."""
-        try:
-            import sys
-
-            pm_mod = sys.modules.get("core.persona_manager")
-            pm = (
-                pm_mod.get_persona_manager()
-                if pm_mod and hasattr(pm_mod, "get_persona_manager")
-                else None
-            )
-            current = getattr(pm, "_current_persona", None) if pm else None
-            name = getattr(current, "name", None) if current else None
-            data = pm._load_persona_json(name) if pm and name else None
-            raw = data.get("blendshape_map") if isinstance(data, dict) else None
-            if not isinstance(raw, dict):
-                return {}
-            return {str(k): v for k, v in raw.items() if isinstance(v, str)}
-        except Exception as exc:  # pragma: no cover - best effort
-            log_debug(f"[KaradaStateServer] no blendshape map: {exc}")
-            return {}
+        """The persona's ``blendshape_map``: logical target -> VRM expression preset (reference skin's as fallback)."""
+        return {
+            str(k): v
+            for k, v in self._persona_section("blendshape_map").items()
+            if isinstance(v, str)
+        }
 
     def get_vrm_expression_weights(
         self, now: Optional[float] = None, speaking: bool = False

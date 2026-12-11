@@ -405,6 +405,7 @@ class TestPriorityPreemption:
     @pytest.mark.asyncio
     async def test_face_values_snapshot_can_clear_to_neutral(self) -> None:
         handler, transport = _make_handler()
+        handler._emotion_presets = lambda: {}  # type: ignore[method-assign]
 
         await handler.set_face_values({"happy": 0.6, "sad": 0.2})
         # the frame is what to draw (scaled for a face at rest); the state below stays the raw emotions
