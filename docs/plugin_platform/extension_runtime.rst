@@ -382,7 +382,7 @@ capability it announces in ``interfaces.register(capabilities=[...])``):
      - ``interface.start_call`` / ``interface.end_call`` for dialling out.
 
 **The synth avatar** (capability ``avatar``; ``core/extensions/avatar.py``). The avatar is
-part of the Core, not of a plugin (Settings > Synth Avatar): one image the operator
+part of the Core, not of a plugin (Persona tab > Avatar): one image the operator
 uploads and frames, versioned by the Core; until one is uploaded it is the SyntH logo (the
 heart with the eye), so there is always an avatar. Any extension, an interface or not, can read
 it with ``avatar.get`` and **stay in sync**: the Core publishes ``core.avatar.changed``
@@ -693,7 +693,7 @@ Skins
 A skin is an extension that ships only files: ``[[provides.skins]]`` (``name`` = the folder
 name in ``skins/``, ``renderers`` = the avatar formats it works on, ``path`` = the folder in the
 package) and no ``[entry]``, so nothing is launched (``Manifest.kind == "skins"``). The index
-marks the package ``kind = "skins"``; the WebUI lists such packages in the **Skins** tab
+marks the package ``kind = "skins"``; the WebUI lists such packages in the **Persona** tab (called Skins before)
 (*Get more skins*) and not in Plugins.
 
 While the extension is installed and on, ``core/extensions/skins.py`` copies the folder into the

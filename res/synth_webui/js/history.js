@@ -259,8 +259,8 @@ function openCalendarDayModal(dayStr, dayEvents) {
                 : (ev.delivered
                     ? '<br><small style="color:#7ec87e;" title="Already delivered / processed">✓ processed</small>'
                     : '<br><small style="opacity:0.6;" title="Not yet delivered">◷ pending</small>');
-            const editBtn = isExternal ? '' : `<button type="button" class="calendar-edit-event" data-event-id="${ev.id}" title="Edit event">✏</button>`;
-            const delBtn = isExternal ? '' : `<button type="button" class="calendar-del-event" data-event-id="${ev.id}" title="Delete event">🗑</button>`;
+            const editBtn = isExternal ? '' : `<button type="button" class="pill calendar-edit-event" data-event-id="${ev.id}" title="Edit event">✏</button>`;
+            const delBtn = isExternal ? '' : `<button type="button" class="pill sm danger calendar-del-event" data-event-id="${ev.id}" title="Delete event">🗑</button>`;
             const evJson = encodeURIComponent(JSON.stringify(ev));
             return `<div class="calendar-event-row" data-event="${evJson}" style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.4rem 0;border-bottom:1px solid rgba(255,255,255,0.08);">
                 <span>${escapeHtml((ev.time ? ev.time + ' — ' : '') + (ev.description || '(untitled)'))}${recur}${badge}${statusBadge}</span>
@@ -276,7 +276,7 @@ function openCalendarDayModal(dayStr, dayEvents) {
         ${listHtml}
         <div class="calendar-modal-actions">
             <button type="button" class="calendar-modal-close">Close</button>
-            <button type="button" class="primary calendar-modal-add">＋ Add event</button>
+            <button type="button" class="pill pill-accent calendar-modal-add">＋ Add event</button>
         </div>
     `;
     const backdrop = showCalendarModal(body);
@@ -346,12 +346,12 @@ function openCalendarEventModal(prefillDate, existingEvent) {
                 <input type="checkbox" id="cal-ev-delivered" style="width:auto;margin:0;"${deliveredVal ? ' checked' : ''}>
                 <span>Processed (already delivered)</span>
             </label>
-            <button type="button" class="cal-ev-add-path" style="background:var(--accent);color:var(--accent-contrast, #fff);border:none;border-radius:6px;padding:0.35rem 0.7rem;font-size:0.8rem;cursor:pointer;white-space:nowrap;">Add Interface Path</button>
+            <button type="button" class="pill cal-ev-add-path" style="cursor:pointer; white-space:nowrap;">Add Interface Path</button>
         </div>` : ''}
         <div class="calendar-modal-error" style="color:#ff8080;font-size:0.8rem;margin-top:0.5rem;display:none;"></div>
         <div class="calendar-modal-actions">
             <button type="button" class="calendar-modal-close">Cancel</button>
-            <button type="button" class="primary calendar-modal-save">${saveLabel}</button>
+            <button type="button" class="pill pill-accent calendar-modal-save">${saveLabel}</button>
         </div>
     `;
     const backdrop = showCalendarModal(body);
@@ -416,7 +416,7 @@ function openCalendarSubscribeModal() {
         <label>Plain HTTPS URL</label>
         <div class="calendar-subscribe-url">${escapeHtml(httpsUrl)}</div>
         <div class="calendar-modal-actions">
-            <button type="button" class="primary" id="calendar-open-app">Open in calendar app</button>
+            <button type="button" class="pill pill-accent" id="calendar-open-app">Open in calendar app</button>
         </div>
 
         <hr style="margin:1.2rem 0;opacity:0.2;">
@@ -447,7 +447,7 @@ function openCalendarSubscribeModal() {
         <input type="password" id="ext-cal-pass" placeholder="stored encrypted" style="width:100%;box-sizing:border-box;">
         <div class="calendar-modal-actions">
             <button type="button" class="calendar-modal-close">Close</button>
-            <button type="button" id="ext-cal-add" class="primary">Add calendar</button>
+            <button type="button" id="ext-cal-add" class="pill pill-accent">Add calendar</button>
         </div>
     `;
     const backdrop = showCalendarModal(body);
@@ -543,7 +543,7 @@ async function loadExternalCalendars(backdrop) {
                     <span style="font-size:0.75rem;opacity:0.6;"> (${escapeHtml(c.cal_type)})</span>
                     ${c.last_error ? `<div style="font-size:0.72rem;color:#e57373;">${escapeHtml(String(c.last_error))}</div>` : ''}
                 </div>
-                <button type="button" class="ext-cal-del" data-id="${c.id}" style="padding:0.25rem 0.5rem;">Remove</button>
+                <button type="button" class="pill sm danger ext-cal-del" data-id="${c.id}">Remove</button>
             </div>
         `).join('');
         listEl.querySelectorAll('.ext-cal-del').forEach(btn => {
@@ -606,8 +606,8 @@ function openInterfacePathPicker(onSelect) {
         <div class="cal-ev-path-list" style="max-height:220px;overflow-y:auto;margin-top:0.4rem;border:1px solid var(--border,#333);border-radius:6px;background:var(--panel-bg,#1a1a1a);"></div>
         <div class="calendar-modal-error" style="color:#ff8080;font-size:0.8rem;margin-top:0.5rem;display:none;"></div>
         <div class="calendar-modal-actions">
-            <button type="button" class="cal-ev-path-cancel">Cancel</button>
-            <button type="button" class="primary cal-ev-path-ok">OK</button>
+            <button type="button" class="pill cal-ev-path-cancel">Cancel</button>
+            <button type="button" class="pill pill-accent cal-ev-path-ok">OK</button>
         </div>
     </div>`;
     backdrop.addEventListener('click', (e) => { if (e.target === backdrop) backdrop.remove(); });
@@ -780,7 +780,7 @@ function renderDreamEntry(entry) {
                 <div class="history-entry-meta">
                     <div class="history-entry-date">🌙 ${timestamp}</div>
                 </div>
-                ${entry.id ? `<button type="button" class="history-delete-btn" title="Delete this dream" onclick="window.SynthWebUI.deleteDreamEntry(${entry.id})">🗑</button>` : ''}
+                ${entry.id ? `<button type="button" class="pill sm danger history-delete-btn" title="Delete this dream" onclick="window.SynthWebUI.deleteDreamEntry(${entry.id})">🗑</button>` : ''}
             </div>
             <div class="history-entry-content${contentClass}">${safeContent || '<em style="opacity:0.5">No dream content</em>'}</div>
             ${entry.has_diary && entry.diary_entry_id ? `<div class="history-entry-detail" style="margin-top: 0.75rem; opacity: 0.7;"><small>📝 Diary entry ID: ${entry.diary_entry_id}</small></div>` : ''}
@@ -834,8 +834,8 @@ function renderGrowthPanel() {
             <textarea id="growth-current-editor" class="search-input" style="width:100%;min-height:200px;resize:vertical;font-family:inherit;line-height:1.5;">${escapeHtml(current)}</textarea>
             ${proposalHtml}
             <div style="margin-top:0.75rem;display:flex;gap:0.5rem;">
-                <button type="button" class="calendar-action-btn" onclick="window.SynthWebUI.saveGrowthCurrent()">💾 Save as current</button>
-                <button type="button" id="growth-run-now-btn" class="calendar-action-btn" onclick="window.SynthWebUI.runGrowthNow()">🌱 Run now</button>
+                <button type="button" class="pill calendar-action-btn" onclick="window.SynthWebUI.saveGrowthCurrent()">💾 Save as current</button>
+                <button type="button" id="growth-run-now-btn" class="pill calendar-action-btn" onclick="window.SynthWebUI.runGrowthNow()">🌱 Run now</button>
             </div>
         </div>
     `;
@@ -953,7 +953,7 @@ function renderGrowthHistoryEntry(entry) {
                     <div class="history-entry-date">🌱 ${timestamp}${currentBadge}</div>
                     <div class="history-entry-detail" style="opacity:0.7;"><small>${escapeHtml(meta)}</small></div>
                 </div>
-                ${entry.is_current ? '' : `<div style="display:flex;gap:0.5rem;"><button type="button" class="calendar-action-btn" onclick="window.SynthWebUI.revertGrowthState(${entry.id})">↩ Revert to this</button><button type="button" class="history-delete-btn" title="Delete this entry" onclick="window.SynthWebUI.deleteGrowthState(${entry.id})">🗑</button></div>`}
+                ${entry.is_current ? '' : `<div style="display:flex;gap:0.5rem;"><button type="button" class="pill calendar-action-btn" onclick="window.SynthWebUI.revertGrowthState(${entry.id})">↩ Revert to this</button><button type="button" class="pill sm danger history-delete-btn" title="Delete this entry" onclick="window.SynthWebUI.deleteGrowthState(${entry.id})">🗑</button></div>`}
             </div>
             <div class="history-entry-content${contentClass}">${safeContent || '<em style="opacity:0.5">No content</em>'}</div>
             ${listsHtml}
@@ -1120,7 +1120,7 @@ function renderDiaryDayEntry(entry) {
             <div class="diary-day-header">
                 <span class="diary-day-icon">📔</span>
                 <span class="diary-day-label">${dayLabel}</span>
-                ${entry.id ? `<button type="button" class="history-delete-btn" title="Delete this day" onclick="window.SynthWebUI.deleteDiaryDay(${entry.id})">🗑</button>` : ''}
+                ${entry.id ? `<button type="button" class="pill sm danger history-delete-btn" title="Delete this day" onclick="window.SynthWebUI.deleteDiaryDay(${entry.id})">🗑</button>` : ''}
             </div>
             <div class="diary-day-content">${contentHtml || '<em>No entry for this day</em>'}</div>
             ${safeThought ? `<div class="diary-day-thought"><strong>💭</strong> ${safeThought}</div>` : ''}
@@ -1421,7 +1421,7 @@ function renderVesselSession(session) {
             const at = formatTimestamp(a.created_at);
             const summary = escapeHtml(a.summary || '');
             const eventTypeLabel = escapeHtml((a.event_type || 'event').replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()));
-            const del = a.id ? `<button type="button" class="history-delete-btn" title="Delete this activity" onclick="window.SynthWebUI.deleteVesselEntry(${a.id})">🗑</button>` : '';
+            const del = a.id ? `<button type="button" class="pill sm danger history-delete-btn" title="Delete this activity" onclick="window.SynthWebUI.deleteVesselEntry(${a.id})">🗑</button>` : '';
             return `
                 <div class="vessel-activity">
                     <span class="vessel-activity-time">${at}</span>
@@ -1550,7 +1550,7 @@ function renderGoalsGroup(group) {
     const cardsHtml = goals.map(g => renderGoalCard(g, group)).join('');
     const abandonedCount = goals.filter(g => String(g.status || '') === 'abandoned').length;
     const clearBtn = abandonedCount > 0
-        ? `<button class="goals-clear-abandoned-btn" onclick="clearAbandonedGoals()" title="Delete all abandoned goals">🗑️ Clear abandoned (${abandonedCount})</button>`
+        ? `<button class="pill goals-clear-abandoned-btn" onclick="clearAbandonedGoals()" title="Delete all abandoned goals">🗑️ Clear abandoned (${abandonedCount})</button>`
         : '';
     return `
         <div class="goals-world">
@@ -1645,7 +1645,7 @@ function renderGoalCard(goal, group) {
 
     const goalId = goal.id;
     const deleteBtn = (!isActive && goalId != null)
-        ? `<button class="goal-delete-btn" onclick="deleteGoal(${goalId})" title="Delete this goal">🗑️</button>`
+        ? `<button class="pill sm danger goal-delete-btn" onclick="deleteGoal(${goalId})" title="Delete this goal">🗑️</button>`
         : '';
 
     return `
@@ -1744,11 +1744,11 @@ function renderPagination(type, currentPage, totalPages, totalCount) {
     if (!paginationDiv) return;
     if (totalPages <= 1) { paginationDiv.innerHTML = ''; return; }
     paginationDiv.innerHTML = `
-        <button class="pagination-btn" ${currentPage <= 1 ? 'disabled' : ''} onclick="changePage('${type}', ${currentPage - 1})">
+        <button class="pill pagination-btn" ${currentPage <= 1 ? 'disabled' : ''} onclick="changePage('${type}', ${currentPage - 1})">
             ← Previous
         </button>
         <span class="pagination-info">Page ${currentPage} of ${totalPages} (${totalCount} total)</span>
-        <button class="pagination-btn" ${currentPage >= totalPages ? 'disabled' : ''} onclick="changePage('${type}', ${currentPage + 1})">
+        <button class="pill pagination-btn" ${currentPage >= totalPages ? 'disabled' : ''} onclick="changePage('${type}', ${currentPage + 1})">
             Next →
         </button>
     `;

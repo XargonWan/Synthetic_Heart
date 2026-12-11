@@ -7,6 +7,15 @@
         </nav>
 
         <div class="skins-subpanel active" id="skins-panel-installed" data-skins-subtab="installed">
+        <article class="card" id="persona-name-card" style="display:none; margin-bottom:1rem;">
+            <h2>Name</h2>
+            <p>What the synth is called.</p>
+            <div style="display:flex; gap:0.6rem; align-items:center; flex-wrap:wrap;">
+                <input id="persona-name-input" type="text" maxlength="64" style="min-width:220px; flex:0 1 320px;" />
+                <button class="pill pill-accent" id="persona-name-save" type="button">Save</button>
+            </div>
+        </article>
+
         <article class="card">
             <h2>Skins</h2>
             <p>Manage installed skins. Each skin should include at least one <code>.vrm</code> file. If a skin lacks animations, Rei will be used as fallback.</p>
@@ -49,7 +58,7 @@
                 </div>
                 <div style="margin-top:0.75rem; display:flex; gap:0.5rem;">
                     <button class="pill" id="btn-skin-create">Create</button>
-                    <button class="btn-ghost" id="btn-skin-cancel">Cancel</button>
+                    <button class="pill" id="btn-skin-cancel">Cancel</button>
                 </div>
             </div>
 
@@ -57,8 +66,20 @@
                 <div class="meta">Loading skins...</div>
             </div>
             <div style="margin-top:1rem">
-                <button class="btn-ghost" id="clear-uploaded">Clear uploaded VRM (restore Rei)</button>
+                <button class="pill" id="clear-uploaded">Clear uploaded VRM (restore Rei)</button>
             </div>
+        </article>
+
+        <article class="card" id="persona-avatar-card" style="display:none; margin-top:1rem;">
+            <h2>Avatar</h2>
+            <p>The synth's profile picture, sent to the interfaces that use it.</p>
+            <div id="persona-avatar-host"></div>
+        </article>
+
+        <article class="card" id="persona-appearance-card" style="display:none; margin-top:1rem;">
+            <h2>Appearance</h2>
+            <p>Adjust the primary accent color used across the WebUI.</p>
+            <div class="config-input" id="persona-appearance-input"></div>
         </article>
         </div>
 
@@ -107,4 +128,156 @@
     .skins-subnav-btn.active { background: var(--accent); color: var(--accent-contrast, #fff); }
     .skins-subpanel { display: none; }
     .skins-subpanel.active { display: block; }
+  /* Match develop: circular accent preset swatches in the Persona tab Appearance card. */
+  #persona-appearance-input {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+  }
+
+  #persona-appearance-input .accent-presets {
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+  }
+
+  #persona-appearance-input .accent-presets button {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    padding: 0;
+    cursor: pointer;
+  }
+
+  #persona-appearance-input .accent-presets button.is-active {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.55) inset;
+  }
+
+  #persona-appearance-input .accent-preset-custom-wrap {
+    position: relative;
+    display: inline-flex;
+  }
+
+  #persona-appearance-input .accent-color-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  #persona-appearance-input .accent-preset-custom {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.05rem;
+    line-height: 1;
+    color: #fff;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+    background: conic-gradient(#ff6b6b, #ffd166, #6bff88, #6bfefe, #6b7bff, #ff6bd6, #ff6b6b);
+  }
+
+  #persona-appearance-input .accent-preset-custom:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  #persona-appearance-input .accent-actions {
+    display: flex;
+    gap: 0.5rem;
+    margin-left: 6px;
+    flex-wrap: wrap;
+  }
+
+  #persona-appearance-input .accent-preview {
+    width: 68px;
+    height: 40px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    background: linear-gradient(90deg, var(--accent), var(--accent-dark));
+  }
+  /* Match develop: circular accent preset swatches in the Persona tab Appearance card. */
+  #persona-appearance-input {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+  }
+
+  #persona-appearance-input .accent-presets {
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+  }
+
+  #persona-appearance-input .accent-presets button {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    padding: 0;
+    cursor: pointer;
+  }
+
+  #persona-appearance-input .accent-presets button.is-active {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.55) inset;
+  }
+
+  #persona-appearance-input .accent-preset-custom-wrap {
+    position: relative;
+    display: inline-flex;
+  }
+
+  #persona-appearance-input .accent-color-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  #persona-appearance-input .accent-preset-custom {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.05rem;
+    line-height: 1;
+    color: #fff;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+    background: conic-gradient(#ff6b6b, #ffd166, #6bff88, #6bfefe, #6b7bff, #ff6bd6, #ff6b6b);
+  }
+
+  #persona-appearance-input .accent-preset-custom:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  #persona-appearance-input .accent-actions {
+    display: flex;
+    gap: 0.5rem;
+    margin-left: 6px;
+    flex-wrap: wrap;
+  }
+
+  #persona-appearance-input .accent-preview {
+    width: 68px;
+    height: 40px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    background: linear-gradient(90deg, var(--accent), var(--accent-dark));
+  }
 </style>

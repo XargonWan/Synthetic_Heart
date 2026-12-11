@@ -351,8 +351,8 @@ async function fetchAgentTasks(){
           </div>
           <div style="margin-top:2px;opacity:0.6;"><small>${_escapeHtml(subtitle)}</small></div>
         </button>
-        <button type="button" class="history-delete-btn" data-agent-task-rename="${idStr}" data-agent-task-name="${nameAttr}" title="Rename this task" style="position:absolute;top:4px;right:34px;padding:0.15rem 0.35rem;">✏️</button>
-        <button type="button" class="history-delete-btn" data-agent-task-delete="${idStr}" title="Delete this task" style="position:absolute;top:4px;right:4px;padding:0.15rem 0.35rem;">🗑</button>
+        <button type="button" class="pill sm danger history-delete-btn" data-agent-task-rename="${idStr}" data-agent-task-name="${nameAttr}" title="Rename this task" style="position:absolute; top:4px; right:34px;">✏️</button>
+        <button type="button" class="pill sm danger history-delete-btn" data-agent-task-delete="${idStr}" title="Delete this task" style="position:absolute; top:4px; right:4px;">🗑</button>
         <div class="agent-card-status" style="position:absolute;bottom:6px;right:8px;">${_renderAgentStatus(t.status)}</div>
       </div>`;
     }).join('');
@@ -452,9 +452,9 @@ async function loadAgentTask(id){
       let actionBtn = '';
       if(status === 'pending'){
         const done = actionsExecuted != null ? actionsExecuted : '?';
-        actionBtn = `<button type="button" class="agent-continue-btn" onclick="continueAgentTask(${Number(data.id)})" title="Grant another batch of iterations">▶ Continue (${_escapeHtml(String(done))} actions so far)</button>`;
+        actionBtn = `<button type="button" class="pill pill-accent agent-continue-btn" onclick="continueAgentTask(${Number(data.id)})" title="Grant another batch of iterations">▶ Continue (${_escapeHtml(String(done))} actions so far)</button>`;
       } else if(status === 'failed'){
-        actionBtn = `<button type="button" class="agent-retry-btn" onclick="retryAgentTask(${Number(data.id)})" title="Relaunch this task from where it failed">↻ Retry</button>`;
+        actionBtn = `<button type="button" class="pill agent-retry-btn" onclick="retryAgentTask(${Number(data.id)})" title="Relaunch this task from where it failed">↻ Retry</button>`;
       }
       metaBar.innerHTML = `
         <span>Task <strong>#${_escapeHtml(String(data.id))}</strong></span>

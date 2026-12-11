@@ -7,19 +7,22 @@ Features
     :align: center
 
 
-Synthetic Heart is a highly modular AI system with extensible capabilities. The core system automatically discovers and integrates components at runtime, ensuring that functionality can be added or removed without code changes.
+Synthetic Heart is a highly modular, **fully pluggable** AI system. The Core is small and stable; interfaces, engines, renderers and integrations are extensions that can be installed, updated and removed from the WebUI without touching the Core.
 
 Modular Architecture
 --------------------
 
-**Component Auto-Discovery**
-    synth automatically scans ``interface/``, ``plugins/``, and ``cortex/`` directories to load compatible components. No manual registration or configuration files required.
+**Extensions**
+    Everything beyond the Core is an extension: one package with a manifest, running in its own process and reaching the Core only through a public, versioned, permission-checked API. See :doc:`extensions`.
 
-**Zero Hardcoding**
-    Components are completely decoupled from the core. Adding new functionality requires only placing a compatible Python module in the appropriate directory.
+**Repositories and mod.io**
+    Extensions are installed from repositories: the signed official one, the community's on `mod.io <https://mod.io/g/synthetic-heart>`_ (one click in **Plugins > Repositories**), or any Git/GitHub repository, HTTP address or local folder.
+
+**Compatibility checks**
+    Each extension declares the Core API range and the platform it works with. Incompatible ones are refused before installation with the reason, and a failing extension never stops the Core.
 
 **Runtime Flexibility**
-    Switch Cortex engines, enable/disable plugins, and manage interfaces dynamically without restarting the system.
+    Switch Cortex engines, turn extensions on and off and manage interfaces dynamically without restarting the system.
 
 Adaptive Intelligence
 ---------------------
@@ -129,15 +132,16 @@ Security & Access Control
 Extensibility
 -------------
 
-**Creating New Components**
-    Add functionality by implementing ``AIPluginBase`` and placing modules in appropriate directories:
+**Creating Extensions**
+    Write an extension with the SDK (see :doc:`plugin_platform/extension_developer_guide`) and provide what you need through its manifest:
 
-    - **Plugins**: Extend capabilities with new actions
-    - **Cortex engines**: Add support for new runtime engines (kinds: ``llm``, ``live``, ``agent``).
+    - **Actions**: Extend capabilities with new actions
+    - **Engines**: Add support for new runtime engines (kinds: ``llm``, ``live``, ``agent``).
     - **Interfaces**: Integrate new communication platforms
+    - **Renderers, Vessel adapters and UI panels**
 
 **No Core Modifications**
-    Components are self-contained and register their capabilities automatically. The core system remains unchanged when adding features.
+    Extensions are self-contained and register their capabilities through the API. The Core is not changed when adding features, and publishing to `mod.io <https://mod.io/g/synthetic-heart>`_ makes an extension available to everybody.
 
 **Development Friendly**
     Clear interfaces, comprehensive documentation, and example implementations make extension straightforward.

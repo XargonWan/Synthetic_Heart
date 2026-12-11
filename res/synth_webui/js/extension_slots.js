@@ -153,9 +153,8 @@
             if (tab && tab !== button) closeFrame();
         });
         document.addEventListener('keydown', (event) => { if (event.key === 'Escape') { closeMenu(); closeFrame(); } });
-        // Before About, the last entry of the bar.
-        const about = nav.querySelector('[data-tab="about"]');
-        nav.insertBefore(button, about);
+        // Right after Settings, before Logs and About.
+        nav.insertBefore(button, nav.querySelector('[data-tab="logs"]'));
         document.body.appendChild(menu);
     }
 

@@ -7,7 +7,7 @@ extension ``official/vrm_renderer`` (a default install; RetroXR requires it). Wh
 in a real browser against the real Core page (the manual checklist); the older template
 ``synth_webui_index.html``, which was not served, is gone (:doc:`removed_code`). The decisions were taken: the neutral prefix is
 ``avatar_*`` (Karada is a bigger concept than the model format), the 3D view and the loading of the
-model go to the VRM renderer extension, the choice of the skin (files, the Skins tab) stays in the
+model go to the VRM renderer extension, the choice of the skin (files, the Persona tab) stays in the
 Core, and the chat page gets a fixed slot the renderer fills.
 
 What is VRM-shaped today

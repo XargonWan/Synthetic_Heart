@@ -313,14 +313,16 @@ class TestWebUiIntegration:
         assert "ext-dev-win-trace" not in history  # a logs window is not in Activity
 
 
-def test_the_more_menu_is_called_more_and_sits_before_about() -> None:
+def test_the_more_menu_is_called_more_and_sits_after_settings() -> None:
     from pathlib import Path
 
     script = (
         Path(__file__).resolve().parent.parent / "res/synth_webui/js/extension_slots.js"
     ).read_text(encoding="utf-8")
     assert "textContent: 'More'" in script and "More…" not in script
-    assert "nav.insertBefore(button, about)" in script
+    assert (
+        "nav.insertBefore(button, nav.querySelector('[data-tab=\"logs\"]'))" in script
+    )
 
 
 class TestPresentation:
@@ -486,7 +488,9 @@ def test_installed_plugins_use_the_catalogs_grid_and_cannot_be_resized_by_hand()
     main = (root / "res/synth_webui/js/main.js").read_text(encoding="utf-8")
     store = (root / "res/synth_webui/js/extension_store.js").read_text(encoding="utf-8")
     assert "grid-template-columns: minmax(220px, 340px) minmax(0, 1fr);" in shell
-    assert "minmax(220px,340px) 1fr" in store  # the Catalog's own
+    assert (
+        "className: 'catalog-two-col'" in store
+    )  # the Catalog's own, same grid in the shell
     assert "plugins-col-resizer" not in shell + section + main
     assert "setupPluginsColResizer" not in main and "--plugins-left-w" not in shell
     # A width saved by the old splitter is forgotten, so nobody keeps a tiny list.

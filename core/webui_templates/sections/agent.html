@@ -21,7 +21,6 @@
       40%{ opacity:1; transform:scale(1); }
     }
 
-    .agent-retry-btn{ cursor:pointer; }
   </style>
   <div class="card">
     <h2>Agentic Console</h2>
@@ -36,7 +35,7 @@
           <input id="agent-max-iter-input" type="number" min="1" max="20" value="5" style="width:6rem;" />
           <label for="agent-timeout-input">Timeout (s)</label>
           <input id="agent-timeout-input" type="number" min="10" max="600" value="120" style="width:7rem;" />
-          <button id="agent-run-btn">Run Agentic Turn</button>
+          <button id="agent-run-btn" class="pill">Run Agentic Turn</button>
         </div>
       </div>
       <div id="agent-run-result" style="margin-top: 1rem;"></div>

@@ -1,4 +1,4 @@
-/* Synth avatar editor (Settings → Synth Avatar).
+/* Synth avatar editor (Persona tab → Avatar).
  *
  * Pick an image, drag it and zoom to frame it, check the square and round
  * previews, then confirm: the framed 512x512 PNG is uploaded to
@@ -78,10 +78,10 @@
 
         // --- actions -----------------------------------------------------------------
         const bar = el('div', 'display:flex; align-items:center; gap:8px; flex-wrap:wrap;');
-        // Same button style as every other settings widget (.btn-ghost).
+        // Same button style as every other settings widget (.pill).
         const mkButton = (label) => {
             const b = el('button', '', label);
-            b.type = 'button'; b.className = 'btn-ghost'; b.disabled = true;
+            b.type = 'button'; b.className = 'pill'; b.disabled = true;
             return b;
         };
         const confirm = mkButton('Confirm and apply');

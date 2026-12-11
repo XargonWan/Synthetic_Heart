@@ -7,18 +7,22 @@ Plugins
     :align: center
 
 
-Plugins are the primary mechanism for extending synth's capabilities. Unlike traditional systems where functionality is hardcoded, synth's plugin system allows for complete modularity - plugins are automatically discovered and loaded at runtime without any core modifications.
+Extensions are the primary mechanism for extending synth's capabilities. Unlike traditional systems where functionality is hardcoded, synth is **fully pluggable**: the Core stays small and everything else (interfaces, engines, renderers, game adapters, integrations) is an extension installed from a repository, the official one or the community's on `mod.io <https://mod.io/g/synthetic-heart>`_. See :doc:`extensions` for repositories, compatibility and mod.io, and :doc:`plugin_platform/extension_developer_guide` to write one.
+
+The plugins described below are the ones that are still part of the Core (``plugins/`` directory); their architecture is:
 
 Plugin Architecture
 -------------------
 
-All plugins follow a consistent architecture:
+All Core plugins follow a consistent architecture:
 
 - **Auto-Discovery**: Plugins are automatically found in the ``plugins/`` directory
 - **Self-Registration**: Each plugin registers itself with the core system
 - **Action-Based**: Plugins provide actions that can be invoked by LLM-generated JSON
 - **Schema-Driven**: Actions are defined with clear schemas including required/optional fields
 - **Validation**: All actions are validated before execution
+
+Extensions do not use auto-discovery of Python modules: they are packages with a ``synth-extension.toml`` manifest, run in their own process and use only the public Core API.
 
 Available Action Plugins
 ------------------------

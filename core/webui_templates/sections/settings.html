@@ -4,21 +4,21 @@
       <h2>SyntH Stage</h2>
       <p>Open the SyntH Stage interface, an alternative avatar-focused frontend.</p>
       <div style="margin-top:0.6rem;">
-        <a id="open-synth-stage" class="btn-ghost" href="/stage/">Open SyntH Stage</a>
+        <a id="open-synth-stage" class="pill" href="/stage/">Open SyntH Stage</a>
       </div>
     </article>
     <article class="card">
       <h2>Window Management</h2>
       <p>Reset movable window positions and sizes to safe defaults for desktop and mobile.</p>
       <div style="margin-top:0.6rem;">
-        <button id="reset-window-positions" class="btn-ghost">Reset window positions</button>
+        <button id="reset-window-positions" class="pill">Reset window positions</button>
       </div>
     </article>
     <article class="card">
       <h2>Database Backup</h2>
       <p>Create an immediate backup of the active runtime database and store it in the mounted backups directory.</p>
       <div style="margin-top:0.6rem; display:flex; gap:0.75rem; align-items:center; flex-wrap:wrap;">
-        <button id="create-database-backup" class="btn-ghost" type="button">Create database backup</button>
+        <button id="create-database-backup" class="pill" type="button">Create database backup</button>
         <span id="database-backup-status" class="meta">Ready.</span>
       </div>
     </article>
@@ -26,7 +26,7 @@
       <h2>Memory Re-distillation</h2>
       <p>Memories written before the distilling extractor existed hold the session transcript instead of distilled knowledge, which is what makes recall return raw conversation. This rewrites those memories in place, keeping their dates, retrieval counts and emotions. It costs one model call per memory and runs in the background, so the page stays usable and the counters below follow the progress. Memories that recall would never inject anyway, such as in-character roleplay or housekeeping sessions, are skipped without spending a call on them, and the status line reports how many will actually be distilled before you press it. Each memory is also given a bounded amount of time to rewrite: if a memory times out or fails, the status line says so and reports how many, and a memory that timed out is left untouched, so raising <em>Re-distil timeout per memory</em> in the advanced settings and pressing again retries only the ones that were cut off. Do that for a slow engine, such as one that drives a browser or a large local model.</p>
       <div style="margin-top:0.6rem; display:flex; gap:0.75rem; align-items:center; flex-wrap:wrap;">
-        <button id="redistil-memcells" class="btn-ghost" type="button">Re-distil memories</button>
+        <button id="redistil-memcells" class="pill" type="button">Re-distil memories</button>
         <span id="redistil-status" class="meta">Checking…</span>
       </div>
     </article>
@@ -34,7 +34,7 @@
       <h2>Memory Compaction</h2>
       <p>Grillo summarises each past day of diary into one memory, so recall returns knowledge instead of whole days of transcript. It normally runs on its own schedule; this button runs exactly the same pass now, which is how you check it without waiting a night to find out. It costs one model call per eligible day, and days the archive already holds a memory for are skipped, so pressing it a second time costs nothing. The pass runs in the background and the line below follows it.</p>
       <div style="margin-top:0.6rem; display:flex; gap:0.75rem; align-items:center; flex-wrap:wrap;">
-        <button id="run-compaction-now" class="btn-ghost" type="button">Run nightly compaction now</button>
+        <button id="run-compaction-now" class="pill" type="button">Run nightly compaction now</button>
         <span id="compaction-status" class="meta">Checking…</span>
       </div>
     </article>
@@ -48,16 +48,12 @@
       <div id="notify-status" class="meta">Disabled</div>
       <div id="connection" class="status-chip" data-tone="info">Ready.</div>
     </article>
-    <article class="card" id="config-accent-card" style="display:none;">
-      <h2>Appearance</h2>
-      <p>Adjust the primary accent color used across the WebUI.</p>
-      <div class="config-input" id="config-accent-input-container"></div>
-    </article>
     <article class="card" id="config-general-card">
       <h2>Configuration</h2>
+      <p class="meta" id="config-general-intro">Every configurable variable of every plugin, in one place. Search by name, label, description, group or value.</p>
       <div class="config-search-row">
         <input id="config-search" type="search" placeholder="Search settings (name, label, description, group, value)" />
-        <button id="config-search-clear" class="btn-ghost" type="button">Clear</button>
+        <button id="config-search-clear" class="pill" type="button">Clear</button>
       </div>
       <div class="meta" id="config-search-status"></div>
       <div class="config-list" id="config-general-list">
@@ -68,110 +64,22 @@
       </div>
     </article>
     <article class="card warning-card" id="config-advanced-card">
-      <h2>Advanced Settings</h2>
-      <p class="warning-text" id="config-advanced-warning">Changing ports may render the service unavailable. Update Docker compose exposure before applying modifications.</p>
-      <div class="config-list" id="config-advanced-list">
-        <div class="meta">Loading…</div>
+      <!-- Folded by default, drawn like the Advanced section of a plugin's settings -->
+      <div id="config-advanced-toggle" style="display:flex; align-items:center; gap:8px; cursor:pointer; user-select:none;">
+        <span id="config-advanced-icon" style="font-size:0.65rem; transition:transform 0.2s;">▶</span>
+        <h2 style="margin:0;">Advanced Settings</h2>
+      </div>
+      <div id="config-advanced-body" style="display:none; margin-top:12px;">
+        <p class="warning-text" id="config-advanced-warning">Changing ports may render the service unavailable. Update Docker compose exposure before applying modifications.</p>
+        <div class="config-list" id="config-advanced-list">
+          <div class="meta">Loading…</div>
+        </div>
       </div>
     </article>
   </div>
 </section>
 
 <style>
-  /* Match develop: circular accent preset swatches in the Settings Appearance card. */
-  #config-accent-input-container {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-  }
-
-  #config-accent-input-container .accent-presets {
-    display: flex;
-    gap: 0.75rem;
-    align-items: center;
-  }
-
-  #config-accent-input-container .accent-presets button {
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    padding: 0;
-    cursor: pointer;
-  }
-
-  #config-accent-input-container .accent-presets button.is-active {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-    box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.55) inset;
-  }
-
-  #config-accent-input-container .accent-preset-custom-wrap {
-    position: relative;
-    display: inline-flex;
-  }
-
-  #config-accent-input-container .accent-color-input {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    opacity: 0;
-    cursor: pointer;
-  }
-
-  #config-accent-input-container .accent-preset-custom {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 1.05rem;
-    line-height: 1;
-    color: #fff;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
-    background: conic-gradient(#ff6b6b, #ffd166, #6bff88, #6bfefe, #6b7bff, #ff6bd6, #ff6b6b);
-  }
-
-  #config-accent-input-container .accent-preset-custom:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-  }
-
-  #config-accent-input-container .accent-actions {
-    display: flex;
-    gap: 0.5rem;
-    margin-left: 6px;
-  }
-
-  #config-accent-input-container .accent-actions button {
-    padding: 0.45rem 0.65rem;
-    border-radius: 8px;
-    border: 1px solid transparent;
-    cursor: pointer;
-  }
-
-  #config-accent-input-container .accent-actions .apply {
-    background: var(--accent);
-    color: var(--accent-contrast);
-  }
-
-  #config-accent-input-container .accent-actions .cancel {
-    background: transparent;
-    color: var(--text);
-    border: 1px solid rgba(255, 255, 255, 0.06);
-  }
-
-  #config-accent-input-container .accent-preview {
-    width: 68px;
-    height: 40px;
-    border-radius: 8px;
-    border: 1px solid transparent;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-    background: linear-gradient(90deg, var(--accent), var(--accent-dark));
-  }
-
   .config-search-row {
     display: flex;
     gap: 0.6rem;

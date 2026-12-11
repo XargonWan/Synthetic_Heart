@@ -2,7 +2,7 @@
   "provider_id": "xai_grok",
   "display_name": "xAI Grok",
   "description": "xAI Grok models via the OpenAI-compatible Chat Completions API",
-  "icon": "custom",
+  "icon": "xai",
   "protocol": "openai",
   "base_url": "https://api.x.ai/v1",
   "base_url_locked": true,

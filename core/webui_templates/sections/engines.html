@@ -11,13 +11,13 @@
 
             <!-- Toolbar -->
             <div style="display:flex; gap:10px; align-items:center; margin-bottom:18px; flex-wrap:wrap;">
-                <button id="ext-ep-add-btn" class="pill" style="font-weight:700;">+ Add Endpoint</button>
+                <button id="ext-ep-add-btn" class="pill">+ Add Endpoint</button>
                 <button id="ext-ep-refresh-btn" class="pill secondary" title="Reload list">↺ Refresh</button>
                 <span id="ext-ep-status" class="meta" style="font-size:0.85rem; color:var(--muted);"></span>
             </div>
 
             <!-- Endpoint list -->
-            <div id="ext-ep-list" style="display:flex; flex-direction:column; gap:14px;">
+            <div id="ext-ep-list" style="display:flex; flex-direction:column; gap:8px;">
                 <div class="meta" style="color:var(--muted);">Loading…</div>
             </div>
         </article>
@@ -27,31 +27,25 @@
             <h2>Engine Configuration</h2>
             <div class="meta" style="margin-bottom:14px;">Configure the active engine for each subsystem. Only engines you have added above are listed here.</div>
 
-            <!-- ── Cortex ────────────────────────────────────────────────────── -->
-            <h3 style="margin:0 0 6px; font-size:1rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.06em;">Cortex</h3>
+            <!-- ── Cortex ── -->
+            <div class="engine-route">
+            <h3 class="engine-route-title"><span class="engine-route-icon" data-route-icon="cortex" aria-hidden="true"></span>Cortex</h3>
             <div class="meta" style="margin-bottom:10px;">A <strong>Cortex</strong> is a category of runtime LLM backends (e.g. <em>llm_provider</em>, <em>agent</em>). Choose the Cortex kind first, then pick an engine.</div>
             <div id="components-cortex">
-                <div class="meta" id="components-cortex-summary">Loading…</div>
-
                 <div class="meta" id="components-cortex-controls" style="display:flex; gap:10px; align-items:center; margin-top:10px; flex-wrap:wrap;">
                     <select id="cortex-kind-select" style="min-width:200px;">
                     </select>
 
-                    <select id="cortex-engine-select" style="min-width:360px; font-size:1rem;">
+                    <select id="cortex-engine-select" style="min-width:min(360px,100%); max-width:100%; font-size:1rem;">
                     </select>
 
                     <!-- Model selector (populated dynamically from engine's supported_models) -->
                     <div id="cortex-model-picker" style="position:relative; display:none;">
                         <input id="cortex-model-search" type="text" placeholder="Search models…" autocomplete="off"
-                            style="min-width:320px;">
+                            style="min-width:min(320px,100%); max-width:100%;">
                         <div id="cortex-model-dropdown" style="display:none; position:absolute; top:100%; left:0; right:0; max-height:300px; overflow-y:auto; border:1px solid var(--border); border-radius:8px; background:var(--bg-card,#1a1a2e); z-index:999; margin-top:2px;"></div>
                     </div>
 
-                    <div id="cortex-engine-info" class="meta" style="min-width:260px;">
-                        <div style="font-weight:600;" id="cortex-engine-model">model: –</div>
-                        <div style="font-size:0.9rem; color:var(--muted);" id="cortex-engine-label">—</div>
-                        <div style="margin-top:6px;" id="cortex-engine-login-state">state: –</div>
-                    </div>
                     <button id="cortex-login-btn" class="pill">Login</button>
                     <div id="cortex-login-warning" class="meta" style="display:none; margin-top:8px; max-width:560px;">
                         <div style="font-weight:600;">If the login button is not working please:</div>
@@ -65,6 +59,12 @@
 
                 <!-- Per-endpoint extra config — shown only for external endpoints -->
                 <div id="cortex-engine-config-wrap" style="display:none; margin-top:14px; max-width:720px;">
+                    <!-- Folded behind "Advanced", drawn like the Advanced section of a plugin's settings -->
+                    <div id="engine-config-advanced-toggle" style="display:flex; align-items:center; gap:6px; margin-top:8px; margin-bottom:6px; cursor:pointer; user-select:none;">
+                        <span id="engine-config-advanced-icon" style="font-size:0.65rem; transition:transform 0.2s;">▶</span>
+                        <span style="font-size:0.8rem; font-weight:600; color:var(--muted);">Advanced</span>
+                    </div>
+                    <div id="engine-config-advanced-body" style="display:none;">
                     <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
                         <label style="font-weight:600; margin:0;">Engine Configuration</label>
                         <span style="color:var(--muted); font-weight:400; font-size:0.85rem;">(applies to this endpoint)</span>
@@ -84,43 +84,42 @@
                         <button id="engine-config-preset-save-btn" class="pill secondary" type="button" title="Save the current settings (and selected model) as a named preset">＋ Save current as preset</button>
                     </div>
 
-                    <!-- Apply-to-scopes toggle: point Cortex scopes at this engine + the preset model -->
-                    <div id="engine-config-scopes-row" style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:12px; padding:8px 10px; border:1px solid var(--border,#444); border-radius:8px; background:var(--background,#1a1a22);">
-                        <span style="font-size:0.82rem; font-weight:600; color:var(--muted);">Apply to scopes</span>
-                        <label style="display:flex; align-items:center; gap:4px; font-size:0.82rem; cursor:pointer;"><input type="checkbox" id="engine-config-scope-base" value="base"> Base</label>
-                        <label style="display:flex; align-items:center; gap:4px; font-size:0.82rem; cursor:pointer;"><input type="checkbox" id="engine-config-scope-agent" value="agent"> Agent</label>
-                        <label style="display:flex; align-items:center; gap:4px; font-size:0.82rem; cursor:pointer;"><input type="checkbox" id="engine-config-scope-grillo" value="grillo"> Grillo</label>
-                        <label style="display:flex; align-items:center; gap:4px; font-size:0.82rem; cursor:pointer;"><input type="checkbox" id="engine-config-scope-trainer" value="trainer"> Trainer</label>
-                        <label style="display:flex; align-items:center; gap:4px; font-size:0.82rem; cursor:pointer;"><input type="checkbox" id="engine-config-scope-vessel" value="vessel"> Rift Vessel</label>
-                        <label style="display:flex; align-items:center; gap:4px; font-size:0.82rem; cursor:pointer;"><input type="checkbox" id="engine-config-scope-dsp" value="dsp"> SOUL / DSP</label>
-                        <label style="display:flex; align-items:center; gap:4px; font-size:0.82rem; cursor:pointer;"><input type="checkbox" id="engine-config-scope-live" value="live"> Live</label>
-                        <span style="font-size:0.78rem; color:var(--muted);">Apply / ＋ Save will point the checked scopes at this engine's model (scope overrides).</span>
-                    </div>
-
                     <!-- Structured editor: toggles + value boxes rendered from the current extra_config -->
                     <div id="engine-config-fields" style="display:flex; flex-direction:column; gap:10px;"></div>
 
-                    <!-- Advanced keys (grammar / response_format / anything not covered above) -->
-                    <details id="engine-config-advanced" style="margin-top:12px;">
-                        <summary style="cursor:pointer; font-size:0.82rem; font-weight:600; color:var(--muted);">Advanced / raw keys</summary>
-                        <div style="display:flex; flex-direction:column; gap:10px; margin-top:10px;">
-                            <div>
-                                <label for="cortex-engine-config-grammar" style="display:block; margin-bottom:3px; font-size:0.82rem; font-weight:600;">grammar <span style="color:var(--muted); font-weight:400;">(GBNF grammar string, sent via extra_body)</span></label>
-                                <textarea id="cortex-engine-config-grammar" rows="3" spellcheck="false" placeholder="root ::= ..."
-                                    style="width:100%; padding:8px 10px; background:var(--background); color:var(--text); border:1px solid var(--border,#444); border-radius:8px; font-family:monospace; font-size:0.82rem; resize:vertical;"></textarea>
-                            </div>
-                            <div>
-                                <label for="cortex-engine-config-response-format" style="display:block; margin-bottom:3px; font-size:0.82rem; font-weight:600;">response_format <span style="color:var(--muted); font-weight:400;">(JSON object, forwarded verbatim)</span></label>
-                                <textarea id="cortex-engine-config-response-format" rows="2" spellcheck="false" placeholder='{"type": "json_object"}'
-                                    style="width:100%; padding:8px 10px; background:var(--background); color:var(--text); border:1px solid var(--border,#444); border-radius:8px; font-family:monospace; font-size:0.82rem; resize:vertical;"></textarea>
-                            </div>
-                            <div>
-                                <label for="cortex-engine-config-raw" style="display:block; margin-bottom:3px; font-size:0.82rem; font-weight:600;">Other keys <span style="color:var(--muted); font-weight:400;">(provider-specific keys not covered above — JSON object, merged on save)</span></label>
-                                <textarea id="cortex-engine-config-raw" rows="3" spellcheck="false" placeholder='{"venice_parameters": {...}}'
-                                    style="width:100%; padding:8px 10px; background:var(--background); color:var(--text); border:1px solid var(--border,#444); border-radius:8px; font-family:monospace; font-size:0.82rem; resize:vertical;"></textarea>
-                            </div>
+                    <!-- Scope overrides: a block of its own (not a bordered strip of the preset bar) -->
+                    <div id="engine-config-scopes-row" style="margin-top:16px;">
+                        <div style="font-size:0.8rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); margin-bottom:6px;">Scope overrides <span style="text-transform:none; letter-spacing:0; font-size:0.75rem;">(apply to scopes)</span></div>
+                        <div style="display:flex; flex-direction:column; align-items:flex-start; gap:6px;">
+                            <label style="display:flex; align-items:center; gap:4px; font-size:0.82rem; cursor:pointer;"><input type="checkbox" id="engine-config-scope-base" value="base"> Base</label>
+                            <label style="display:flex; align-items:center; gap:4px; font-size:0.82rem; cursor:pointer;"><input type="checkbox" id="engine-config-scope-agent" value="agent"> Agent</label>
+                            <label style="display:flex; align-items:center; gap:4px; font-size:0.82rem; cursor:pointer;"><input type="checkbox" id="engine-config-scope-grillo" value="grillo"> Grillo</label>
+                            <label style="display:flex; align-items:center; gap:4px; font-size:0.82rem; cursor:pointer;"><input type="checkbox" id="engine-config-scope-trainer" value="trainer"> Trainer</label>
+                            <label style="display:flex; align-items:center; gap:4px; font-size:0.82rem; cursor:pointer;"><input type="checkbox" id="engine-config-scope-vessel" value="vessel"> Rift Vessel</label>
+                            <label style="display:flex; align-items:center; gap:4px; font-size:0.82rem; cursor:pointer;"><input type="checkbox" id="engine-config-scope-dsp" value="dsp"> SOUL / DSP</label>
+                            <label id="engine-config-scope-live-wrap" style="display:none; align-items:center; gap:4px; font-size:0.82rem; cursor:pointer;"><input type="checkbox" id="engine-config-scope-live" value="live"> Live</label>
                         </div>
-                    </details>
+                        <div style="margin-top:6px; font-size:0.78rem; color:var(--muted);">Apply / ＋ Save will point the checked scopes at this engine's model (scope overrides).</div>
+                    </div>
+
+                    <!-- Keys not covered above: grammar / response_format / anything provider-specific -->
+                    <div style="display:flex; flex-direction:column; gap:10px; margin-top:12px;">
+                        <div>
+                            <label for="cortex-engine-config-grammar" style="display:block; margin-bottom:3px; font-size:0.82rem; font-weight:600;">grammar <span style="color:var(--muted); font-weight:400;">(GBNF grammar string, sent via extra_body)</span></label>
+                            <textarea id="cortex-engine-config-grammar" rows="3" spellcheck="false" placeholder="root ::= ..."
+                                style="width:100%; padding:8px 10px; background:var(--background); color:var(--text); border:1px solid var(--border,#444); border-radius:8px; font-family:monospace; font-size:0.82rem; resize:vertical;"></textarea>
+                        </div>
+                        <div>
+                            <label for="cortex-engine-config-response-format" style="display:block; margin-bottom:3px; font-size:0.82rem; font-weight:600;">response_format <span style="color:var(--muted); font-weight:400;">(JSON object, forwarded verbatim)</span></label>
+                            <textarea id="cortex-engine-config-response-format" rows="2" spellcheck="false" placeholder='{"type": "json_object"}'
+                                style="width:100%; padding:8px 10px; background:var(--background); color:var(--text); border:1px solid var(--border,#444); border-radius:8px; font-family:monospace; font-size:0.82rem; resize:vertical;"></textarea>
+                        </div>
+                        <div>
+                            <label for="cortex-engine-config-raw" style="display:block; margin-bottom:3px; font-size:0.82rem; font-weight:600;">Other keys <span style="color:var(--muted); font-weight:400;">(provider-specific keys not covered above — JSON object, merged on save)</span></label>
+                            <textarea id="cortex-engine-config-raw" rows="3" spellcheck="false" placeholder='{"venice_parameters": {...}}'
+                                style="width:100%; padding:8px 10px; background:var(--background); color:var(--text); border:1px solid var(--border,#444); border-radius:8px; font-family:monospace; font-size:0.82rem; resize:vertical;"></textarea>
+                        </div>
+                    </div>
 
                     <div style="margin-top:5px; font-size:0.8rem; color:var(--muted);">
                         Toggles and value boxes edit the <code>extra_config</code> of this endpoint. Leave a field empty to
@@ -130,24 +129,25 @@
                         <button id="cortex-engine-config-save" class="pill" type="button">Save Config</button>
                         <span id="cortex-engine-config-status" class="meta" style="font-size:0.85rem;"></span>
                     </div>
+                    </div>
                 </div>
 
-                <div class="components-list" id="components-cortex-list"></div>
 
                 <!-- Ordered fallback engines: tried in turn when the active engine is unavailable -->
                 <div style="margin-top:20px; padding-top:16px; border-top:1px dashed var(--border,#444);">
                     <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;">
                         <h4 style="margin:0; font-size:0.95rem; color:var(--text);">Fallback</h4>
-                        <button id="cortex-add-fallback-btn" class="pill secondary" title="Add a fallback engine" style="padding:6px 12px; font-weight:600;">＋</button>
+                        <button id="cortex-add-fallback-btn" class="pill secondary" title="Add a fallback engine">＋ Add fallback</button>
                     </div>
                     <div class="meta" style="margin-bottom:10px;">Engines tried in order, after the legacy single fallback engine, when the active one returns nothing or times out.</div>
                     <div id="cortex-fallback-list" class="components-list"><div class="meta">No fallback engines configured.</div></div>
                 </div>
             </div>
+            </div>
 
             <!-- ── Vox ────────────────────────────────────────────────────── -->
-            <div style="margin-top:28px; padding-top:20px; border-top:1px solid var(--border,#444);">
-                <h3 style="margin:0 0 6px; font-size:1rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.06em;">Vox — Text to Speech</h3>
+            <div class="engine-route">
+                <h3 class="engine-route-title"><span class="engine-route-icon" data-route-icon="vox" aria-hidden="true"></span>Vox — Text to Speech</h3>
                 <div class="meta" style="margin-bottom:10px;">File-based TTS engines. Select the active engine using the dropdown below.</div>
                 <div id="vox-controls" style="display:flex; gap:12px; align-items:flex-start; margin-bottom:12px; flex-wrap:wrap;">
                     <select id="vox-engine-select" style="min-width:220px;">
@@ -158,21 +158,16 @@
                     <!-- generic voice selector shown for any engine that exposes speakers -->
                     <select id="vox-voice-select" style="min-width:200px; display:none;" title="Select the voice used by the active Vox engine">
                     </select>
-                    <button id="vox-voice-play-btn" title="Preview voice" style="display:none; padding:8px 12px; font-weight:600;">▶</button>
+                    <button id="vox-voice-play-btn" class="pill" title="Preview voice" style="display:none;">▶</button>
                     <!-- voice manager shown for engines that support adding voices by URL (e.g. Fish Audio) -->
-                    <button id="vox-manage-voices-btn" class="pill secondary" title="Add voices by URL and manage the voice list" style="display:none; padding:8px 14px; font-weight:600;">🎙 Manage Voices</button>
-                    <div id="vox-engine-info" class="meta" style="min-width:260px; display:none;">
-                        <div style="font-weight:600;" id="vox-engine-label">—</div>
-                        <div style="font-size:0.9rem; color:var(--muted);" id="vox-engine-description">—</div>
-                    </div>
+                    <button id="vox-manage-voices-btn" class="pill secondary" title="Add voices by URL and manage the voice list" style="display:none;">🎙 Manage Voices</button>
                 </div>
-                <div class="components-list" id="components-vox-list"><div class="meta">Loading…</div></div>
 
                 <!-- Ordered fallback engines: tried in turn when the active engine is unavailable -->
                 <div style="margin-top:20px; padding-top:16px; border-top:1px dashed var(--border,#444);">
                     <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;">
                         <h4 style="margin:0; font-size:0.95rem; color:var(--text);">Fallback</h4>
-                        <button id="vox-add-fallback-btn" class="pill secondary" title="Add a fallback engine" style="padding:6px 12px; font-weight:600;">＋</button>
+                        <button id="vox-add-fallback-btn" class="pill secondary" title="Add a fallback engine">＋ Add fallback</button>
                     </div>
                     <div class="meta" style="margin-bottom:10px;">Engines tried in order when the active one is unavailable. If all of them fail the reply is delivered as text only.</div>
                     <div id="vox-fallback-list" class="components-list"><div class="meta">No fallback engines configured.</div></div>
@@ -182,7 +177,7 @@
                 <div style="margin-top:20px; padding-top:16px; border-top:1px dashed var(--border,#444);">
                     <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;">
                         <h4 style="margin:0; font-size:0.95rem; color:var(--text);">Language overrides</h4>
-                        <button id="vox-add-lang-override-btn" class="pill secondary" style="padding:6px 12px; font-weight:600;">＋ Add language override</button>
+                        <button id="vox-add-lang-override-btn" class="pill secondary">＋ Add language override</button>
                     </div>
                     <div class="meta" style="margin-bottom:10px;">Route TTS to a different engine / model / voice per detected language. Languages not listed use the default engine above.</div>
                     <div id="vox-lang-overrides-list" class="components-list"><div class="meta">No overrides configured.</div></div>
@@ -208,17 +203,17 @@
                             </div>
                         </div>
                         <div style="margin-top:12px; display:flex; gap:10px;">
-                            <button id="vox-lang-override-save" class="pill primary" style="padding:7px 16px; font-weight:600;">Save</button>
-                            <button id="vox-lang-override-cancel" class="pill secondary" style="padding:7px 16px; font-weight:600;">Cancel</button>
-                            <button id="vox-lang-override-delete" class="pill danger" style="display:none; padding:7px 16px; font-weight:600;">Delete</button>
+                            <button id="vox-lang-override-save" class="pill pill-accent">Save</button>
+                            <button id="vox-lang-override-cancel" class="pill secondary">Cancel</button>
+                            <button id="vox-lang-override-delete" class="pill danger" style="display:none;">Delete</button>
                         </div>
                     </div>
                 </div>
             </div>
 
             <!-- ── Auris ───────────────────────────────────────────────────── -->
-            <div style="margin-top:28px; padding-top:20px; border-top:1px solid var(--border,#444);">
-                <h3 style="margin:0 0 6px; font-size:1rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.06em;">Auris — Speech to Text</h3>
+            <div class="engine-route">
+                <h3 class="engine-route-title"><span class="engine-route-icon" data-route-icon="auris" aria-hidden="true"></span>Auris — Speech to Text</h3>
                 <div class="meta" style="margin-bottom:10px;">File-based STT engines. Select the active engine using the dropdown below.</div>
                 <div id="auris-controls" style="display:flex; gap:12px; align-items:flex-start; margin-bottom:12px; flex-wrap:wrap;">
                     <select id="auris-engine-select" style="min-width:220px;">
@@ -226,18 +221,13 @@
                     <!-- model picker shown when the active engine/endpoint exposes multiple models -->
                     <select id="auris-model-select" style="min-width:200px; display:none;" title="Select the model used by the active Auris engine">
                     </select>
-                    <div id="auris-engine-info" class="meta" style="min-width:260px; display:none;">
-                        <div style="font-weight:600;" id="auris-engine-label">—</div>
-                        <div style="font-size:0.9rem; color:var(--muted);" id="auris-engine-description">—</div>
-                    </div>
                 </div>
-                <div class="components-list" id="components-auris-list"><div class="meta">Loading…</div></div>
 
                 <!-- Ordered fallback engines: tried in turn when the active engine is unavailable -->
                 <div style="margin-top:20px; padding-top:16px; border-top:1px dashed var(--border,#444);">
                     <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;">
                         <h4 style="margin:0; font-size:0.95rem; color:var(--text);">Fallback</h4>
-                        <button id="auris-add-fallback-btn" class="pill secondary" title="Add a fallback engine" style="padding:6px 12px; font-weight:600;">＋</button>
+                        <button id="auris-add-fallback-btn" class="pill secondary" title="Add a fallback engine">＋ Add fallback</button>
                     </div>
                     <div class="meta" style="margin-bottom:10px;">Engines tried in order when the active one is unavailable or hears nothing. If all fail the message is handled without a transcript.</div>
                     <div id="auris-fallback-list" class="components-list"><div class="meta">No fallback engines configured.</div></div>
@@ -245,43 +235,46 @@
             </div>
 
             <!-- ── Iris ────────────────────────────────────────────────────── -->
-            <div style="margin-top:28px; padding-top:20px; border-top:1px solid var(--border,#444);">
-                <h3 style="margin:0 0 6px; font-size:1rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.06em;">Iris — Image &amp; Video Understanding</h3>
+            <div class="engine-route">
+                <h3 class="engine-route-title"><span class="engine-route-icon" data-route-icon="iris" aria-hidden="true"></span>Iris — Image &amp; Video Understanding</h3>
                 <div class="meta" style="margin-bottom:10px;">Vision engines for analysing images and video frames. Select the active engine using the dropdown below.</div>
                 <div id="iris-controls" style="display:flex; gap:12px; align-items:flex-start; margin-bottom:12px; flex-wrap:wrap;">
                     <select id="iris-engine-select" style="min-width:220px;">
                     </select>
                     <select id="iris-model-select" style="min-width:200px; display:none;" title="Select the model used by the active Iris engine">
                     </select>
-                    <button id="iris-probe-models-btn" class="pill secondary" style="padding:8px 14px; display:none;" title="Send a photo to each model that does not declare vision; only the ones that answer are listed"></button>
+                    <button id="iris-probe-models-btn" class="pill secondary" style="display:none;" title="Send a photo to each model that does not declare vision; only the ones that answer are listed"></button>
                     <span id="iris-model-hint" class="meta" style="display:none; align-self:center;"></span>
-                    <div id="iris-engine-info" class="meta" style="min-width:260px; display:none;">
-                        <div style="font-weight:600;" id="iris-engine-label">—</div>
-                        <div style="font-size:0.9rem; color:var(--muted);" id="iris-engine-description">—</div>
-                    </div>
                 </div>
 
                 <!-- Vision prompt sent to the Iris engine; its returned description is injected into the next turn as context -->
                 <div id="iris-prompt-wrap" style="display:none; margin-bottom:14px; max-width:720px;">
-                    <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px; flex-wrap:wrap;">
-                        <label for="iris-default-prompt" style="font-weight:600; margin:0;">Vision prompt</label>
-                        <span style="color:var(--muted); font-weight:400; font-size:0.85rem;">(sent to the Iris engine when an image/video arrives; the description is injected into the next turn as context)</span>
+                    <!-- Folded behind "Advanced", drawn like the Advanced section of a plugin's settings -->
+                    <div id="iris-prompt-advanced-toggle" style="display:flex; align-items:center; gap:6px; margin-top:8px; margin-bottom:6px; cursor:pointer; user-select:none;">
+                        <span id="iris-prompt-advanced-icon" style="font-size:0.65rem; transition:transform 0.2s;">▶</span>
+                        <span style="font-size:0.8rem; font-weight:600; color:var(--muted);">Advanced</span>
                     </div>
-                    <textarea id="iris-default-prompt" rows="3" spellcheck="false" placeholder="Describe this image in detail."
-                        style="width:100%; padding:8px 10px; background:var(--background); color:var(--text); border:1px solid var(--border,#444); border-radius:8px; font-size:0.85rem; resize:vertical; box-sizing:border-box;"></textarea>
-                    <div style="display:flex; gap:10px; align-items:center; margin-top:8px;">
-                        <button id="iris-default-prompt-save" class="pill" type="button">Save Prompt</button>
-                        <span id="iris-default-prompt-status" class="meta" style="font-size:0.85rem;"></span>
+                    <div id="iris-prompt-advanced-body" style="display:none;">
+                        <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px; flex-wrap:wrap;">
+                            <label for="iris-default-prompt" style="font-weight:600; margin:0;">Vision prompt</label>
+                            <span style="color:var(--muted); font-weight:400; font-size:0.85rem;">(sent to the Iris engine when an image/video arrives; the description is injected into the next turn as context)</span>
+                        </div>
+                        <textarea id="iris-default-prompt" rows="3" spellcheck="false" placeholder="Describe this image in detail."
+                            style="width:100%; padding:8px 10px; background:var(--background); color:var(--text); border:1px solid var(--border,#444); border-radius:8px; font-size:0.85rem; resize:vertical; box-sizing:border-box;"></textarea>
+                        <div style="display:flex; gap:10px; align-items:center; margin-top:8px;">
+                            <button id="iris-default-prompt-save" class="pill" type="button">Save Prompt</button>
+                            <button id="iris-default-prompt-reset" class="pill secondary" type="button" title="Put the default text back and save it">Reset</button>
+                            <span id="iris-default-prompt-status" class="meta" style="font-size:0.85rem;"></span>
+                        </div>
                     </div>
                 </div>
 
-                <div class="components-list" id="components-iris-list"><div class="meta">Loading…</div></div>
 
                 <!-- Ordered fallback engines: tried in turn when the active engine is unavailable -->
                 <div style="margin-top:20px; padding-top:16px; border-top:1px dashed var(--border,#444);">
                     <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;">
                         <h4 style="margin:0; font-size:0.95rem; color:var(--text);">Fallback</h4>
-                        <button id="iris-add-fallback-btn" class="pill secondary" title="Add a fallback engine" style="padding:6px 12px; font-weight:600;">＋</button>
+                        <button id="iris-add-fallback-btn" class="pill secondary" title="Add a fallback engine">＋ Add fallback</button>
                     </div>
                     <div class="meta" style="margin-bottom:10px;">Engines tried in order when the active one is unavailable or returns no description. If all fail the Synth is told vision is unavailable.</div>
                     <div id="iris-fallback-list" class="components-list"><div class="meta">No fallback engines configured.</div></div>
@@ -289,16 +282,13 @@
             </div>
 
             <!-- ── Live ────────────────────────────────────────────────────── -->
-            <div style="margin-top:28px; padding-top:20px; border-top:1px solid var(--border,#444);">
-                <h3 style="margin:0 0 6px; font-size:1rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.06em;">Live — Real-time Streaming</h3>
+            <!-- Not part of the Core: shown only while an extension has registered a Live engine. -->
+            <div id="live-section" class="engine-route" style="display:none;">
+                <h3 class="engine-route-title"><span class="engine-route-icon" data-route-icon="live" aria-hidden="true"></span>Live — Real-time Streaming</h3>
                 <div class="meta" style="margin-bottom:10px;">Bidirectional streaming engines (audio in + TTS out in real time). VAD is handled by <code>core.vad_service</code> — not listed here.</div>
                 <div id="live-controls" style="display:flex; gap:12px; align-items:flex-start; margin-bottom:12px; flex-wrap:wrap;">
                     <select id="live-engine-select" style="min-width:220px;">
                     </select>
-                    <div id="live-engine-info" class="meta" style="min-width:260px; display:none;">
-                        <div style="font-weight:600;" id="live-engine-label">—</div>
-                        <div style="font-size:0.9rem; color:var(--muted);" id="live-engine-description">—</div>
-                    </div>
                 </div>
                 <!-- Live voice configuration (visible when a live engine is active) -->
                 <div id="live-voice-config" style="display:none; margin-bottom:14px; padding:12px; background:var(--card-bg,#1a1a2e); border:1px solid var(--border,#444); border-radius:8px;">
@@ -369,24 +359,23 @@
                         </div>
                     </div>
                 </div>
-                <div class="components-list" id="components-live-list"><div class="meta">Loading…</div></div>
             </div>
+        </article>
 
-            <!-- ── Scope Overrides ──────────────────────────────────────── -->
-            <div style="margin-top:28px; padding-top:20px; border-top:1px solid var(--border,#444);">
-                <h3 style="margin:0 0 6px; font-size:1rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.06em;">Scope Overrides</h3>
+        <!-- ── Scope overrides: a block of their own ──────────────────────── -->
+        <article class="card" id="scope-overrides-card">
+            <h2 class="engine-route-title"><span class="engine-route-icon" data-route-icon="scopes" aria-hidden="true"></span>Scope Overrides</h2>
                 <div class="meta" style="margin-bottom:10px;">Override the engine <em>and</em> model for specific contexts (Grillo, Trainer, Agent, Rift Vessel). Each selector is a single <strong>engine / model</strong> combo — e.g. <code>harmonyai / qwen-3.5b</code>. Pick a bare engine to use its default model, or "Default" to inherit the global Cortex selection.</div>
                 <div id="cortex-scopes" style="display:flex; gap:16px; align-items:center; flex-wrap:wrap;">
                     <!-- scope override selectors (Grillo / Trainer / Agent / Rift Vessel) populated by JS -->
                 </div>
-            </div>
         </article>
 
     </div>
 
     <!-- ── Add / Edit modal (2-step wizard) ───────────────────────────── -->
     <div id="ext-ep-modal" style="display:none; position:fixed; inset:0; z-index:60000; background:rgba(0,0,0,0.6); align-items:center; justify-content:center;">
-        <div style="background:var(--bg-card,#1a1a2e); border:1px solid var(--border,#444); border-radius:14px; padding:28px 32px; min-width:440px; max-width:640px; width:93%; max-height:92vh; overflow-y:auto; box-shadow:0 8px 32px rgba(0,0,0,0.5);">
+        <div style="background:var(--bg-card,#1a1a2e); border:1px solid var(--border,#444); border-radius:14px; padding:clamp(16px,4vw,28px) clamp(14px,4vw,32px); min-width:min(440px,100%); max-width:640px; width:93%; box-sizing:border-box; max-height:92vh; overflow-y:auto; box-shadow:0 8px 32px rgba(0,0,0,0.5);">
             <h3 id="ext-ep-modal-title" style="margin:0 0 6px;">Add External Endpoint</h3>
             <div id="ext-ep-modal-error" style="display:none; margin-bottom:14px; padding:10px 14px; background:rgba(192,57,43,0.15); border:1px solid var(--danger,#c0392b); border-radius:8px; color:var(--danger,#c0392b); font-size:0.9rem;"></div>
 
@@ -404,7 +393,7 @@
             <div id="ext-ep-step-form" style="display:none;">
                 <!-- Back button + provider name shown for add mode -->
                 <div id="ext-ep-form-provider-header" style="display:flex; align-items:center; gap:10px; margin-bottom:16px;">
-                    <button type="button" id="ext-ep-back-btn" class="pill secondary" style="padding:5px 12px; font-size:0.85rem;">← Change</button>
+                    <button type="button" id="ext-ep-back-btn" class="pill secondary sm">← Change</button>
                     <span id="ext-ep-form-provider-name" style="font-weight:600; font-size:1rem;"></span>
                 </div>
 
@@ -432,8 +421,7 @@
                         <div style="display:flex; gap:6px; align-items:center;">
                             <input id="ext-ep-form-url" type="url" placeholder="http://localhost:8000" autocomplete="off"
                                 style="flex:1; padding:9px 12px; background:var(--background); color:var(--text); border:1px solid var(--primary); border-radius:8px; box-sizing:border-box;">
-                            <button type="button" id="ext-ep-url-unlock-btn" title="Override URL"
-                                style="display:none; background:none; border:1px solid var(--border,#444); border-radius:8px; padding:7px 10px; cursor:pointer; color:var(--muted); font-size:0.9rem;">🔓</button>
+                            <button type="button" id="ext-ep-url-unlock-btn" class="pill" title="Override URL" style="display:none;">🔓</button>
                         </div>
                     </div>
 
@@ -490,47 +478,75 @@
 </section>
 <!-- ── Endpoint card template (cloned by JS) ───────────────────────────── -->
 <template id="ext-ep-card-tpl">
-    <div class="ext-ep-card" style="border:1px solid var(--border,#444); border-radius:10px; padding:16px 18px; background:var(--bg-card,#1a1a2e);">
-        <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap;">
-            <span class="ext-ep-label" style="font-weight:700; font-size:1.05rem;"></span>
+    <div class="ext-ep-card" style="border:1px solid var(--border,#444); border-radius:8px; padding:8px 12px; background:var(--bg-card,#1a1a2e);">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span class="ext-ep-icon" aria-hidden="true" style="font-size:1.15rem; line-height:1;"></span>
+            <span class="ext-ep-label" style="font-weight:700; font-size:0.95rem;"></span>
             <span class="ext-ep-protocol badge" style="font-size:0.75rem; padding:2px 8px; border-radius:12px; background:var(--primary,#7b61ff); color:#fff;"></span>
-            <span class="ext-ep-enabled-badge" style="font-size:0.75rem; padding:2px 8px; border-radius:12px;"></span>
-            <span class="ext-ep-probe-badge" style="font-size:0.75rem; padding:2px 8px; border-radius:12px; background:var(--border,#444);"></span>
-            <div style="flex:1;"></div>
-            <button class="ext-ep-edit-btn pill secondary" style="padding:5px 12px; font-size:0.85rem;">Edit</button>
-            <button class="ext-ep-toggle-btn pill" style="padding:5px 12px; font-size:0.85rem;"></button>
-            <button class="ext-ep-probe-btn pill" style="padding:5px 12px; font-size:0.85rem;">Probe</button>
+            <!-- The state labels are the buttons: enabled/disabled turns the endpoint on or off,
+                 probe: ... runs the probe. Their colour is the state (green / red). -->
+            <button type="button" class="ext-ep-enabled-badge" style="font-size:0.75rem; padding:2px 10px; border-radius:12px; border:0; cursor:pointer;"></button>
+            <button type="button" class="ext-ep-probe-badge" style="font-size:0.75rem; padding:2px 10px; border-radius:12px; border:0; cursor:pointer;"></button>
             <span class="ext-ep-probe-echo" style="font-size:0.85rem; margin-left:2px;"></span>
-            <button class="ext-ep-delete-btn pill" style="padding:5px 12px; font-size:0.85rem; background:var(--danger,#c0392b); color:#fff;">Delete</button>
+            <div style="flex:1;"></div>
+            <button class="ext-ep-edit-btn pill secondary sm">Edit</button>
+            <button class="ext-ep-delete-btn pill danger sm">Delete</button>
         </div>
 
-        <div style="color:var(--muted); font-size:0.85rem; margin-bottom:10px;" class="ext-ep-url"></div>
+        <details class="ext-ep-details" style="margin-top:6px;">
+            <summary style="cursor:pointer; color:var(--muted); font-size:0.8rem;">Details</summary>
 
-        <!-- Capabilities (auto-detected) + Overrides (manual) -->
-        <div style="margin-bottom:12px;">
+            <div style="color:var(--muted); font-size:0.85rem; margin:10px 0;" class="ext-ep-url"></div>
+
+            <!-- Capabilities (auto-detected) + Overrides (manual) -->
             <div style="margin-bottom:12px;">
-                <div style="font-size:0.8rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); margin-bottom:6px;">Capabilities <span style="text-transform:none; letter-spacing:0; font-size:0.75rem;">(auto-detected)</span></div>
-                <div class="ext-ep-capabilities" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
+                <div style="margin-bottom:12px;">
+                    <div style="font-size:0.8rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); margin-bottom:6px;">Capabilities <span style="text-transform:none; letter-spacing:0; font-size:0.75rem;">(auto-detected)</span></div>
+                    <div class="ext-ep-capabilities" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
+                </div>
+                <div>
+                    <div style="font-size:0.8rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); margin-bottom:6px;">Overrides <span style="text-transform:none; letter-spacing:0; font-size:0.75rem;">(force a subsystem on)</span></div>
+                    <div class="ext-ep-overrides" style="display:flex; gap:16px; flex-wrap:wrap;"></div>
+                </div>
             </div>
-            <div>
-                <div style="font-size:0.8rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); margin-bottom:6px;">Overrides <span style="text-transform:none; letter-spacing:0; font-size:0.75rem;">(force a subsystem on)</span></div>
-                <div class="ext-ep-overrides" style="display:flex; gap:16px; flex-wrap:wrap;"></div>
+
+            <!-- Model selector -->
+            <div class="ext-ep-model-row" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <label style="font-size:0.85rem; font-weight:600; min-width:110px;">Available Models</label>
+                <select class="ext-ep-model-dropdown"
+                    style="padding:6px 10px; background:var(--background); color:var(--text); border:1px solid var(--primary); border-radius:8px; min-width:220px; flex:1; max-width:400px;"></select>
+                <input class="ext-ep-model-select" type="text" autocomplete="off" placeholder="Enter a model name…"
+                    style="display:none; padding:6px 10px; background:var(--background); color:var(--text); border:1px solid var(--primary); border-radius:8px; min-width:220px; flex:1; max-width:400px;">
+                <button class="ext-ep-model-test pill secondary sm">Test</button>
+                <span class="ext-ep-model-test-echo" style="font-size:0.85rem; margin-left:2px;"></span>
+                <button class="ext-ep-vision-test pill secondary sm" title="Send a test image to this endpoint and show the returned description">👁 Test Vision</button>
+                <span class="ext-ep-vision-test-echo" style="font-size:0.85rem; margin-left:2px;"></span>
             </div>
-        </div>
 
-        <!-- Model selector -->
-        <div class="ext-ep-model-row" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-            <label style="font-size:0.85rem; font-weight:600; min-width:110px;">Available Models</label>
-            <select class="ext-ep-model-dropdown"
-                style="padding:6px 10px; background:var(--background); color:var(--text); border:1px solid var(--primary); border-radius:8px; min-width:220px; flex:1; max-width:400px;"></select>
-            <input class="ext-ep-model-select" type="text" autocomplete="off" placeholder="Enter a model name…"
-                style="display:none; padding:6px 10px; background:var(--background); color:var(--text); border:1px solid var(--primary); border-radius:8px; min-width:220px; flex:1; max-width:400px;">
-            <button class="ext-ep-model-test pill secondary" style="padding:5px 12px; font-size:0.85rem;">Test</button>
-            <span class="ext-ep-model-test-echo" style="font-size:0.85rem; margin-left:2px;"></span>
-            <button class="ext-ep-vision-test pill secondary" style="padding:5px 12px; font-size:0.85rem;" title="Send a test image to this endpoint and show the returned description">👁 Test Vision</button>
-            <span class="ext-ep-vision-test-echo" style="font-size:0.85rem; margin-left:2px;"></span>
-        </div>
-
-        <div class="ext-ep-probe-time" style="font-size:0.78rem; color:var(--muted); margin-top:8px;"></div>
+            <div class="ext-ep-probe-time" style="font-size:0.78rem; color:var(--muted); margin-top:8px;"></div>
+        </details>
     </div>
 </template>
+
+<style>
+    /* Each route of the engine configuration is a block of its own */
+    .engine-route {
+        margin-top: 18px;
+        padding: clamp(14px, 3vw, 20px);
+        border: 1px solid var(--border, #444);
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.025);
+    }
+    .engine-route-title {
+        display: flex;
+        align-items: center;
+        gap: 0.55rem;
+        margin: 0 0 6px;
+        font-size: 1rem;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+    }
+    h2.engine-route-title { font-size: inherit; color: inherit; text-transform: none; letter-spacing: normal; }
+    .engine-route-icon { display: inline-flex; color: var(--accent); }
+</style>

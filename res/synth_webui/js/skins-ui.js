@@ -22,6 +22,9 @@
         }
     }
 
+    // Skins whose "More" is open, kept across redraws (an upload or an activation redraws the grid).
+    const _openSkins = new Set();
+
     function renderSkins(skins){
         const grid = document.getElementById('skins-grid');
         if(!grid) return;
@@ -41,8 +44,13 @@
                 preview.innerHTML = '<div class="meta">No preview</div>';
             }
 
-            // Title
-            const title = document.createElement('div'); title.innerHTML = `<strong>${escapeHtml(s.name)}</strong>`;
+            // Title row: the name, with Activate at the right end
+            const titleRow = document.createElement('div'); titleRow.className='skin-title-row';
+            const title = document.createElement('strong'); title.textContent = s.name;
+            const act = document.createElement('button'); act.className='pill pill-accent skin-activate'; act.type='button'; act.textContent='Activate';
+            act.disabled = !s.valid;
+            act.addEventListener('click', ()=> activateSkin(s.folder || s.name, act));
+            titleRow.appendChild(title); titleRow.appendChild(act);
 
             // Metadata
             let metaHtml = '';
@@ -52,24 +60,17 @@
             if(s.description) metaHtml += `<div class="skin-description"><small>${escapeHtml(s.description)}</small></div>`;
             const meta = document.createElement('div'); meta.className='skin-meta'; meta.innerHTML = metaHtml;
 
-            // Actions row 1: Activate + status
-            const actions = document.createElement('div'); actions.className='skin-actions';
-            const act = document.createElement('button'); act.className='btn-primary'; act.textContent='Activate';
-            act.disabled = !s.valid;
-            act.addEventListener('click', ()=> activateSkin(s.folder || s.name, act));
-            const info = document.createElement('button'); info.className='btn-ghost'; info.textContent = s.vrm_present? 'Has VRM':'No VRM'; info.disabled=true;
-            actions.appendChild(act); actions.appendChild(info);
-
             // Actions row 2: Download, Upload VRM, Upload Preview, Delete
             const actions2 = document.createElement('div'); actions2.className='skin-actions skin-actions-editor';
+            if(!s.vrm_present){ metaHtml += '<div class="skin-description"><small>No VRM model</small></div>'; meta.innerHTML = metaHtml; }
 
             // Download
-            const dlBtn = document.createElement('button'); dlBtn.className='btn-ghost'; dlBtn.textContent='Download';
+            const dlBtn = document.createElement('button'); dlBtn.className='pill'; dlBtn.textContent='Download';
             dlBtn.addEventListener('click', ()=> downloadSkin(s.folder || s.name));
             actions2.appendChild(dlBtn);
 
             // Upload VRM
-            const vrmLabel = document.createElement('label'); vrmLabel.className='btn-ghost'; vrmLabel.textContent='+ VRM';
+            const vrmLabel = document.createElement('label'); vrmLabel.className='pill'; vrmLabel.textContent='+ VRM';
             vrmLabel.style.cursor='pointer';
             const vrmInput = document.createElement('input'); vrmInput.type='file'; vrmInput.accept='.vrm'; vrmInput.style.display='none';
             vrmInput.addEventListener('change', (e) => {
@@ -79,7 +80,7 @@
             actions2.appendChild(vrmLabel);
 
             // Upload Preview
-            const prevLabel = document.createElement('label'); prevLabel.className='btn-ghost'; prevLabel.textContent='+ Preview';
+            const prevLabel = document.createElement('label'); prevLabel.className='pill'; prevLabel.textContent='+ Preview';
             prevLabel.style.cursor='pointer';
             const prevInput = document.createElement('input'); prevInput.type='file'; prevInput.accept='.png,.jpg,.jpeg,.webp'; prevInput.style.display='none';
             prevInput.addEventListener('change', (e) => {
@@ -92,7 +93,7 @@
             // extension is uninstalled through the extension.
             const folder = s.folder || s.name;
             if(s.removable !== false && folder !== 'Rei' && folder !== 'Zero'){
-                const delBtn = document.createElement('button'); delBtn.className='btn-ghost btn-danger';
+                const delBtn = document.createElement('button'); delBtn.className='pill sm btn-danger';
                 delBtn.textContent = s.extension_id ? 'Uninstall' : 'Delete';
                 delBtn.addEventListener('click', ()=> s.extension_id ? uninstallSkin(s) : deleteSkin(folder));
                 actions2.appendChild(delBtn);
@@ -105,8 +106,15 @@
                 tag.innerHTML = '<small>Installed from ' + escapeHtml(s.extension_id) + '</small>'; meta.appendChild(tag);
             }
 
-            card.appendChild(preview); card.appendChild(title); card.appendChild(meta);
-            card.appendChild(actions); card.appendChild(actions2);
+            // Everything but the preview, the name and Activate is folded under "More"
+            const more = document.createElement('details'); more.className='skin-more';
+            const moreKey = s.folder || s.name;
+            more.open = _openSkins.has(moreKey);
+            more.addEventListener('toggle', ()=>{ if(more.open) _openSkins.add(moreKey); else _openSkins.delete(moreKey); });
+            const summary = document.createElement('summary'); summary.textContent = 'More';
+            more.appendChild(summary); more.appendChild(meta); more.appendChild(actions2);
+
+            card.appendChild(preview); card.appendChild(titleRow); card.appendChild(more);
             grid.appendChild(card);
         });
     }

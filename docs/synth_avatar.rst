@@ -18,7 +18,7 @@ stays off by default (its picture is visible to every contact).
 Setting it
 ----------
 
-WebUI → Settings → **Synth Avatar** (``SYNTH_AVATAR``, ``ui_type="avatar"``):
+WebUI → **Persona** → **Avatar** (``SYNTH_AVATAR``, ``ui_type="avatar"``):
 
 1. Choose an image (PNG, JPEG, WebP or GIF, up to 10 MB).
 2. Drag it and zoom (wheel or slider) to frame it. The editor dims everything

@@ -22,7 +22,7 @@ Reminders before you start
 #. Nothing is pushed yet, in either repository. The image clones the plugins repository's
    ``develop``, which has none of the extensions' newest commits until you push it.
 #. Rebuild the Docker image (``docker compose build``) to see any WebUI change: the frames,
-   the Skins tab, the store's dialogs and progress bar were never looked at in a browser.
+   the Persona tab (Skins), the store's dialogs and progress bar were never looked at in a browser.
 #. ``official/discord`` and ``official/gemini_live`` are **not defaults**: install them from
    Plugins > Catalog (Discord is fetched by the migration if the old interface was in use).
 
@@ -110,7 +110,7 @@ Plugins, store and the WebUI
    shows). They also refresh by themselves after an install, update, remove, roll back, or a
    repository added or removed, with no manual reload.
 #. Skins > Catalog (**new**): each skin shows its picture as the list icon and large in its
-   details (a click zooms it), as the Skins tab does; **Miku** (whose preview is 4.3 MB in the
+   details (a click zooms it), as the Persona tab does; **Miku** (whose preview is 4.3 MB in the
    package) shows as well as **Riko**; an installed skin keeps its picture.
    The pictures come from the repository's signed index, so the release must be **built
    again** with this Core first (Actions > publish > Run workflow on ``develop``, then Refresh):
@@ -194,7 +194,7 @@ Plugins, store and the WebUI
 Skins
 -----
 
-#. Skins has the same Installed / Catalog / Repositories tabs as Plugins; the Catalog shows
+#. Persona (Skins) has the same Installed / Catalog / Repositories tabs as Plugins; the Catalog shows
    skins only. Install **Riko** and **Miku** from the catalog: they appear in the skin list,
    turn off and uninstall remove exactly their folder, a skin you made yourself is never
    touched, and **Rei** and **Zero** cannot be deleted. The start-up sync restores an

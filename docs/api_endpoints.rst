@@ -152,8 +152,11 @@ frontends).
 - **GET** `/api/animation_state` – query the current centralized animation state.
   Returns the Karada v2 tuple ``{state, descriptor, started_at}``.
 - **GET** `/api/karada/state` – fetch the full Karada bootstrap state
-  ``{avatar_model, animation, face_values, audio}``, where ``animation`` is also a
-  tuple-based object containing ``state``, ``descriptor``, and ``started_at``.
+  ``{avatar_model, animation, face_values, face, audio}``, where ``animation`` is also a
+  tuple-based object containing ``state``, ``descriptor``, and ``started_at``. ``face_values`` is the
+  emotion state (``{"happy": 0.55, ...}``); ``face`` is what to draw from it, resolved by the skin and
+  scaled by what the avatar is doing, the same weights an ``avatar_face`` frame carries. A client that
+  joins or reloads draws ``face``, never ``face_values``.
 - **GET** `/api/karada/animations/manifest` – list reusable descriptor ids with
   their resolved animation URLs and descriptor metadata.
 - **GET** `/api/karada/animations/resolve?descriptor_id=...` – resolve one

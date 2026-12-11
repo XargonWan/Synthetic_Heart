@@ -14,7 +14,7 @@
         <div class="logs-subpanels">
             <section class="logs-subpanel active" id="logs-panel-live" data-logs-subtab="live">
                 <div class="log-controls">
-                    <button id="logs-refresh" type="button">Reconnect</button>
+                    <button id="logs-refresh" class="pill" type="button">Reconnect</button>
                     <label><input type="checkbox" id="logs-autoscroll" checked="checked" /> Auto-scroll</label>
                     <input type="text" id="log-search" placeholder="Search logs..." style="padding: 0.4rem 0.8rem; border-radius: 6px; border: 1px solid var(--border); background: rgba(12, 12, 20, 0.58); color: inherit; margin-left: 1rem; min-width: 200px;" />
                     <label><input type="checkbox" class="log-filter" data-level="debug" checked="checked" /> Debug</label>
@@ -47,7 +47,7 @@
 
             <section class="logs-subpanel" id="logs-panel-failures" data-logs-subtab="failures">
                 <div class="log-controls logs-failure-controls">
-                    <button id="logs-failures-refresh" type="button">Refresh</button>
+                    <button id="logs-failures-refresh" class="pill" type="button">Refresh</button>
                     <input type="text" id="logs-failures-search" placeholder="Search reasons, engine, model, interface..." style="padding: 0.4rem 0.8rem; border-radius: 6px; border: 1px solid var(--border); background: rgba(12, 12, 20, 0.58); color: inherit; min-width: 260px;" />
                     <label>
                         Type:
@@ -93,7 +93,7 @@
 
             <section class="logs-subpanel" id="logs-panel-dead-targets" data-logs-subtab="dead-targets">
                 <div class="log-controls logs-failure-controls">
-                    <button id="logs-dead-targets-refresh" type="button">Refresh</button>
+                    <button id="logs-dead-targets-refresh" class="pill" type="button">Refresh</button>
                     <span class="logs-archive-status">Targets the delivery circuit breaker has stopped sending to (dead channels / users).</span>
                 </div>
                 <div id="logs-dead-targets-output" class="logs-failures-output">
@@ -103,7 +103,7 @@
 
             <section class="logs-subpanel" id="logs-panel-stats" data-logs-subtab="stats">
                 <div class="log-controls logs-failure-controls">
-                    <button id="logs-stats-refresh" type="button">Refresh</button>
+                    <button id="logs-stats-refresh" class="pill" type="button">Refresh</button>
                     <label>Period
                         <select id="logs-stats-days" style="margin-left: 0.5rem; padding: 0.25rem 0.5rem;">
                             <option value="1h">Last hour</option>
@@ -125,7 +125,7 @@
 
             <section class="logs-subpanel" id="logs-panel-archive" data-logs-subtab="archive">
                 <div class="log-controls logs-archive-controls">
-                    <button id="logs-archive-download" type="button">⬇ Download all logs (.zip)</button>
+                    <button id="logs-archive-download" class="pill" type="button">⬇ Download all logs (.zip)</button>
                     <span id="logs-archive-download-status" class="logs-archive-status"></span>
                 </div>
                 <div class="log-controls logs-archive-controls">
@@ -149,7 +149,7 @@
                         Limit:
                         <input type="number" id="logs-query-limit" value="500" min="1" max="5000" style="width: 90px; padding: 0.25rem 0.5rem; margin-left: 0.35rem;" />
                     </label>
-                    <button id="logs-query-run" type="button">Search</button>
+                    <button id="logs-query-run" class="pill" type="button">Search</button>
                 </div>
                 <div id="logs-query-meta" class="logs-archive-status"></div>
                 <div id="logs-query-output" class="logs-query-output">
@@ -160,6 +160,32 @@
     </div>
 
     <style>
+    /* The filter rows wrap instead of running off the screen. */
+    .log-controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.6rem 0.9rem;
+        align-items: center;
+        font-size: 0.9rem;
+        min-width: 0;
+    }
+    .log-controls label {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+        margin-left: 0 !important;
+        cursor: pointer;
+    }
+    .log-controls input[type="text"] {
+        flex: 1 1 200px;
+        min-width: 0 !important;
+        max-width: 100%;
+        margin-left: 0 !important;
+        box-sizing: border-box;
+    }
+    .logs-wrapper, .logs-subpanels, .logs-subpanel { min-width: 0; }
+    #log-output { overflow-wrap: anywhere; overflow-x: hidden; }
     .logs-subnav {
         display: flex;
         gap: 0.75rem;
@@ -187,7 +213,12 @@
 
     .logs-subnav-btn.active {
         background: var(--accent);
-        color: #fff;
+        color: var(--accent-contrast, #07070c);
+    }
+
+    @media (max-width: 640px) {
+        .logs-subnav { flex-wrap: wrap; gap: 0.4rem; }
+        .logs-subnav-btn { flex: 1 1 auto; padding: 0.5rem 0.6rem; }
     }
 
     .logs-subpanels {
@@ -288,18 +319,7 @@
         border: 1px solid rgba(255, 255, 255, 0.06);
     }
 
-    .logs-failure-delete {
-        border: 1px solid rgba(255, 107, 107, 0.45);
-        border-radius: 8px;
-        background: transparent;
-        color: #ff9d9d;
-        cursor: pointer;
-        padding: 0.45rem 0.8rem;
-    }
 
-    .logs-failure-delete:hover {
-        background: rgba(255, 107, 107, 0.12);
-    }
 
     .logs-failures-pagination {
         display: flex;

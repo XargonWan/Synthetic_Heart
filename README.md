@@ -20,10 +20,10 @@ Synthetic Heart (SyntH) is a FOSS application and framework that helps you creat
 ### The SyntH is alive — not just a chatbot
 A SyntH isn't just a prompt-driven chatbot. Their identity, memories and personality live in the database instead of within a single LLM session. That means a Synth can think, reflect, and make choices even while you're not interacting with it. It preserves continuity and evolves over time; it can be right or wrong, and can develop opinions and even dream much like a real social being.
 
-### Modular an Pluginnable
-Syntetic Heart is completely modular and pluginnable, this means that its own core base can be enhanced with virtually any function, the core itself will grow allowing even more integration ways, but the plugins and the interfaces is their connection to the human world.
-- Dev friendly: craft new interfaces, plugins, or hook into games and apps.
-- User friendly: meet your synth where you already chat (Discord, Telegram, etc.)
+### Fully pluggable
+Synthetic Heart is **fully pluggable**: the Core stays small (message chain, Cortex, memory, G.R.I.L.L.O., SOUL, the Karada State Server, the calendar and the WebUI) and everything else is an **extension** you install, update and remove from the WebUI: every interface (Telegram, Discord, Matrix, ...), every engine (LLM, Vox, Auris, Iris, Live), the VRM renderer, game adapters (Minecraft, RetroXR), the Dashboard and the radio DJ. Extensions run in their own process and reach the Core only through a public, versioned, permission-checked API, so a broken extension never takes the Synth down.
+- Dev friendly: craft new interfaces, engines, actions or game adapters as extensions and publish them to [mod.io](https://mod.io/g/synthetic-heart).
+- User friendly: meet your synth where you already chat (Discord, Telegram, etc.) and add what you need with one click.
 
 ### Learns from you and its environment
 SyntHs learn from their trainer (you) and from the social contexts they are placed in (Discord servers, Telegram chats, or the WebUI). They can expand knowledge about you and the world, given the strong reasoning that active LLMs provide.
@@ -80,6 +80,19 @@ Because Synthetic Heart system are inspired on how humans are, SyntHs are not un
 
 ## Features
 
+### ⭐ Everything is an extension: install, update and share from the WebUI or [mod.io](https://mod.io/g/synthetic-heart)
+Synthetic Heart is **fully pluggable**: what your Synth can *do* is a matter of one click in the **Plugins** tab of the WebUI. Interfaces, engines, avatar renderers, game adapters and integrations are all extensions, and they come from **repositories**: the signed official one (built in), the community's one on **[mod.io](https://mod.io/g/synthetic-heart)** (added with one click, anybody can publish there), and any Git/GitHub repository, HTTP address or local folder you add.
+
+- **Compatibility is checked before installing.** Every extension states the Core API range it works with and the platform it was built for; an incompatible one is refused with the reason, and a missing or incompatible dependency only holds back that extension, never the Core.
+- **Safe to try.** Extensions run in their own process, never see the database or your secrets, and every install from a community repository asks for your confirmation.
+- **Always up to date.** Opening Plugins reads the repositories again (at most once a minute) and marks the updates; the catalog shows version, authors, screenshots and changelog.
+
+<div align="center">
+   <img src="docs/res/screenshots/plugins.png" alt="SyntH Web UI Plugins" width="600" />
+</div>
+
+See [Extensions and mod.io](https://synthetic-heart.readthedocs.io/en/latest/extensions.html) in the documentation.
+
 ### Switchable Engines
 API-driven Gemini, OpenAI, Claude, Grok, or local OpenAI-compatible instances: hot-swappable at runtime.
 
@@ -116,7 +129,7 @@ SyntH can consume remote MCP servers as tools, and can expose every one of its o
 <img src="<plugins repo>/extensions/matrix/icon.svg" alt="Matrix" width="56" align="left" hspace="12" vspace="8" style="background-color:#000000; padding:6px; border-radius:6px;" />
 
 Reach your Synth where you already are: the built-in WebUI, Telegram, Discord and Matrix. Every message flows through a single message chain, so the persona stays coherent no matter which interface you use.
-More interfaces can be simply added over time thanks due to the plugins system.
+More interfaces can be added at any time as extensions, from the official repository or from [mod.io](https://mod.io/g/synthetic-heart).
 
 <br clear="left" />
 
@@ -140,14 +153,6 @@ SyntH keeps an evolving reflection on who it is becoming — a rolling self-grow
 
 ### SOUL
 Runtime orchestration layer that compiles buffered conversation into structured, persistent state (in-memory or PostgreSQL backend).
-
-### Plugins system
-Extend what your Synth can *do* with plugins such as a persistent terminal and scheduled events.
-
-<div align="center">
-   <img src="docs/res/screenshots/plugins.png" alt="SyntH Web UI Plugins" width="600" />
-</div>
-
 
 ### G.R.I.L.L.O.
 <img src="docs/res/GRILLO.png" alt="G.R.I.L.L.O. autonomous beat system" width="120" align="left" hspace="12" vspace="8" />
@@ -373,7 +378,7 @@ Here are the main improvements and integrations we plan to work on — contribut
 
 - ~~Multimodal persistence: allow SyntH to take video calls from the WebUI and stream their own video as a webcam, useful for those who wish to stream gameplays or just talk face to face, even on other applications~~ [done](https://github.com/XargonWan/Synthetic_Heart/pull/418)
 - ~~VR Support: meet your SyntH in a VR space~~ [done](https://mod.io/g/retroxr/m/synthetic-heart-rift)
-- Plugins repository: search and download new plugins and add community plugin repositories [doing]
+- ~~Plugins repository: search and download new plugins and add community plugin repositories~~ [done](https://mod.io/g/synthetic-heart)
 - More games added: Now the Rift Vessels supports Minecraft and RetroXR, but other game plugins are planned to be added next
 - Extended goals support: the Synth will be able to use the goals system outside the gaming context for real life matters
 - Karada State server: Live2D/Inochi2D model adapter

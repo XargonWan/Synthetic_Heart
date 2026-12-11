@@ -31,6 +31,7 @@ getting started.
    interfaces
    peer_synths
    bot_ward
+   extensions
    plugins
    plugins/generated_index
    self_growth

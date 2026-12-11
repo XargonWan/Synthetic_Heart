@@ -79,7 +79,7 @@
             <option value="processed">Done</option>
             <option value="failed">Error</option>
           </select>
-          <button type="button" id="history-turns-refresh" class="filter-refresh-btn" title="Reload turns">🔄</button>
+          <button type="button" id="history-turns-refresh" class="pill filter-refresh-btn" title="Reload turns">🔄</button>
         </div>
         <div id="history-turns-content" class="history-container">
           <div class="loading-state">
@@ -91,15 +91,15 @@
       <div class="sub-tab-panel" id="subtab-calendar" data-subtab="calendar">
         <div class="section-controls calendar-controls">
           <div class="calendar-nav">
-            <button type="button" id="calendar-prev" class="calendar-nav-btn" title="Previous month">←</button>
+            <button type="button" id="calendar-prev" class="pill calendar-nav-btn" title="Previous month">←</button>
             <span id="calendar-title" class="calendar-title">—</span>
-            <button type="button" id="calendar-next" class="calendar-nav-btn" title="Next month">→</button>
-            <button type="button" id="calendar-today" class="calendar-nav-btn calendar-today-btn">Today</button>
+            <button type="button" id="calendar-next" class="pill calendar-nav-btn" title="Next month">→</button>
+            <button type="button" id="calendar-today" class="pill calendar-nav-btn calendar-today-btn">Today</button>
           </div>
           <div class="calendar-actions">
-            <button type="button" id="calendar-new-event" class="calendar-action-btn">＋ New event</button>
+            <button type="button" id="calendar-new-event" class="pill calendar-action-btn">＋ New event</button>
             <a href="/calendar.ics" id="calendar-download-ics" class="calendar-action-btn" download="synth-calendar.ics" title="Download all events as an .ics file">⬇ Download .ics</a>
-            <button type="button" id="calendar-subscribe" class="calendar-action-btn" title="Subscribe from Google Calendar, Apple Calendar, Thunderbird, ...">🔗 Subscribe</button>
+            <button type="button" id="calendar-subscribe" class="pill calendar-action-btn" title="Subscribe from Google Calendar, Apple Calendar, Thunderbird, ...">🔗 Subscribe</button>
           </div>
         </div>
         <div id="history-calendar-content" class="history-container calendar-container">
@@ -195,8 +195,8 @@
           <select id="history-goals-scope" class="filter-select">
             <option value="">All Scopes</option>
           </select>
-          <button type="button" id="history-goals-refresh" class="filter-refresh-btn" title="Reload goals">🔄</button>
-          <button type="button" id="history-goals-clear-all" class="filter-refresh-btn" style="color: var(--danger, #e05a5a);" title="Delete every goal for a clean attempt">🗑️ Clear all</button>
+          <button type="button" id="history-goals-refresh" class="pill filter-refresh-btn" title="Reload goals">🔄</button>
+          <button type="button" id="history-goals-clear-all" class="pill filter-refresh-btn" title="Delete every goal for a clean attempt">🗑️ Clear all</button>
         </div>
         <div id="history-goals-content" class="history-container">
           <div class="loading-state">
@@ -228,7 +228,7 @@
             <div id="agent-proposals-list" style="display:none;"></div>
             <form id="agent-composer" class="agent-composer" onsubmit="return false;">
               <textarea id="agent-msg-input" class="agent-msg-input" rows="1" placeholder="Message the agent… (Enter to send, Shift+Enter for newline)"></textarea>
-              <button type="button" id="agent-send-btn" class="agent-send-btn" title="Send">Send</button>
+              <button type="button" id="agent-send-btn" class="pill pill-accent agent-send-btn" title="Send">Send</button>
             </form>
           </div>
         </div>
@@ -249,7 +249,7 @@
             <option value="4">Ambient</option>
             <option value="3">Low</option>
           </select>
-          <button type="button" id="history-queue-refresh" class="filter-refresh-btn" title="Reload queue">🔄</button>
+          <button type="button" id="history-queue-refresh" class="pill filter-refresh-btn" title="Reload queue">🔄</button>
         </div>
         <div id="history-queue-live" class="history-queue-live" hidden></div>
         <div id="history-queue-content" class="history-container">
@@ -269,7 +269,7 @@
             <div class="bio-controls">
                 <input type="text" id="bio-search" placeholder="Search people..." />
                 <label><input type="checkbox" id="bio-hide-system" checked="checked" /> Hide API and anonymous sessions</label>
-                <button type="button" id="bio-refresh">Refresh</button>
+                <button type="button" id="bio-refresh" class="pill">Refresh</button>
             </div>
         </header>
         <div id="bio-status" class="bio-status" role="status"></div>
@@ -525,7 +525,7 @@
 
       .sub-nav-btn.active {
         background: var(--accent);
-        color: white;
+        color: var(--accent-contrast, #07070c);
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
       }
 
@@ -594,22 +594,7 @@
         min-width: 150px;
       }
 
-      .filter-refresh-btn {
-        background: var(--surface);
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        color: var(--text);
-        cursor: pointer;
-        padding: 0.4rem 0.6rem;
-        font-size: 1rem;
-        line-height: 1;
-        transition: background 0.15s ease, border-color 0.15s ease;
-      }
 
-      .filter-refresh-btn:hover {
-        background: rgba(255, 255, 255, 0.06);
-        border-color: var(--accent);
-      }
 
       .control-label {
         display: flex;
@@ -1083,42 +1068,9 @@
         color: var(--text-soft);
       }
 
-      .goals-clear-abandoned-btn {
-        margin-left: auto;
-        background: rgba(255, 255, 255, 0.05);
-        border: 1px solid var(--border);
-        color: var(--text-soft);
-        font-size: 0.78rem;
-        padding: 0.3rem 0.7rem;
-        border-radius: 8px;
-        cursor: pointer;
-        white-space: nowrap;
-        transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-      }
 
-      .goals-clear-abandoned-btn:hover {
-        background: color-mix(in srgb, #e5484d 18%, transparent);
-        border-color: #e5484d;
-        color: #e5484d;
-      }
 
-      .goal-delete-btn {
-        background: transparent;
-        border: none;
-        color: var(--text-soft);
-        font-size: 0.85rem;
-        line-height: 1;
-        padding: 0.2rem 0.3rem;
-        border-radius: 6px;
-        cursor: pointer;
-        opacity: 0.6;
-        transition: opacity 0.15s ease, background 0.15s ease;
-      }
 
-      .goal-delete-btn:hover {
-        opacity: 1;
-        background: color-mix(in srgb, #e5484d 18%, transparent);
-      }
 
       .goal-description {
         font-size: 0.95rem;
@@ -1412,26 +1364,8 @@
         border-image: linear-gradient(90deg, var(--accent), var(--accent-dark)) 1;
       }
 
-      .pagination-btn {
-        padding: 0.5rem 1rem;
-        border-radius: 6px;
-        border: 1px solid transparent;
-        border-image: linear-gradient(90deg, var(--accent), var(--accent-dark)) 1;
-        background: rgba(12, 12, 20, 0.58);
-        color: var(--text);
-        cursor: pointer;
-        transition: all 0.2s ease;
-      }
 
-      .pagination-btn:hover:not(:disabled) {
-        background: var(--accent);
-        color: white;
-      }
 
-      .pagination-btn:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
-      }
 
       .pagination-info {
         font-size: 0.9rem;
@@ -1498,49 +1432,7 @@
         text-align: center;
         color: var(--text);
       }
-      .calendar-nav-btn,
-      .calendar-action-btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.35rem;
-        padding: 0.4rem 0.75rem;
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        background: rgba(12, 12, 20, 0.35);
-        color: var(--text-soft);
-        border-radius: 6px;
-        cursor: pointer;
-        font-size: 0.85rem;
-        text-decoration: none;
-        transition: all 0.15s ease;
-        white-space: nowrap;
-      }
-      .calendar-nav-btn:hover,
-      .calendar-action-btn:hover {
-        color: var(--text);
-        border-color: var(--accent);
-        background: rgba(255, 255, 255, 0.06);
-      }
 
-      .history-delete-btn {
-        flex: 0 0 auto;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        padding: 0.3rem 0.5rem;
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        background: rgba(12, 12, 20, 0.35);
-        color: var(--text-soft);
-        border-radius: 6px;
-        cursor: pointer;
-        font-size: 0.9rem;
-        line-height: 1;
-        transition: all 0.15s ease;
-      }
-      .history-delete-btn:hover {
-        color: #fff;
-        border-color: #e05a5a;
-        background: rgba(224, 90, 90, 0.18);
-      }
       .growth-proposal-lists {
         display: flex;
         gap: 1.25rem;
@@ -1715,62 +1607,6 @@
         gap: 0.5rem;
         margin-top: 1.25rem;
       }
-      .calendar-modal-actions button {
-        padding: 0.5rem 1rem;
-        border-radius: 6px;
-        cursor: pointer;
-        border: 1px solid var(--accent);
-        background: var(--accent);
-        color: var(--accent-contrast, #fff);
-        transition: all 0.15s ease;
-      }
-      .calendar-modal-actions button:hover {
-        filter: brightness(1.12);
-      }
-      .calendar-modal-actions button.primary {
-        background: var(--accent);
-        color: var(--accent-contrast, #fff);
-        border-color: var(--accent);
-      }
-      .ext-cal-del {
-        padding: 0.25rem 0.5rem;
-        border-radius: 5px;
-        cursor: pointer;
-        border: 1px solid #e05a5a;
-        background: rgba(224, 90, 90, 0.18);
-        color: #ff8a8a;
-        font-size: 0.8rem;
-        transition: all 0.15s ease;
-      }
-      .ext-cal-del:hover {
-        background: #e05a5a;
-        color: #fff;
-      }
-      .calendar-edit-event,
-      .calendar-del-event {
-        padding: 0.15rem 0.4rem;
-        border-radius: 5px;
-        cursor: pointer;
-        line-height: 1;
-        border: 1px solid transparent;
-        background: transparent;
-      }
-      .calendar-edit-event {
-        color: var(--accent);
-        border-color: var(--accent);
-      }
-      .calendar-edit-event:hover {
-        background: var(--accent);
-        color: var(--accent-contrast, #fff);
-      }
-      .calendar-del-event {
-        color: #ff5c5c;
-        border-color: #ff5c5c;
-      }
-      .calendar-del-event:hover {
-        background: #ff5c5c;
-        color: #fff;
-      }
       .calendar-subscribe-url {
         font-family: monospace;
         font-size: 0.8rem;
@@ -1832,24 +1668,6 @@
         font-size: 0.9rem;
         line-height: 1.2;
       }
-      .agent-continue-btn {
-        /* Force the Continue button onto its own row below the status spans so
-           it never overlaps the "status pending" text when the pane is narrow. */
-        flex: 0 0 100%;
-        align-self: flex-start;
-        margin-top: 0.35rem;
-        padding: 3px 12px;
-        font-size: 0.82rem;
-        line-height: 1.3;
-        border: 1px solid var(--accent, #7c5cff);
-        border-radius: 6px;
-        background: var(--accent, #7c5cff);
-        color: var(--accent-contrast, #fff);
-        cursor: pointer;
-        white-space: nowrap;
-      }
-      .agent-continue-btn:hover { filter: brightness(1.1); }
-      .agent-continue-btn:disabled { opacity: 0.6; cursor: default; }
 
       .agent-conversation {
         flex: 1 1 auto;
@@ -2053,19 +1871,6 @@
         outline: none;
         border-color: var(--accent, #4f8cff);
       }
-      .agent-send-btn {
-        flex: 0 0 auto;
-        border: none;
-        border-radius: 10px;
-        padding: 0.55rem 1.1rem;
-        background: var(--accent, #4f8cff);
-        color: var(--accent-contrast, #fff);
-        font-weight: 600;
-        cursor: pointer;
-        height: 38px;
-      }
-      .agent-send-btn:hover { filter: brightness(1.08); }
-      .agent-send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
       </style>
 
       <script src="/js/utils.js"></script>

@@ -102,6 +102,13 @@ register_exposed_var(
 )
 LOG_PREFIX = "[synth_webui]"
 
+#: The vision prompt a fresh install starts with, and what the Engines tab's Reset restores.
+IRIS_FACTORY_PROMPT = (
+    "IMPORTANT: Respond in plain conversational text only. "
+    "Do NOT use JSON, XML or any structured format. "
+    "Simply describe what you see in the image."
+)
+
 #: Hosts that count as "this machine". The first-run setup page is only ever
 #: offered to a local browser: redirecting a remote one would be confusing, and a
 #: fresh install is configured at the machine it was installed on.
@@ -11194,6 +11201,11 @@ class SynthWebUIInterface:
             raise HTTPException(status_code=404, detail="Model not found")
         self._set_active_vrm(candidate.name)
         log_info(f"{LOG_PREFIX} Active VRM set to: {candidate.name}")
+        # A model picked by file is no named skin: stop describing the previous one.
+        self._current_skin = None
+        from core.system_events import forget_avatar_skin
+
+        await forget_avatar_skin()
 
         # Broadcast new VRM model to all connected clients
         try:
@@ -11223,6 +11235,9 @@ class SynthWebUIInterface:
         log_info(f"{LOG_PREFIX} ========== VRM UPLOAD START ==========")
         # uploading a custom model means we're no longer using a named skin
         self._current_skin = None
+        from core.system_events import forget_avatar_skin
+
+        await forget_avatar_skin()
         log_info(
             f"{LOG_PREFIX} VRM upload started: {file.filename if file else 'no file'}"
         )
@@ -13219,20 +13234,23 @@ class SynthWebUIInterface:
             "iris_default_prompt": (
                 config_registry.get_value(
                     "IRIS_DEFAULT_PROMPT",
-                    "IMPORTANT: Respond in plain conversational text only. "
-                    "Do NOT use JSON, XML or any structured format. "
-                    "Simply describe what you see in the image.",
+                    IRIS_FACTORY_PROMPT,
                     value_type=str,
                     group="plugins",
                     component="iris_plugin",
                 )
                 or ""
             ),
+            # What the Reset button puts back.
+            "iris_default_prompt_factory": IRIS_FACTORY_PROMPT,
             "vox_current_model": (
                 config_registry.get_value("VOX_DEFAULT_MODEL", "") or ""
             ),
             "auris_current_model": "",
             "live": live_data,
+            # The Live section of the Engines tab exists only while an extension has
+            # registered a Live engine ("disabled" is always offered, it is not one).
+            "live_available": any(e.get("name") != "disabled" for e in live_data),
             "interfaces": interfaces_data,
             "plugins": plugins_data,
             "summary": component_summary,
@@ -14595,7 +14613,11 @@ class SynthWebUIInterface:
         try:
             self._set_active_vrm("model.vrm")
             # after restoring Rei we want the skin hint to reflect that
+            previous_skin = self._current_skin
             self._current_skin = "Rei"
+            await self._record_skin_change(
+                rei_dir, "Rei", announce=previous_skin != "Rei"
+            )
         except Exception:
             pass
 
@@ -14651,8 +14673,9 @@ class SynthWebUIInterface:
 
         # Tell the synth it was dressed differently (system-event window), with how the
         # skin describes its look, so it can notice and comment on it.
-        if previous_skin != skin_name:
-            await self._record_skin_change(target_skin, skin_name)
+        await self._record_skin_change(
+            target_skin, skin_name, announce=previous_skin != skin_name
+        )
 
         # Broadcast the new model so connected clients reload it live. Without
         # this only clients that poll (legacy webui's refreshModels) notice the
@@ -14685,8 +14708,14 @@ class SynthWebUIInterface:
         return JSONResponse({"status": "ok", "name": target.name}, status_code=201)
 
     @staticmethod
-    async def _record_skin_change(skin_dir: Path, skin_name: str) -> None:
-        """Log the activation as a system event: the skin's name and how it looks."""
+    async def _record_skin_change(
+        skin_dir: Path, skin_name: str, *, announce: bool = True
+    ) -> None:
+        """Log the activation as a system event (when ``announce``) and keep the skin's look.
+
+        The persona sees the skin's name and how it looks on every turn, not only for the
+        few hours the event stays in the window.
+        """
         from core.system_events import record_skin_change
 
         name, look = skin_name, None
@@ -14698,7 +14727,7 @@ class SynthWebUIInterface:
             )
         except Exception as exc:
             log_debug(f"{LOG_PREFIX} no persona.json read for skin {skin_name}: {exc}")
-        await record_skin_change(str(name), look)
+        await record_skin_change(str(name), look, skin=skin_name, announce=announce)
 
     # ------------------------------------------------------------------
     # Skin editor endpoints

@@ -1,4 +1,4 @@
-// skins.js — skins tab helper (stub)
+// skins.js — Persona tab (skins, name, avatar, accent colour) helper
 (function(){
     'use strict';
     console.log('[skins] script loaded');
@@ -6,6 +6,10 @@
         try {
             if (typeof window.fetchSkins === 'function') {
                 window.fetchSkins();
+            }
+            // Name, avatar and accent colour: configuration of the persona, drawn in this tab.
+            if (typeof window.mountPersonaCards === 'function') {
+                window.mountPersonaCards();
             }
             const clearBtn = document.getElementById('clear-uploaded');
             if (clearBtn && !clearBtn.dataset.bound) {

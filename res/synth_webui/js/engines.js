@@ -17,6 +17,9 @@
     let _activeExtraFields = [];        // field specs rendered in step 2
     let _activeExtraConfigBase = {};    // preset extra_config defaults + provider_id
     let _editingExtraConfig = null;     // existing extra_config when editing
+    // Cards whose "Details" are open: the list is redrawn after every action, and a card that
+    // folds itself right after a click would be maddening.
+    const _openCards = new Set();
 
     // -----------------------------------------------------------------------
     // API helpers
@@ -86,14 +89,10 @@
         return { openai: '#19a97b', gemini: '#4285f4', anthropic: '#d97706', fish: '#e8506e', custom: '#7b61ff' }[proto] || '#888';
     }
 
-    // Icon text/emoji fallback for provider cards
-    function providerIcon(icon) {
-        const icons = {
-            google: '🔵', anthropic: '🟠', openrouter: '⚡', github: '🐙',
-            ollama: '🦙', openai: '🟢', zen: '🤖', fish: '🐟', custom: '⚙️',
-            venice: '🛶',
-        };
-        return icons[icon] || '🔌';
+    // The provider's mark as <svg> markup (provider-icons.js); an unknown one gets the generic glyph.
+    function providerIcon(icon, size) {
+        const icons = window.SynthProviderIcons;
+        return icons ? icons.html(icon, size) : '';
     }
 
     // -----------------------------------------------------------------------
@@ -103,6 +102,7 @@
     async function loadEndpoints() {
         try {
             setStatus('Loading…', '');
+            await ensurePresets(); // the card icon comes from the provider's preset
             const data = await apiFetch('/api/external-endpoints');
             _endpoints = data.endpoints || [];
             renderList();
@@ -138,22 +138,38 @@
         protoBadge.textContent = ep.protocol;
         protoBadge.style.background = protocolBadgeColor(ep.protocol);
 
-        const enabledBadge = card.querySelector('.ext-ep-enabled-badge');
-        if (ep.enabled) {
-            enabledBadge.textContent = 'enabled';
-            enabledBadge.style.background = 'var(--success-bg,#155724)';
-            enabledBadge.style.color = '#d4edda';
-        } else {
-            enabledBadge.textContent = 'disabled';
-            enabledBadge.style.background = 'var(--border,#444)';
-            enabledBadge.style.color = 'var(--muted)';
+        // Icon: the provider's, from its preset (the endpoint remembers which one made it).
+        const iconEl = card.querySelector('.ext-ep-icon');
+        if (iconEl) {
+            const providerId = (ep.extra_config || {}).provider_id;
+            const preset = _presets.find(p => p.provider_id && p.provider_id === providerId);
+            iconEl.innerHTML = providerIcon(preset ? preset.icon : ep.protocol, 20);
         }
+
+        // The state labels are the buttons: a click flips enabled/disabled or runs the probe.
+        const enabledBadge = card.querySelector('.ext-ep-enabled-badge');
+        enabledBadge.textContent = ep.enabled ? 'enabled' : 'disabled';
+        enabledBadge.style.background = ep.enabled ? 'var(--success-bg,#155724)' : 'var(--danger-bg,#721c24)';
+        enabledBadge.style.color = ep.enabled ? '#d4edda' : '#f8d7da';
+        enabledBadge.title = ep.enabled ? 'Click to disable' : 'Click to enable';
+        enabledBadge.addEventListener('click', () => handleToggle(ep.id, !ep.enabled));
 
         const probeBadge = card.querySelector('.ext-ep-probe-badge');
         const probeColors = { success: '#155724', failed: '#721c24', pending: '#856404', never: '' };
         probeBadge.textContent = 'probe: ' + ep.probe_status;
         probeBadge.style.background = (probeColors[ep.probe_status] !== undefined ? probeColors[ep.probe_status] : '') || 'var(--border,#444)';
         probeBadge.style.color = ep.probe_status === 'never' ? 'var(--muted)' : '#fff';
+        probeBadge.title = 'Click to probe the endpoint';
+        probeBadge.addEventListener('click', () => handleProbe(ep.id, card));
+
+        // Everything but the header is folded away behind an arrow.
+        const details = card.querySelector('.ext-ep-details');
+        if (details) {
+            details.open = _openCards.has(ep.id);
+            details.addEventListener('toggle', () => {
+                if (details.open) _openCards.add(ep.id); else _openCards.delete(ep.id);
+            });
+        }
 
         // URL
         card.querySelector('.ext-ep-url').textContent = ep.base_url;
@@ -277,13 +293,6 @@
 
         // Buttons
         card.querySelector('.ext-ep-edit-btn').addEventListener('click', () => openModalEdit(ep));
-        const toggleBtn = card.querySelector('.ext-ep-toggle-btn');
-        toggleBtn.textContent = ep.enabled ? 'Disable' : 'Enable';
-        toggleBtn.style.background = ep.enabled ? 'var(--warning,#e67e22)' : 'var(--success,#27ae60)';
-        toggleBtn.style.color = '#fff';
-        toggleBtn.addEventListener('click', () => handleToggle(ep.id, !ep.enabled));
-
-        card.querySelector('.ext-ep-probe-btn').addEventListener('click', () => handleProbe(ep.id, card));
         card.querySelector('.ext-ep-delete-btn').addEventListener('click', () => handleDelete(ep.id, ep.display_label || ep.name));
         card.querySelector('.ext-ep-model-test').addEventListener('click', () => {
             handleTestModel(ep.id, readModel(), card);
@@ -512,7 +521,7 @@
         card.id = 'ext-ep-family-card';
         const names = familyOrder(family).map(p => p.display_name).join(', ');
         card.innerHTML = `
-            <span style="font-size:1.6rem; line-height:1;">🔌</span>
+            <span style="line-height:1;">${providerIcon('custom', 28)}</span>
             <span style="font-weight:700; font-size:0.9rem;">OpenAI / Claude API</span>
             <span style="font-size:0.75rem; color:var(--muted); line-height:1.3;"></span>
         `;
@@ -582,7 +591,7 @@
             const card = document.createElement('div');
             card.style.cssText = cardStyle;
             card.innerHTML = `
-                <span style="font-size:1.6rem; line-height:1;">${providerIcon(preset.icon)}</span>
+                <span style="line-height:1;">${providerIcon(preset.icon, 28)}</span>
                 <span style="font-weight:700; font-size:0.9rem;">${preset.display_name}</span>
                 <span style="font-size:0.75rem; color:var(--muted); line-height:1.3;">${preset.description}</span>
             `;
@@ -958,6 +967,23 @@
     // -----------------------------------------------------------------------
 
     function initEnginesTab() {
+        // The route headings (Cortex, Vox, Auris, Iris, Live, Scope Overrides) carry their icon.
+        document.querySelectorAll('[data-route-icon]').forEach((el) => {
+            if (window.SynthProviderIcons && !el.firstChild) el.innerHTML = window.SynthProviderIcons.route(el.dataset.routeIcon, 20);
+        });
+
+        // "Advanced": the engine configuration is folded away, like a plugin's Advanced settings.
+        const advToggle = document.getElementById('engine-config-advanced-toggle');
+        const advBody = document.getElementById('engine-config-advanced-body');
+        const advIcon = document.getElementById('engine-config-advanced-icon');
+        if (advToggle && advBody) {
+            advToggle.addEventListener('click', () => {
+                const open = advBody.style.display !== 'none';
+                advBody.style.display = open ? 'none' : '';
+                if (advIcon) advIcon.style.transform = open ? '' : 'rotate(90deg)';
+            });
+        }
+
         const addBtn = document.getElementById('ext-ep-add-btn');
         if (addBtn) addBtn.addEventListener('click', openModalAdd);
 

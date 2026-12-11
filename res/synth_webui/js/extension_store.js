@@ -499,8 +499,8 @@
         const all = data.extensions.filter((x) => (x.kind === 'skins') === wantSkins).sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id));
         if (!state.selectedId || !all.some((x) => x.id === state.selectedId)) state.selectedId = all.length ? all[0].id : '';
         const noun = wantSkins ? 'skin' : 'extension';
-        const wrap = el('div', { className: 'catalog-two-col', style: 'display:grid;grid-template-columns:minmax(220px,340px) 1fr;gap:18px;align-items:start;margin-top:10px' });
-        const left = el('div');
+        const wrap = el('div', { className: 'catalog-two-col' });
+        const left = el('div', { className: 'catalog-col-left' });
         const search = el('input', {
             type: 'search', placeholder: 'Search the catalog…', value: state.filter,
             className: 'plugins-search-input', style: 'margin-bottom:10px;width:100%',
@@ -519,10 +519,23 @@
             groups.forEach(([label, items]) => {
                 if (!items.length) return;
                 list.appendChild(el('div', { className: 'plugin-category-header', textContent: label, style: 'margin-top:6px' }));
-                items.forEach((x) => list.appendChild(listItem(x, (id) => { state.selectedId = id; draw(); }, state.selectedId)));
+                items.forEach((x) => list.appendChild(listItem(x, (id) => {
+                    // On a phone the list and the details are two views, like in Plugins.
+                    state.selectedId = id; state.detailOpen = true; draw();
+                    try { wrap.scrollIntoView({ block: 'start' }); } catch (e) { /* ignore */ }
+                }, state.selectedId)));
             });
             if (!shown.length) list.appendChild(el('div', { className: 'meta', textContent: 'Nothing matches.' }));
             right.textContent = '';
+            wrap.classList.toggle('mobile-detail-open', !!state.detailOpen);
+            const back = el('button', { type: 'button', className: 'pill plugin-detail-back' });
+            back.appendChild(el('span', { className: 'plugin-detail-back-arrow', textContent: '←' }));
+            back.appendChild(document.createTextNode(' All ' + noun + 's'));
+            back.addEventListener('click', () => {
+                state.detailOpen = false; draw();
+                try { wrap.scrollIntoView({ block: 'start' }); } catch (e) { /* ignore */ }
+            });
+            right.appendChild(back);
             const current = all.find((x) => x.id === state.selectedId);
             right.appendChild(current ? detail(current, root) : el('div', { className: 'meta', textContent: 'Select a ' + noun + ' on the left to see what it is.' }));
         };
@@ -555,6 +568,7 @@
     // One read of the repositories serves every list drawn together (Catalog and Repositories ask at
     // the same time): the second one must not get the copy the first one is replacing.
     let readingNow = null;
+    let lastError = '';
 
     async function overview(root, what) {
         try {
@@ -600,7 +614,7 @@
     // what the list shows with an update (empty on Repositories, which lists no extension).
     function refreshBar(updatable) {
         const button = el('button', {
-            type: 'button', className: 'filter-refresh-btn', title: 'Refresh: read the repositories again',
+            type: 'button', className: 'pill', title: 'Refresh: read the repositories again',
             textContent: '🔄',
         });
         button.setAttribute('aria-label', 'Refresh');
