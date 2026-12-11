@@ -13,6 +13,9 @@ Recorded events (``kind``):
 * ``component_enabled`` / ``component_disabled`` — a plugin or interface was
                            toggled at runtime by the core (``component`` is the
                            name, ``detail`` is ``plugin`` or ``interface``).
+* ``skin_changed``       — the user activated another avatar skin (``component``
+                           is the skin name, ``detail`` how the skin says it looks,
+                           from its persona.json, cut at a word).
 * ``variable_changed``   — the user explicitly changed an exposed variable
                            (``component`` is the key, ``detail`` is
                            ``old -> new``, or ``value hidden`` for a sensitive
@@ -357,6 +360,34 @@ async def record_variable_change(
         log_debug(f"[system_events] variable change not recorded: {exc}")
 
 
+_SKIN_LOOK_CHARS = 480  # ``system_events.detail`` holds 500
+
+
+def _cut_at_word(text: str, limit: int) -> str:
+    """``text`` on one line, shortened to ``limit`` characters at a whole word."""
+    flat = " ".join(str(text).split())
+    if len(flat) <= limit:
+        return flat
+    head = flat[: limit - 1]
+    space = head.rfind(" ")
+    if space > limit // 2:
+        head = head[:space]
+    return head.rstrip(" ,;:.") + "…"
+
+
+async def record_skin_change(name: str, look: str | None = None) -> None:
+    """Note that the user activated another avatar skin, with how it looks. Never raises.
+
+    The persona profile is only seeded from a skin's persona.json once, so without this the
+    synth would not know it was dressed differently and could not remark on it.
+    """
+    try:
+        detail = _cut_at_word(look, _SKIN_LOOK_CHARS) if look else None
+        await record_event("skin_changed", component=name, detail=detail)
+    except Exception as exc:  # pragma: no cover - defensive, fail-open
+        log_debug(f"[system_events] skin change not recorded: {exc}")
+
+
 async def touch_heartbeat() -> None:
     """Stamp "alive now" on the single heartbeat row. Never raises."""
     if _heartbeat_paused:
@@ -620,6 +651,8 @@ def _event_text(event: dict[str, Any]) -> str:
         return f"conversation with bot {component} paused {detail}".strip()
     if kind == "variable_changed":
         return f"user changed setting {component}: {detail}".rstrip(": ")
+    if kind == "skin_changed":
+        return f"user changed your avatar skin to {component}: {detail}".rstrip(": ")
     if kind in ("component_enabled", "component_disabled"):
         state = "enabled" if kind == "component_enabled" else "disabled"
         label = f"{detail} {component}".strip() if detail else component

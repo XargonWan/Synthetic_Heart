@@ -14636,6 +14636,7 @@ class SynthWebUIInterface:
             )
             raise HTTPException(status_code=500, detail="Failed to activate skin")
 
+        previous_skin = self._current_skin
         try:
             self._set_active_vrm(target.name)
             # remember which skin we just activated; the active_vrm itself is
@@ -14647,6 +14648,11 @@ class SynthWebUIInterface:
                 f"{LOG_PREFIX} Failed to set active VRM after activating skin {skin_name}: {exc}"
             )
             raise HTTPException(status_code=500, detail="Failed to activate skin")
+
+        # Tell the synth it was dressed differently (system-event window), with how the
+        # skin describes its look, so it can notice and comment on it.
+        if previous_skin != skin_name:
+            await self._record_skin_change(target_skin, skin_name)
 
         # Broadcast the new model so connected clients reload it live. Without
         # this only clients that poll (legacy webui's refreshModels) notice the
@@ -14677,6 +14683,22 @@ class SynthWebUIInterface:
             log_warning(f"{LOG_PREFIX} Failed to trigger skin_change animation: {exc}")
 
         return JSONResponse({"status": "ok", "name": target.name}, status_code=201)
+
+    @staticmethod
+    async def _record_skin_change(skin_dir: Path, skin_name: str) -> None:
+        """Log the activation as a system event: the skin's name and how it looks."""
+        from core.system_events import record_skin_change
+
+        name, look = skin_name, None
+        try:
+            persona = json.loads((skin_dir / "persona.json").read_text("utf-8"))
+            name = persona.get("name") or skin_name
+            look = (persona.get("attributes") or {}).get("appearance") or persona.get(
+                "description"
+            )
+        except Exception as exc:
+            log_debug(f"{LOG_PREFIX} no persona.json read for skin {skin_name}: {exc}")
+        await record_skin_change(str(name), look)
 
     # ------------------------------------------------------------------
     # Skin editor endpoints

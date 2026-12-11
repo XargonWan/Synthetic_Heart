@@ -295,3 +295,24 @@ def test_a_burst_that_ends_where_it_began_leaves_no_event(
         return await se.get_system_events_block()
 
     assert asyncio.run(scenario()) == ""
+
+
+# -- skin changes ------------------------------------------------------------
+
+
+def test_a_skin_change_tells_the_synth_how_the_new_skin_looks() -> None:
+    async def scenario() -> str:
+        await se.record_skin_change("Rekku", "Pelle azzurra e abito natalizio rosso.")
+        return await se.get_system_events_block()
+
+    assert asyncio.run(scenario()).endswith(
+        "user changed your avatar skin to Rekku: Pelle azzurra e abito natalizio rosso."
+    )
+
+
+def test_a_long_skin_look_is_cut_at_a_whole_word_within_the_column() -> None:
+    look = "parola " * 200
+    asyncio.run(se.record_skin_change("Rekku", look))
+    detail = list(se._mem_events)[-1]["detail"]
+    assert len(detail) <= 500
+    assert detail.endswith("parola…")
