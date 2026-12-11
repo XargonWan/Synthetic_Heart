@@ -56,7 +56,7 @@
             const actions = document.createElement('div'); actions.className='skin-actions';
             const act = document.createElement('button'); act.className='btn-primary'; act.textContent='Activate';
             act.disabled = !s.valid;
-            act.addEventListener('click', ()=> activateSkin(s.folder || s.name));
+            act.addEventListener('click', ()=> activateSkin(s.folder || s.name, act));
             const info = document.createElement('button'); info.className='btn-ghost'; info.textContent = s.vrm_present? 'Has VRM':'No VRM'; info.disabled=true;
             actions.appendChild(act); actions.appendChild(info);
 
@@ -120,13 +120,34 @@
     // Skin actions
     // ----------------------------------------------------------------
 
-    async function activateSkin(name){
+    // Activating copies the model and tells every client to reload it: that takes a moment, so the
+    // button says so ("Applying…") and the result stays under the buttons.
+    async function activateSkin(name, button){
+        const label = button ? button.textContent : '';
+        if(button){ button.disabled = true; button.textContent = 'Applying…'; }
+        const host = document.getElementById('skin-upload-status');
+        const say = (text, isError) => {
+            if(!host) return;
+            host.style.display = 'block';
+            host.style.color = isError ? 'var(--error)' : 'var(--accent)';
+            host.style.fontWeight = '600';
+            host.textContent = text;
+        };
+        say('Applying skin "' + name + '"…');
         try{
             const res = await fetch(_apiBase + `/api/skins/${encodeURIComponent(name)}/activate`, {method:'POST'});
-            if(!res.ok) throw new Error('Activate failed');
+            if(!res.ok){
+                const err = await res.json().catch(()=>({}));
+                throw new Error(err.detail || 'Activate failed');
+            }
             await fetchSkins();
             if(window.refreshModels) await window.refreshModels();
-        }catch(e){ notify('Error: '+e.message); }
+            say('Skin "' + name + '" applied');
+        }catch(e){
+            say(e.message, true);
+            notify('Error: '+e.message);
+            if(button){ button.disabled = false; button.textContent = label; }
+        }
     }
 
     async function clearUploaded(){
