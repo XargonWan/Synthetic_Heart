@@ -336,100 +336,58 @@
     });
 
     // ----------------------------------------------------------------
+    // The Skins tab is loaded on demand (main.js loadSection), long after this script ran, so
+    // its buttons do not exist yet at init: the handlers are delegated from the document.
+    // ----------------------------------------------------------------
+
+    document.addEventListener('change', (ev) => {
+        const input = ev.target;
+        if(!input || input.id !== 'skin-zip-upload') return;
+        const file = input.files && input.files[0];
+        if(!file) return;
+        input.value = ''; // so the same file can be chosen again
+        uploadSkinZip(file);
+    });
+
+    document.addEventListener('click', async (ev) => {
+        const btn = ev.target && ev.target.closest ? ev.target.closest('#btn-new-skin, #btn-skin-cancel, #btn-skin-create') : null;
+        if(!btn) return;
+        const formEl = document.getElementById('skin-editor-form');
+        if(btn.id === 'btn-new-skin'){
+            if(formEl) formEl.style.display = formEl.style.display === 'none' ? 'block' : 'none';
+            return;
+        }
+        if(btn.id === 'btn-skin-cancel'){
+            if(formEl) formEl.style.display = 'none';
+            return;
+        }
+        const val = (id) => (document.getElementById(id) || {}).value || '';
+        const name = val('skin-form-name');
+        if(!name.trim()){ notify('Skin name is required'); return; }
+        const ok = await createSkin({
+            name: name.trim(),
+            author: val('skin-form-author'),
+            version: val('skin-form-version') || '1.0',
+            appearance: val('skin-form-appearance'),
+        });
+        if(ok && formEl){
+            formEl.style.display = 'none';
+            ['skin-form-name', 'skin-form-author', 'skin-form-appearance'].forEach((id) => {
+                const el = document.getElementById(id); if(el) el.value = '';
+            });
+            const versionEl = document.getElementById('skin-form-version'); if(versionEl) versionEl.value = '1.0';
+        }
+    });
+
+    // ----------------------------------------------------------------
     // Init: wire up buttons
     // ----------------------------------------------------------------
 
     function init(){
         try{
-            // Clear uploaded button
-            const clearBtn = document.getElementById('clear-uploaded');
-            if(clearBtn) clearBtn.addEventListener('click', clearUploaded);
-
             // Nav skins tab click
             const navSkins = document.querySelector('.nav-btn[data-tab="skins"]');
             if(navSkins) navSkins.addEventListener('click', function(){ fetchSkins(); });
-
-            // set up upload input handler once element exists
-            const skinUpload = document.getElementById('skin-vrm-upload');
-            if(skinUpload){
-                console.log('[skins-ui] attaching upload listener');
-                skinUpload.addEventListener('change', async (e)=>{
-                    console.log('[skins-ui] upload input change event');
-                    const file = e.target.files && e.target.files[0];
-                    if (file) {
-                        const form = new FormData();
-                        form.append('file', file, file.name);
-                        try {
-                            const res = await fetch('/api/vrm', { method: 'POST', body: form });
-                            if (!res.ok) {
-                                const txt = await res.text();
-                                throw new Error(`HTTP ${res.status}: ${txt}`);
-                            }
-                            console.log('[skins-ui] VRM upload successful');
-                            try{ notify('VRM uploaded successfully'); }catch(_){ }
-                        } catch (err) {
-                            console.error('[skins-ui] VRM upload failed', err);
-                            notify('Failed to upload VRM: ' + err.message);
-                        }
-                    }
-                    try{ e.target.value = ''; }catch(_){ }
-                    setTimeout(()=>{ if(window.postUploadRefresh) window.postUploadRefresh().catch(()=>{}); }, 1200);
-                });
-            } else {
-                console.log('[skins-ui] upload input not found during init');
-            }
-
-            // New Skin form toggle
-            const newBtn = document.getElementById('btn-new-skin');
-            const formEl = document.getElementById('skin-editor-form');
-            if(newBtn && formEl){
-                newBtn.addEventListener('click', ()=>{
-                    formEl.style.display = formEl.style.display === 'none' ? 'block' : 'none';
-                });
-            }
-
-            // Cancel button
-            const cancelBtn = document.getElementById('btn-skin-cancel');
-            if(cancelBtn && formEl){
-                cancelBtn.addEventListener('click', ()=>{
-                    formEl.style.display = 'none';
-                });
-            }
-
-            // Create button
-            const createBtn = document.getElementById('btn-skin-create');
-            if(createBtn){
-                createBtn.addEventListener('click', async ()=>{
-                    const name = (document.getElementById('skin-form-name') || {}).value || '';
-                    if(!name.trim()){ notify('Skin name is required'); return; }
-                    const data = {
-                        name: name.trim(),
-                        author: (document.getElementById('skin-form-author') || {}).value || '',
-                        version: (document.getElementById('skin-form-version') || {}).value || '1.0',
-                        appearance: (document.getElementById('skin-form-appearance') || {}).value || ''
-                    };
-                    const ok = await createSkin(data);
-                    if(ok && formEl){
-                        formEl.style.display = 'none';
-                        // Clear form
-                        const nameEl = document.getElementById('skin-form-name'); if(nameEl) nameEl.value='';
-                        const authorEl = document.getElementById('skin-form-author'); if(authorEl) authorEl.value='';
-                        const versionEl = document.getElementById('skin-form-version'); if(versionEl) versionEl.value='1.0';
-                        const appearanceEl = document.getElementById('skin-form-appearance'); if(appearanceEl) appearanceEl.value='';
-                    }
-                });
-            }
-
-            // Upload skin zip
-            const zipInput = document.getElementById('skin-zip-upload');
-            if(zipInput){
-                zipInput.addEventListener('change', (e)=>{
-                    if(e.target.files && e.target.files[0]){
-                        uploadSkinZip(e.target.files[0]);
-                        e.target.value = ''; // reset for re-upload
-                    }
-                });
-            }
 
             // Initial load
             try { fetchSkins(); } catch(e) {}
