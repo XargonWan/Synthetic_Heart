@@ -14847,8 +14847,10 @@ class SynthWebUIInterface:
         import zipfile
 
         if not file.filename or not file.filename.lower().endswith(".zip"):
+            log_warning(f"{LOG_PREFIX} Skin upload rejected: not a .zip file")
             raise HTTPException(status_code=400, detail="Only .zip files are accepted")
 
+        log_info(f"{LOG_PREFIX} Skin pack upload received: {file.filename}")
         skins_dir = Path(__file__).resolve().parent.parent / "skins"
         skins_dir.mkdir(parents=True, exist_ok=True)
 
@@ -14872,24 +14874,27 @@ class SynthWebUIInterface:
                 if not names:
                     raise HTTPException(status_code=400, detail="Empty zip file")
 
-                # Find root folder(s)
-                root_candidates = {n.split("/")[0] for n in names if "/" in n}
-                if len(root_candidates) == 1:
-                    root = root_candidates.pop()
-                else:
+                # A pack is either one top-level folder, or files directly at the
+                # root of the archive (then the folder is named after the zip).
+                tops = {Path(n).parts[0] for n in names if Path(n).parts}
+                flat = not any("/" in n.rstrip("/") for n in names)
+                if flat:
                     root = Path(file.filename).stem
+                elif len(tops) == 1:
+                    root = next(iter(tops))
+                else:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Skin pack must contain a single top-level folder "
+                        "or have its files at the root of the zip",
+                    )
 
-                # Every member must stay inside the (validated) root folder.
+                # Every member must stay inside the archive's own tree.
                 for member in names:
                     parts = Path(member).parts
                     if Path(member).is_absolute() or ".." in parts:
                         raise HTTPException(
                             status_code=400, detail="Invalid zip entry path"
-                        )
-                    if parts and parts[0] != root:
-                        raise HTTPException(
-                            status_code=400,
-                            detail="Skin pack must contain a single top-level folder",
                         )
 
                 dest = self._skin_path(skins_dir, root)
@@ -14902,7 +14907,7 @@ class SynthWebUIInterface:
                         )
                     shutil.rmtree(dest)
 
-                zf.extractall(skins_dir)
+                zf.extractall(dest if flat else skins_dir)
 
                 # Validate: must have at least a persona.json or .vrm
                 has_persona = (dest / "persona.json").exists()
@@ -14928,8 +14933,14 @@ class SynthWebUIInterface:
                     )
 
         except zipfile.BadZipFile:
+            log_warning(
+                f"{LOG_PREFIX} Skin upload rejected: {file.filename} is not a valid zip"
+            )
             raise HTTPException(status_code=400, detail="Invalid zip file")
-        except HTTPException:
+        except HTTPException as exc:
+            log_warning(
+                f"{LOG_PREFIX} Skin upload rejected ({file.filename}): {exc.detail}"
+            )
             raise
         except Exception as exc:
             log_error(f"{LOG_PREFIX} Failed to extract skin zip: {exc}")

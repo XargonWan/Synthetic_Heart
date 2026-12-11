@@ -201,18 +201,83 @@
         window.location.href = _apiBase + `/api/skins/${encodeURIComponent(skinName)}/download`;
     }
 
+    // The upload shows a bar in the highlight colour with the real percentage of bytes sent,
+    // then the Core's answer (or its error) stays on screen under the buttons.
+    function uploadStatusHost(){ return document.getElementById('skin-upload-status'); }
+
+    function showUploadResult(message, isError){
+        const host = uploadStatusHost();
+        if(host){
+            host.style.display = 'block';
+            host.textContent = message;
+            host.style.color = isError ? 'var(--error)' : 'var(--accent)';
+            host.style.fontWeight = '600';
+        }
+        if(isError) notify('Error: ' + message);
+    }
+
+    function showUploadProgress(){
+        const host = uploadStatusHost();
+        if(!host) return () => {};
+        host.style.display = 'block';
+        host.style.color = '';
+        host.textContent = '';
+        const track = document.createElement('div');
+        track.setAttribute('role', 'progressbar');
+        track.setAttribute('aria-valuemin', '0');
+        track.setAttribute('aria-valuemax', '100');
+        track.style.cssText = 'position:relative;height:28px;max-width:420px;border-radius:14px;overflow:hidden;background:rgba(255,255,255,0.12)';
+        const fill = document.createElement('div');
+        fill.style.cssText = 'position:absolute;top:0;bottom:0;left:0;width:0%;background:var(--accent);transition:width .2s ease';
+        const label = document.createElement('div');
+        label.style.cssText = 'position:relative;text-align:center;line-height:28px;font-size:.85rem;font-weight:700;color:#fff;text-shadow:0 0 3px rgba(0,0,0,.9),0 0 6px rgba(0,0,0,.6)';
+        label.textContent = '0%';
+        track.appendChild(fill);
+        track.appendChild(label);
+        host.appendChild(track);
+        return (percent, phase) => {
+            const n = Math.max(0, Math.min(100, Math.round(percent)));
+            fill.style.width = n + '%';
+            track.setAttribute('aria-valuenow', String(n));
+            label.textContent = n + '%' + (phase ? ' · ' + phase : '');
+        };
+    }
+
+    function postWithProgress(url, formData, onProgress){
+        return new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', url);
+            xhr.upload.onprogress = (ev) => {
+                if(ev.lengthComputable) onProgress(ev.loaded / ev.total * 100, ev.loaded >= ev.total ? 'Processing' : '');
+            };
+            xhr.onerror = () => reject(new Error('Network error: the server could not be reached'));
+            xhr.ontimeout = () => reject(new Error('The upload timed out'));
+            xhr.onabort = () => reject(new Error('The upload was cancelled'));
+            xhr.onload = () => {
+                let body = {};
+                try { body = JSON.parse(xhr.responseText || '{}'); } catch(_){ /* not JSON: a proxy page */ }
+                if(xhr.status >= 200 && xhr.status < 300) { resolve(body); return; }
+                const detail = body.detail || (xhr.status === 413 ? 'The file is too large for the server' : 'HTTP ' + xhr.status);
+                reject(new Error(typeof detail === 'string' ? detail : JSON.stringify(detail)));
+            };
+            xhr.send(formData);
+        });
+    }
+
     async function uploadSkinZip(file){
+        const setProgress = showUploadProgress();
         try{
             const fd = new FormData();
             fd.append('file', file);
-            const res = await fetch(_apiBase + '/api/skins/upload', {method:'POST', body:fd});
-            if(!res.ok){
-                const err = await res.json().catch(()=>({}));
-                throw new Error(err.detail || 'Upload failed');
-            }
+            const out = await postWithProgress(_apiBase + '/api/skins/upload', fd, setProgress);
+            setProgress(100, 'Done');
             await fetchSkins();
             if(window.refreshModels) await window.refreshModels();
-        }catch(e){ notify('Error: '+e.message); }
+            showUploadResult('Skin "' + (out.folder || file.name) + '" uploaded');
+        }catch(e){
+            console.error('[skins-ui] skin upload failed', e);
+            showUploadResult(e.message || 'Upload failed', true);
+        }
     }
 
     async function deleteSkin(skinName){
