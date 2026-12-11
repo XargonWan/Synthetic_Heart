@@ -316,3 +316,55 @@ def test_a_long_skin_look_is_cut_at_a_whole_word_within_the_column() -> None:
     detail = list(se._mem_events)[-1]["detail"]
     assert len(detail) <= 500
     assert detail.endswith("parola…")
+
+
+# -- the skin in use stays in the prompt ---------------------------------------
+
+
+def test_the_skin_in_use_and_its_look_are_kept_for_every_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stored: dict[str, Any] = {}
+
+    async def fake_set(key: str, value: Any, **_: Any) -> None:
+        stored[key] = value
+
+    monkeypatch.setattr(se.config_registry, "set_value", fake_set)
+    monkeypatch.setattr(
+        se.config_registry,
+        "get_value",
+        lambda key, default=None: stored.get(key, default),
+    )
+
+    assert se.get_avatar_skin_block() == ""
+    asyncio.run(
+        se.record_skin_change(
+            "Rekku", "Abito natalizio rosso.", skin="Rekku_christmas", announce=False
+        )
+    )
+
+    block = se.get_avatar_skin_block()
+    assert "Rekku" in block and "Abito natalizio rosso." in block
+    assert "replaces any older description" in block
+    # The same skin activated again refreshes the state without a second announcement.
+    assert list(se._mem_events) == []
+
+    asyncio.run(se.forget_avatar_skin())
+    assert se.get_avatar_skin_block() == ""
+
+
+def test_the_prompt_renders_the_avatar_skin_block() -> None:
+    from core.prompt_engine import _PLUGIN_CONTEXT_BLOCKS
+
+    assert ("avatar_skin", "[Your avatar]", None) in _PLUGIN_CONTEXT_BLOCKS
+
+
+async def test_the_trainer_rides_in_the_runtime_injections(monkeypatch):
+    from core import persona_manager
+    from core.action_parser import _add_runtime_state_injections
+
+    monkeypatch.setattr(
+        persona_manager, "build_trainer_block", lambda: "Jay is your human trainer"
+    )
+    out = await _add_runtime_state_injections({})
+    assert out["trainer"] == "Jay is your human trainer"

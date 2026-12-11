@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import json
 import time
 from collections import deque
 from datetime import datetime, timedelta, timezone
@@ -375,17 +376,84 @@ def _cut_at_word(text: str, limit: int) -> str:
     return head.rstrip(" ,;:.") + "…"
 
 
-async def record_skin_change(name: str, look: str | None = None) -> None:
+AVATAR_SKIN_KEY = "AVATAR_SKIN_STATE"
+
+# The skin in use *now*, as JSON ``{"skin", "name", "look"}``. The ``skin_changed`` event above
+# falls out of the prompt after a few hours (or after five restarts), so the look is kept here
+# too and rendered on every turn.
+_AVATAR_SKIN = config_registry.get_var(
+    AVATAR_SKIN_KEY,
+    "",
+    label="Avatar Skin State",
+    description="The avatar skin in use and how it looks (JSON), shown to the persona every turn.",
+    group="core",
+    component="diagnostics",
+    hidden=True,
+    value_type=str,
+    allow_env_override=False,
+)
+
+
+async def forget_avatar_skin() -> None:
+    """The avatar is no longer a named skin (a custom model): stop describing one. Never raises."""
+    try:
+        await config_registry.set_value(AVATAR_SKIN_KEY, "")
+    except Exception as exc:  # pragma: no cover - defensive, fail-open
+        log_debug(f"[system_events] avatar skin not cleared: {exc}")
+
+
+def get_avatar_skin_block() -> str:
+    """What the persona looks like right now, from the skin in use ('' when none is known)."""
+    try:
+        raw = config_registry.get_value(AVATAR_SKIN_KEY, "")
+        state = json.loads(raw) if isinstance(raw, str) and raw.strip() else {}
+        if not isinstance(state, dict):
+            return ""
+        name = str(state.get("name") or state.get("skin") or "").strip()
+        look = str(state.get("look") or "").strip()
+        if not name and not look:
+            return ""
+        head = f"Your avatar skin right now is {name}." if name else "Your avatar skin:"
+        tail = (
+            " It is how you look to whoever sees you, and it replaces any older "
+            "description of your clothes or appearance."
+        )
+        return f"{head} {look}{tail}" if look else f"{head}{tail}"
+    except Exception as exc:  # pragma: no cover - defensive, fail-open
+        log_debug(f"[system_events] avatar skin block skipped: {exc}")
+        return ""
+
+
+async def record_skin_change(
+    name: str,
+    look: str | None = None,
+    *,
+    skin: str | None = None,
+    announce: bool = True,
+) -> None:
     """Note that the user activated another avatar skin, with how it looks. Never raises.
 
     The persona profile is only seeded from a skin's persona.json once, so without this the
-    synth would not know it was dressed differently and could not remark on it.
+    synth would not know it was dressed differently and could not remark on it. The event
+    announces the change once; the skin and its look are also kept as state
+    (:func:`get_avatar_skin_block`) so the synth keeps knowing how it looks. ``announce=False``
+    only refreshes that state (the same skin activated again).
     """
     try:
-        detail = _cut_at_word(look, _SKIN_LOOK_CHARS) if look else None
-        await record_event("skin_changed", component=name, detail=detail)
+        if announce:
+            detail = _cut_at_word(look, _SKIN_LOOK_CHARS) if look else None
+            await record_event("skin_changed", component=name, detail=detail)
     except Exception as exc:  # pragma: no cover - defensive, fail-open
         log_debug(f"[system_events] skin change not recorded: {exc}")
+    try:
+        state = {
+            "skin": skin or name,
+            "name": name,
+            "look": _cut_at_word(look, _SKIN_LOOK_CHARS * 2) if look else "",
+        }
+        await config_registry.set_value(AVATAR_SKIN_KEY, json.dumps(state))
+    except Exception as exc:  # pragma: no cover - defensive, fail-open
+        log_debug(f"[system_events] avatar skin not remembered: {exc}")
 
 
 async def touch_heartbeat() -> None:

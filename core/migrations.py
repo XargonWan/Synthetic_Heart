@@ -1152,6 +1152,45 @@ async def _migrate_weather_events() -> None:
             )
 
 
+async def _migrate_baked_identity_out_of_profile() -> None:
+    """The persona profile used to be seeded with the Core's identity paragraph and the trainer
+    sentence. Both are built into the prompt now (``persona_manager``), so a stored profile has
+    them removed; the rest of it is the persona's own and is kept as it is."""
+    from core.db import get_conn_ctx
+    from core.persona_manager import strip_baked_identity
+
+    async with get_conn_ctx() as conn:
+        async with conn.cursor() as cur:
+            try:
+                await cur.execute(
+                    "SELECT config_key, value FROM config "
+                    "WHERE config_key IN ('SYNTH_PROFILE', 'SYNTH_NAME')"
+                )
+                rows = {row[0]: row[1] for row in (await cur.fetchall() or [])}
+                profile = rows.get("SYNTH_PROFILE")
+                if not profile:
+                    return
+                cleaned = strip_baked_identity(
+                    str(profile), str(rows.get("SYNTH_NAME") or "")
+                )
+                if cleaned == str(profile):
+                    return
+                await cur.execute(
+                    "UPDATE config SET value = %s WHERE config_key = 'SYNTH_PROFILE'",
+                    (cleaned,),
+                )
+            except Exception as exc:
+                log_warning(
+                    f"[migrations] Could not clean the persona profile of the baked identity: {exc}"
+                )
+                return
+        try:
+            await conn.commit()
+        except Exception:
+            pass
+        log_info("[migrations] Removed the Core identity text from the persona profile")
+
+
 async def _migrate_legacy_llm_engines() -> None:
     from core.migrations_llm_engines import migrate_legacy_llm_engines
 
@@ -1177,6 +1216,7 @@ _STARTUP_MIGRATIONS: list[tuple[str, Any]] = [
     ("migrate_live_history_paths", _migrate_live_history_paths),
     ("migrate_legacy_llm_engines", _migrate_legacy_llm_engines),
     ("migrate_weather_events", _migrate_weather_events),
+    ("migrate_baked_identity_out_of_profile", _migrate_baked_identity_out_of_profile),
 ]
 
 

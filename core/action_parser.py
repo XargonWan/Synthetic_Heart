@@ -3115,6 +3115,9 @@ async def _add_runtime_state_injections(injections: dict[str, Any]) -> dict[str,
       demand by ``plugins/recon/recon_interface_reference``.
     * ``system_events`` — the last few restarts / plugin toggles
       (``core.system_events``), empty once they fall outside the window.
+    * ``avatar_skin`` — the avatar skin in use and how it looks, every turn.
+    * ``trainer`` — who the trainer is and how to reach them (``TRAINER_NAME`` /
+      ``TRAINER_IDS``), every turn.
 
     Both fail safe to "nothing added": a prompt is never lost to this.
     """
@@ -3137,6 +3140,16 @@ async def _add_runtime_state_injections(injections: dict[str, Any]) -> dict[str,
         events = await get_system_events_block()
         if events:
             injections["system_events"] = events
+        from core.system_events import get_avatar_skin_block
+
+        avatar = get_avatar_skin_block()
+        if avatar:
+            injections["avatar_skin"] = avatar
+        from core.persona_manager import build_trainer_block
+
+        trainer = build_trainer_block()
+        if trainer:
+            injections["trainer"] = trainer
     except Exception as exc:  # pragma: no cover - safety net
         log_debug(f"[action_parser] system events injection skipped: {exc}")
     return injections
