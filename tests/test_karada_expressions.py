@@ -192,6 +192,55 @@ class TestPersonaSettings:
         rate, section = ke.persona_expressions()
         assert rate == 20.0 and list(section) == ["smile"]
 
+    def test_a_skin_without_expressions_plays_the_reference_skins(
+        self, monkeypatch
+    ) -> None:
+        import core.persona_manager as pm
+
+        class PM:
+            _current_persona = type("P", (), {"name": "Christmas"})()
+
+            def _load_persona_json(self, name):
+                if name == "Rei":
+                    return {
+                        "facial_expression_chars_per_sec": 20,
+                        "facial_expressions": {
+                            "smile": {"targets": {"mouth_smile": 0.5}},
+                            "sad": {"targets": {"mouth_frown": 0.7}},
+                        },
+                    }
+                return {"name": "Christmas"}
+
+        monkeypatch.setattr(pm, "get_persona_manager", lambda: PM())
+        rate, section = ke.persona_expressions()
+        assert rate == 20.0 and set(section) == {"smile", "sad"}
+
+    def test_the_skins_own_expression_replaces_the_reference_one(
+        self, monkeypatch
+    ) -> None:
+        import core.persona_manager as pm
+
+        class PM:
+            _current_persona = type("P", (), {"name": "Own"})()
+
+            def _load_persona_json(self, name):
+                if name == "Rei":
+                    return {
+                        "facial_expressions": {
+                            "smile": {"targets": {"mouth_smile": 0.5}},
+                            "sad": {"targets": {"mouth_frown": 0.7}},
+                        }
+                    }
+                return {
+                    "facial_expression_chars_per_sec": 9,
+                    "facial_expressions": {"smile": {"targets": {"happy": 0.2}}},
+                }
+
+        monkeypatch.setattr(pm, "get_persona_manager", lambda: PM())
+        rate, section = ke.persona_expressions()
+        assert rate == 9.0
+        assert section["smile"] == {"targets": {"happy": 0.2}} and "sad" in section
+
 
 def test_the_expression_plugin_is_gone() -> None:
     root = Path(__file__).resolve().parent.parent

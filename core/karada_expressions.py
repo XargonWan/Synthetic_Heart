@@ -41,31 +41,45 @@ class _TimelineEvent:
     intensity: float
 
 
+#: The skin whose face every other skin falls back on (see ``KaradaStateServer._persona_section``).
+_REFERENCE_SKIN = "Rei"
+
+
 def persona_expressions() -> tuple[float, dict[str, Any]]:
     """``(characters per second, expression catalogue)`` of the active persona.
 
-    The catalogue is ``{name: {"targets": {blendshape: value}}}``; both fall back to
-    defaults (never raise) when there is no persona or it declares nothing.
+    The catalogue is ``{name: {"targets": {blendshape: value}}}``: the reference skin's, overlaid by
+    the active persona's own (a skin that declares none still has expressions to play, as it has the
+    reference skin's emotions); both fall back to defaults (never raise) without a persona.
     """
-    persona_json: dict[str, Any] | None = None
+    loaded: list[dict[str, Any]] = []
     try:
         from core.persona_manager import get_persona_manager
 
         manager = get_persona_manager()
         current = getattr(manager, "_current_persona", None) if manager else None
-        if manager and current is not None and getattr(current, "name", None):
-            persona_json = manager._load_persona_json(current.name)
+        active = getattr(current, "name", None) if current is not None else None
+        if manager and active:
+            for name in dict.fromkeys([_REFERENCE_SKIN, active]):
+                data = manager._load_persona_json(name)
+                if isinstance(data, dict):
+                    loaded.append(data)
     except Exception:  # noqa: BLE001 - a missing persona is the default face
-        persona_json = None
-    if not isinstance(persona_json, dict):
+        loaded = []
+    if not loaded:
         return float(DEFAULT_CHARS_PER_SEC), {}
-    rate = persona_json.get("facial_expression_chars_per_sec", DEFAULT_CHARS_PER_SEC)
-    section = persona_json.get("facial_expressions", {})
+    section: dict[str, Any] = {}
+    rate: Any = DEFAULT_CHARS_PER_SEC
+    for data in loaded:  # the reference first, so the active persona overrides it
+        own = data.get("facial_expressions", {})
+        if isinstance(own, dict):
+            section.update(own)
+        rate = data.get("facial_expression_chars_per_sec", rate)
     try:
         rate = float(rate)
     except (TypeError, ValueError):
         rate = float(DEFAULT_CHARS_PER_SEC)
-    return rate, section if isinstance(section, dict) else {}
+    return rate, section
 
 
 def expression_guidance() -> str:
