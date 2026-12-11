@@ -322,6 +322,17 @@ class TestWebUiRoutes:
                 headers=ok,
                 json={"action": "x"},
             )
+            # an extension's own id has a slash, which the server decodes from %2F before routing
+            slashed = await web.get(
+                "/api/extensions/panels/ext%3Aofficial%2Fvrm_renderer", headers=ok
+            )
+            slashed_action = await web.post(
+                "/api/extensions/panels/ext%3Aofficial%2Fvrm_renderer/nope/action",
+                headers=ok,
+                json={"action": "x"},
+            )
+        assert slashed.status_code == 200 and slashed.json() == {"panels": []}
+        assert slashed_action.json()["error"] == "unknown panel"
         assert denied.status_code == 401
         assert listed.json()["panels"][0]["panel"] == "login"
         assert acted.json() == {"ok": True, "error": ""}

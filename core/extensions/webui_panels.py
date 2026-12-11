@@ -7,6 +7,9 @@ Two routes, both behind the WebUI token:
 ``POST /api/extensions/panels/{interface_id}/{panel}/action``
     the person pressed a button or sent a form: ``{"action": ..., "values": {...}}``.
 
+An id may contain ``/`` (an extension's is ``ext:official/vrm_renderer``) and the server
+decodes ``%2F`` before it routes, so ``interface_id`` is a path parameter.
+
 The page script (``res/synth_webui/js/extension_panels.js``) is the Core's own: it
 builds the panel with DOM calls and ``textContent`` only, so nothing an extension sends
 is ever read as HTML or script.
@@ -44,13 +47,13 @@ def build_router(gateway: Gateway, store: PanelStore) -> Any:
     def unauthorized() -> JSONResponse:
         return JSONResponse({"detail": "Invalid or missing API token"}, status_code=401)
 
-    @router.get(f"{ROUTE}/{{interface_id}}")
+    @router.get(f"{ROUTE}/{{interface_id:path}}")
     async def list_panels(interface_id: str, request: Request) -> Any:
         if not webui_auth.request_authorized(request):
             return unauthorized()
         return {"panels": store.for_interface(interface_id)}
 
-    @router.post(f"{ROUTE}/{{interface_id}}/{{panel}}/action")
+    @router.post(f"{ROUTE}/{{interface_id:path}}/{{panel}}/action")
     async def panel_action(interface_id: str, panel: str, request: Request) -> Any:
         if not webui_auth.request_authorized(request):
             return unauthorized()
