@@ -942,3 +942,26 @@ class TestPermissionSwitches:
         )
         assert not reply["ok"] and "voice.play" in reply["error"]
         assert store["inst"].grants.granted("dev/one") == frozenset()
+
+
+def test_opening_plugins_reads_the_repositories_at_most_once_a_minute() -> None:
+    """The catalog is read again by itself when the Plugins section opens, with a cooldown
+    against spam; the Refresh button and a change bypass it, and one read serves both lists."""
+    js = (
+        Path(__file__).resolve().parent.parent
+        / "res"
+        / "synth_webui"
+        / "js"
+        / "extension_store.js"
+    ).read_text(encoding="utf-8")
+    assert "const READ_COOLDOWN_MS = 60000;" in js
+    assert "function readIfDue()" in js
+    # the section opening takes the read, and the same read refreshes the update marks
+    assert "const fresh = readIfDue();" in js
+    assert "loadUpdates(fresh);" in js
+    # the manual button always reads: it never goes through the cooldown
+    button = js[js.index("button.addEventListener('click', async () => {") :].split(
+        "});", 1
+    )[0]
+    assert "readAgain = true;" in button and "readIfDue" not in button
+    assert "readingNow" in js

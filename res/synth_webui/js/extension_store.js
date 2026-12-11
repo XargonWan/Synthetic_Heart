@@ -539,11 +539,31 @@
     // read the repositories' indexes again instead of the copy the Core kept.
     let readAgain = false;
 
+    // Opening the Plugins section (or the Skins one) reads the repositories again by itself, but at
+    // most once a minute: the kept copy is good enough between two visits, and every read goes out to
+    // the network. The Refresh button and a change always read, whatever the last read was.
+    const READ_COOLDOWN_MS = 60000;
+    let lastRead = 0;
+    function readIfDue() {
+        const now = Date.now();
+        if (now - lastRead < READ_COOLDOWN_MS) return false;
+        lastRead = now;
+        readAgain = true;
+        return true;
+    }
+
+    // One read of the repositories serves every list drawn together (Catalog and Repositories ask at
+    // the same time): the second one must not get the copy the first one is replacing.
+    let readingNow = null;
+
     async function overview(root, what) {
         try {
-            const fresh = readAgain;
-            readAgain = false;
-            return await call(fresh ? '?refresh=true' : '');
+            if (readAgain) {
+                readAgain = false;
+                lastRead = Date.now();
+                readingNow = call('?refresh=true').finally(() => { readingNow = null; });
+            }
+            return await (readingNow || call(''));
         } catch (e) {
             lastError = what + ' could not be read (' + e.message + ').';
             root.textContent = '';
@@ -861,7 +881,13 @@
         clearTimeout(barTimer);
         barTimer = setTimeout(() => {
             const bar = document.getElementById('plugins-update-bar');
-            if (bar && !bar.dataset.ready) { bar.dataset.ready = '1'; renderUpdateBar(); loadUpdates(false); }
+            if (bar && !bar.dataset.ready) {
+                bar.dataset.ready = '1';
+                renderUpdateBar();
+                const fresh = readIfDue();
+                start(false);
+                loadUpdates(fresh);
+            }
         }, 150);
     }).observe(document.documentElement, { childList: true, subtree: true });
 
@@ -880,6 +906,7 @@
     document.addEventListener('click', (ev) => {
         const t = ev.target;
         if (t && t.matches && t.matches('.plugins-subnav-btn[data-plugins-subtab="catalog"], .plugins-subnav-btn[data-plugins-subtab="repositories"], .skins-subnav-btn[data-skins-subtab="catalog"], .skins-subnav-btn[data-skins-subtab="repositories"], .nav-btn[data-tab="skins"]')) {
+            readIfDue();
             setTimeout(() => start(true), 0);
         }
     });
