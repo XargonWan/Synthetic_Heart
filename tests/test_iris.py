@@ -1067,8 +1067,8 @@ async def test_iris_plugin_describe_tries_fallback_engines_in_order(tmp_path) ->
     with (
         patch("plugins.iris_plugin.IRIS_REGISTRY", reg),
         patch(
-            "plugins.iris_plugin.get_iris_fallback_engines_async",
-            new=AsyncMock(return_value=["primary", "fb"]),
+            "plugins.iris_plugin.get_iris_fallback_entries_async",
+            new=AsyncMock(return_value=[("primary", None), ("fb", None)]),
         ),
         patch.object(plugin, "refresh_config"),
     ):

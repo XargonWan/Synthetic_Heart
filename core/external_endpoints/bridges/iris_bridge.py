@@ -90,6 +90,10 @@ class ExternalIrisEngine(IrisEngineBase):
             return None
 
         if not text:
+            log_warning(
+                f"[iris_bridge:{self._endpoint.name}] describe_image returned no "
+                f"description (model={vision_model}, mime={mime_type})"
+            )
             return None
 
         return IrisResult(description=text, language=None)

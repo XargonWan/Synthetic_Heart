@@ -12,7 +12,7 @@ from core.cortex_api_logger import (
     log_cortex_request,
     log_cortex_response,
 )
-from core.logging_utils import log_debug
+from core.logging_utils import log_debug, log_warning
 
 from core.external_endpoints.adapters.base import (
     BaseProtocolAdapter,
@@ -60,6 +60,18 @@ def _openai_to_anthropic(
                 {"role": anthropic_role, "content": "\n".join(text_parts)}
             )
     return "\n".join(system_parts), anthropic_messages
+
+
+def _error_text(body: Any) -> str:
+    """The message of an Anthropic-style error body (``{"error": {"message": ...}}``), or a
+    short rendering of whatever came back, so a failed call says why."""
+    if isinstance(body, dict):
+        error = body.get("error")
+        if isinstance(error, dict) and error.get("message"):
+            return str(error["message"])[:300]
+        if error:
+            return str(error)[:300]
+    return str(body)[:300]
 
 
 class AnthropicAdapter(BaseProtocolAdapter):
@@ -339,15 +351,21 @@ class AnthropicAdapter(BaseProtocolAdapter):
                     headers=self._headers(),
                     timeout=aiohttp.ClientTimeout(total=120),
                 ) as resp:
-                    data = await resp.json()
+                    data = await resp.json(content_type=None)
                     if resp.status != 200:
                         _elapsed = (_time.monotonic() - _req_start) * 1000
+                        reason = _error_text(data)
                         log_cortex_response(
                             engine_tag,
                             model=request_model,
                             status=resp.status,
-                            error=f"HTTP {resp.status}",
+                            error=f"HTTP {resp.status}: {reason}",
                             elapsed_ms=_elapsed,
+                        )
+                        log_warning(
+                            f"[anthropic_adapter:{self._engine_label or 'default'}] "
+                            f"describe_image failed (model={request_model}): "
+                            f"HTTP {resp.status}: {reason}"
                         )
                         return None
                     content_blocks = data.get("content", [])
@@ -376,5 +394,8 @@ class AnthropicAdapter(BaseProtocolAdapter):
                 error=str(exc),
                 elapsed_ms=_elapsed,
             )
-            log_debug(f"[anthropic_adapter] describe_image failed: {exc}")
+            log_warning(
+                f"[anthropic_adapter:{self._engine_label or 'default'}] "
+                f"describe_image failed (model={request_model}): {exc!r}"
+            )
             return None
