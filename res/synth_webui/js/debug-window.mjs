@@ -834,8 +834,24 @@ export function createDebugWindow() {
         };
 
         // Feelings UI
+        // The emotions are the Karada state server's (GET /api/karada/state/face); the state the avatar
+        // receives has no ``feelings`` field, so animationHandler._lastFeelings is never filled and the
+        // sliders showed 0 whatever the avatar felt. The window polls the server while it is open.
+        const upstreamFeeling = (key) => {
+            try {
+                const src = window.__synth_upstream_feelings
+                    || (window.animationHandler && window.animationHandler._lastFeelings)
+                    || null;
+                if (!src || src[key] === undefined) return 0;
+                const raw = Number(src[key]);
+                if (!Number.isFinite(raw)) return 0;
+                return (raw > 1) ? raw / 10.0 : raw;
+            } catch (e) { return 0; }
+        };
+
         const extractEmotionValues = () => {
             try {
+                if (window.__synth_upstream_feelings) return window.__synth_upstream_feelings;
                 if (window.animationHandler && window.animationHandler._lastFeelings) return window.animationHandler._lastFeelings;
                 return window.__synth_debug_cached_emotions || {};
             } catch (e) { return {}; }
@@ -906,9 +922,8 @@ export function createDebugWindow() {
                     let startVal = 0;
                     if (overrides[k] !== undefined) {
                         startVal = overrides[k];
-                    } else if (window.animationHandler && window.animationHandler._lastFeelings && window.animationHandler._lastFeelings[k] !== undefined) {
-                        const raw = window.animationHandler._lastFeelings[k];
-                        startVal = (raw > 1) ? raw / 10.0 : raw;
+                    } else {
+                        startVal = upstreamFeeling(k);
                     }
 
                     slider.value = String(clamp01(startVal));
@@ -1402,11 +1417,7 @@ export function createDebugWindow() {
                     if (window.animationHandler && feelingRows && feelingRows.length) {
                         feelingRows.forEach((r) => {
                             try {
-                                let vv = 0;
-                                if (window.animationHandler._lastFeelings && window.animationHandler._lastFeelings[r.key] !== undefined) {
-                                    const raw = window.animationHandler._lastFeelings[r.key];
-                                    vv = (raw > 1) ? raw / 10.0 : raw;
-                                }
+                                const vv = upstreamFeeling(r.key);
                                 if (r.curEl) r.curEl.textContent = Number.isFinite(vv) ? vv.toFixed(2) : '—';
                             } catch (e) { /* ignore */ }
                         });
@@ -1430,6 +1441,25 @@ export function createDebugWindow() {
             // Expose helper for external code (backwards-compatibility)
             try { window.resetLoopOverrideUI = resetLoopOverrideUI; } catch (e) { /* ignore */ }
             try { window.__synth_debug_resyncFromBackend = resyncFromBackend; } catch (e) { /* ignore */ }
+
+            // The emotions the Karada state server holds, polled while the window exists.
+            const pollUpstreamFeelings = async () => {
+                try {
+                    if (document.hidden) return;
+                    const resp = await fetch(_apiBase + '/api/karada/state/face');
+                    if (!resp || !resp.ok) return;
+                    const data = await resp.json();
+                    if (!data || typeof data !== 'object') return;
+                    const first = !window.__synth_upstream_feelings;
+                    window.__synth_upstream_feelings = data;
+                    if (first) { try { renderFeelingsList(); } catch (e) { /* ignore */ } }
+                } catch (e) { /* ignore */ }
+            };
+            pollUpstreamFeelings();
+            const upstreamTimer = setInterval(() => {
+                if (!win.isConnected) { clearInterval(upstreamTimer); return; }
+                pollUpstreamFeelings();
+            }, 1500);
 
             // Initial render
             renderFaceList();
