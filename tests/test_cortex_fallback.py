@@ -482,3 +482,46 @@ async def test_fallback_list_is_tried_in_order(
     )
     assert result == "ok from second"
     assert calls == ["primary", "first", "second"]
+
+
+# ---------------------------------------------------------------------------
+# fallback entries: an engine, or an engine with the model to run it with
+# ---------------------------------------------------------------------------
+
+
+def test_fallback_entries_carry_the_model_chosen_for_each_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_config(
+        monkeypatch,
+        {
+            "CORTEX_FALLBACK_ENGINE": "single",
+            "CORTEX_FALLBACK_ENGINES": '["plain", {"engine": "pinned", "model": "m-1"}, "single", "disabled"]',
+        },
+    )
+    assert cf.resolve_fallback_entries() == [
+        ("single", None),
+        ("plain", None),
+        ("pinned", "m-1"),
+    ]
+    assert cf.resolve_fallback_engines() == ["single", "plain", "pinned"]
+
+
+async def test_a_fallback_runs_with_its_model_and_one_without_is_called_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_config(
+        monkeypatch,
+        {"CORTEX_FALLBACK_ENGINES": '["plain", {"engine": "pinned", "model": "m-1"}]'},
+    )
+    calls: list[tuple[Any, ...]] = []
+
+    async def call_engine(*args: Any) -> str:
+        calls.append(args)
+        return "ok" if args[0] == "pinned" else "  "
+
+    result = await cf.run_cortex_with_fallback(
+        engine_name="primary", scope=None, call_engine=call_engine, prompt_signature="s"
+    )
+    assert result == "ok"
+    assert calls == [("primary",), ("plain",), ("pinned", "m-1")]

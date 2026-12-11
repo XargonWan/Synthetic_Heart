@@ -1108,7 +1108,9 @@ async def handle_incoming_message(
         # cached safe response. Everything is fail-open: if the module cannot be
         # imported, or the wrapper raises, the primary outcome is preserved so
         # the direct call is indistinguishable from the pre-fallback behavior.
-        async def _call_engine(engine_name: str) -> Any:
+        async def _call_engine(engine_name: str, model: str | None = None) -> Any:
+            # ``model`` is the one chosen for a fallback entry; the primary engine runs with
+            # its scope's model, a fallback with its own pick (its default when none).
             instance = effective_plugin
             if engine_name != _primary_engine_name:
                 _fallback_reg = get_cortex_registry()
@@ -1118,7 +1120,10 @@ async def handle_incoming_message(
                 if instance is None:
                     raise ValueError(f"Cortex engine {engine_name!r} is not registered")
             with (
-                scope_model_override(instance, _scope_model),
+                scope_model_override(
+                    instance,
+                    _scope_model if engine_name == _primary_engine_name else model,
+                ),
                 stats_registry.scope(_scope),
             ):
                 return await instance.handle_incoming_message(
@@ -2252,13 +2257,9 @@ async def _extract_multimodal_attachments(
                     continue
 
                 mime_type = str(
-                    attachment.get("content_type")
-                    or attachment.get("mime_type")
-                    or ""
+                    attachment.get("content_type") or attachment.get("mime_type") or ""
                 )
-                filename = (
-                    attachment.get("filename") or attachment.get("name") or ""
-                )
+                filename = attachment.get("filename") or attachment.get("name") or ""
                 if not mime_type:
                     mime_type = get_mime_type(attachment.get("path"), filename)
                 if not mime_type or not is_supported_type(mime_type):

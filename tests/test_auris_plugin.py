@@ -342,8 +342,15 @@ async def test_auris_plugin_transcribe_tries_fallback_engines_in_order() -> None
     with (
         patch("plugins.auris_plugin.AURIS_REGISTRY", registry),
         patch(
-            "plugins.auris_plugin.get_auris_fallback_engines_async",
-            new=AsyncMock(return_value=["primary", "boom", "missing", "good"]),
+            "plugins.auris_plugin.get_auris_fallback_entries_async",
+            new=AsyncMock(
+                return_value=[
+                    ("primary", None),
+                    ("boom", None),
+                    ("missing", None),
+                    ("good", None),
+                ]
+            ),
         ),
         patch("os.path.exists", return_value=True),
         patch.object(plugin, "refresh_config"),

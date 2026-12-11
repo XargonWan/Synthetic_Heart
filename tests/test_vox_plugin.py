@@ -676,8 +676,10 @@ async def test_vox_plugin_speak_tries_fallback_engines_in_order() -> None:
         patch("plugins.vox_plugin.VOX_REGISTRY", reg),
         patch.object(
             vox_mod,
-            "get_vox_fallback_engines_async",
-            new=AsyncMock(return_value=["primary", "fb1", "fb2"]),
+            "get_vox_fallback_entries_async",
+            new=AsyncMock(
+                return_value=[("primary", None), ("fb1", None), ("fb2", None)]
+            ),
         ),
         patch.object(plugin, "_dispatch", new=AsyncMock(return_value=None)),
         patch.object(plugin, "refresh_config"),
@@ -721,8 +723,8 @@ async def test_vox_plugin_all_engines_failing_degrades_to_text_and_flags_unavail
             patch("plugins.vox_plugin.VOX_REGISTRY", reg),
             patch.object(
                 vox_mod,
-                "get_vox_fallback_engines_async",
-                new=AsyncMock(return_value=["fb1", "missing-engine"]),
+                "get_vox_fallback_entries_async",
+                new=AsyncMock(return_value=[("fb1", None), ("missing-engine", None)]),
             ),
             patch.object(plugin, "_send_fallback", new=sent),
             patch.object(plugin, "refresh_config"),

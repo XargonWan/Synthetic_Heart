@@ -1199,11 +1199,14 @@ IRIS_FALLBACK_ENGINES_KEY = "IRIS_FALLBACK_ENGINES"
 CORTEX_FALLBACK_ENGINES_KEY = "CORTEX_FALLBACK_ENGINES"
 
 
-def parse_fallback_engines(raw: object) -> list[str]:
-    """Normalise a ``*_FALLBACK_ENGINES`` value into an ordered, unique name list.
+def parse_fallback_entries(raw: object) -> list[tuple[str, str | None]]:
+    """Normalise a ``*_FALLBACK_ENGINES`` value into ordered ``(engine, model)`` pairs.
 
-    Accepts a JSON string or an already-decoded list. Blank names, ``disabled``
-    and duplicates are dropped; anything malformed yields an empty list.
+    The value is a JSON string or an already-decoded list. Each item is an engine
+    name, or an object ``{"engine": ..., "model": ...}`` that also pins the model
+    that engine runs with (``None`` means the endpoint's own default model; the
+    same shape as the Cortex scope overrides). Blank names, ``disabled`` and
+    engines already listed are dropped; anything malformed yields an empty list.
     """
     try:
         data: Any = json.loads(raw) if isinstance(raw, str) and raw.strip() else raw
@@ -1212,12 +1215,39 @@ def parse_fallback_engines(raw: object) -> list[str]:
         return []
     if not isinstance(data, list):
         return []
-    names: list[str] = []
+    entries: list[tuple[str, str | None]] = []
+    seen: set[str] = set()
     for item in data:
-        name = str(item or "").strip()
-        if name and name != "disabled" and name not in names:
-            names.append(name)
-    return names
+        if isinstance(item, dict):
+            name = str(item.get("engine") or "").strip()
+            model = str(item.get("model") or "").strip() or None
+        else:
+            name = str(item or "").strip()
+            model = None
+        if name and name != "disabled" and name not in seen:
+            seen.add(name)
+            entries.append((name, model))
+    return entries
+
+
+def parse_fallback_engines(raw: object) -> list[str]:
+    """The engine names of a ``*_FALLBACK_ENGINES`` value, in order (see :func:`parse_fallback_entries`)."""
+    return [name for name, _model in parse_fallback_entries(raw)]
+
+
+async def get_fallback_entries_async(key: str) -> list[tuple[str, str | None]]:
+    """Return the persisted, ordered ``(engine, model)`` fallbacks stored under *key*.
+
+    Reads the DB value directly (safe inside a running event loop, like
+    :func:`get_vox_language_override_async`). Only called on failure paths,
+    so no cache is needed.
+    """
+    try:
+        raw = await config_registry.get_persisted_value(key, "[]")
+    except Exception as exc:
+        log_warning(f"[config] {key} read failed: {exc}")
+        return []
+    return parse_fallback_entries(raw)
 
 
 async def get_fallback_engines_async(key: str) -> list[str]:
@@ -1253,6 +1283,21 @@ async def get_auris_fallback_engines_async() -> list[str]:
 async def get_iris_fallback_engines_async() -> list[str]:
     """Return the persisted Iris fallback engines."""
     return await get_fallback_engines_async(IRIS_FALLBACK_ENGINES_KEY)
+
+
+async def get_vox_fallback_entries_async() -> list[tuple[str, str | None]]:
+    """Return the persisted Vox fallbacks as ``(engine, model)``."""
+    return await get_fallback_entries_async(VOX_FALLBACK_ENGINES_KEY)
+
+
+async def get_auris_fallback_entries_async() -> list[tuple[str, str | None]]:
+    """Return the persisted Auris fallbacks as ``(engine, model)``."""
+    return await get_fallback_entries_async(AURIS_FALLBACK_ENGINES_KEY)
+
+
+async def get_iris_fallback_entries_async() -> list[tuple[str, str | None]]:
+    """Return the persisted Iris fallbacks as ``(engine, model)``."""
+    return await get_fallback_entries_async(IRIS_FALLBACK_ENGINES_KEY)
 
 
 async def switch_active_cortex_engine(name: str, use_hot_swap: bool = True):

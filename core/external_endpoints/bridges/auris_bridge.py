@@ -109,8 +109,13 @@ class ExternalAurisEngine(AurisEngineBase):
         self,
         file_path: str,
         mime_type: str | None = None,
+        model: str | None = None,
     ) -> AurisTranscriptResult | None:
-        """Read *file_path* and forward audio bytes to the external adapter."""
+        """Read *file_path* and forward audio bytes to the external adapter.
+
+        ``model`` pins the speech-to-text model for this call (a fallback entry chosen with
+        its own model); otherwise the endpoint's ``stt_model`` / default model is used.
+        """
         import asyncio
 
         if not os.path.exists(file_path):
@@ -139,7 +144,7 @@ class ExternalAurisEngine(AurisEngineBase):
         # endpoint's ``default_model`` is reserved for the cortex/text engine and
         # is not a valid speech-to-text model.
         extra = self._endpoint.extra_config or {}
-        stt_model = extra.get("stt_model") or self._endpoint.default_model
+        stt_model = model or extra.get("stt_model") or self._endpoint.default_model
 
         transcribe_kwargs: dict[str, str | None] = {"mime_type": mime_type}
         if stt_model:

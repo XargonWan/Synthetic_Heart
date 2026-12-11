@@ -84,27 +84,36 @@ def resolve_fallback_engine() -> str | None:
         return None
 
 
-def resolve_fallback_engines() -> list[str]:
-    """Return the ordered fallback chain: ``CORTEX_FALLBACK_ENGINE`` then the list.
+def resolve_fallback_entries() -> list[tuple[str, str | None]]:
+    """Return the ordered fallback chain as ``(engine, model)``.
 
-    The single legacy key keeps its first place; ``CORTEX_FALLBACK_ENGINES`` (a
-    JSON list edited in the WebUI) follows. Duplicates and ``disabled`` are
+    ``CORTEX_FALLBACK_ENGINE`` (the single key) keeps its first place with its own default
+    model; ``CORTEX_FALLBACK_ENGINES`` (a JSON list edited in the WebUI, each item an engine
+    or an engine with the model to run it with) follows. Duplicates and ``disabled`` are
     dropped. Never raises.
     """
     try:
-        from core.config import parse_fallback_engines
+        from core.config import parse_fallback_entries
 
-        chain: list[str] = []
+        chain: list[tuple[str, str | None]] = []
         single = resolve_fallback_engine()
         if single:
-            chain.append(single)
-        listed = parse_fallback_engines(
+            chain.append((single, None))
+        taken = {name for name, _model in chain}
+        for name, model in parse_fallback_entries(
             _get_config_value("CORTEX_FALLBACK_ENGINES", "[]")
-        )
-        chain.extend(name for name in listed if name not in chain)
+        ):
+            if name not in taken:
+                taken.add(name)
+                chain.append((name, model))
         return chain
     except Exception:
         return []
+
+
+def resolve_fallback_engines() -> list[str]:
+    """The engine names of :func:`resolve_fallback_entries`, in order."""
+    return [name for name, _model in resolve_fallback_entries()]
 
 
 def is_local_engine(name: str) -> bool:
@@ -206,19 +215,25 @@ def set_cached_response(prompt_key: str, text: str) -> None:
 
 
 async def _call_with_timeout(
-    call_engine: Callable[[str], Awaitable[Any]],
+    call_engine: Callable[..., Awaitable[Any]],
     engine_name: str,
     timeout: float,
+    model: str | None = None,
 ) -> Any:
-    """Call *call_engine* under a bounded ``asyncio.wait_for`` budget."""
-    return await asyncio.wait_for(call_engine(engine_name), timeout=timeout)
+    """Call *call_engine* under a bounded ``asyncio.wait_for`` budget.
+
+    ``model`` (the model chosen for a fallback entry) is passed as a second argument only
+    when there is one, so a ``call_engine(name)`` that knows nothing of models still works.
+    """
+    pending = call_engine(engine_name, model) if model else call_engine(engine_name)
+    return await asyncio.wait_for(pending, timeout=timeout)
 
 
 async def run_cortex_with_fallback(
     *,
     engine_name: str,
     scope: str | None,
-    call_engine: Callable[[str], Awaitable[Any]],
+    call_engine: Callable[..., Awaitable[Any]],
     prompt_signature: str | None = None,
     interface_path: str | None = None,
 ) -> Any:
@@ -252,12 +267,15 @@ async def run_cortex_with_fallback(
 
     # Stage 1 — fallback engines, in order (only for empty/whitespace or timeout).
     if _fallback_enabled():
-        for fallback_engine in resolve_fallback_engines():
+        for fallback_engine, fallback_model in resolve_fallback_entries():
             if fallback_engine == engine_name:
                 continue
             try:
                 fallback_text = await _call_with_timeout(
-                    call_engine, fallback_engine, resolve_fallback_timeout()
+                    call_engine,
+                    fallback_engine,
+                    resolve_fallback_timeout(),
+                    fallback_model,
                 )
             except Exception as exc:
                 log_warning(

@@ -18,7 +18,7 @@ from typing import Any
 
 from core.ai_plugin_base import AIPluginBase
 from core.auris_registry import AURIS_REGISTRY
-from core.config import get_auris_fallback_engines_async
+from core.config import get_auris_fallback_entries_async
 from core.config_manager import config_registry
 from core.core_initializer import register_plugin
 from core.logging_utils import log_error, log_info, log_warning
@@ -148,7 +148,10 @@ class AurisPlugin(AIPluginBase):
         if result is None and engine_name is None:
             # The active engine is unavailable or heard nothing: walk the
             # configured fallback engines in order.
-            for fallback_name in await get_auris_fallback_engines_async():
+            for (
+                fallback_name,
+                fallback_model,
+            ) in await get_auris_fallback_entries_async():
                 if fallback_name == name:
                     continue
                 log_warning(
@@ -156,7 +159,7 @@ class AurisPlugin(AIPluginBase):
                     f"engine '{fallback_name}'."
                 )
                 result = await self._transcribe_with(
-                    fallback_name, file_path, mime_type
+                    fallback_name, file_path, mime_type, fallback_model
                 )
                 if result is not None:
                     name = fallback_name
@@ -181,19 +184,31 @@ class AurisPlugin(AIPluginBase):
         return result
 
     async def _transcribe_with(
-        self, name: str, file_path: str, mime_type: str | None
+        self,
+        name: str,
+        file_path: str,
+        mime_type: str | None,
+        model: str | None = None,
     ) -> AurisTranscriptResult | None:
         """:meth:`_transcribe_raw`, timed per engine for the Stats page (``None`` counts as a failure)."""
         with stats_registry.track_engine("auris", name) as call:
-            outcome = await self._transcribe_raw(name, file_path, mime_type)
+            outcome = await self._transcribe_raw(name, file_path, mime_type, model)
             if outcome is None:
                 call.fail()
             return outcome
 
     async def _transcribe_raw(
-        self, name: str, file_path: str, mime_type: str | None
+        self,
+        name: str,
+        file_path: str,
+        mime_type: str | None,
+        model: str | None = None,
     ) -> AurisTranscriptResult | None:
-        """Run one engine; ``None`` when it cannot be loaded or fails."""
+        """Run one engine; ``None`` when it cannot be loaded or fails.
+
+        ``model`` pins the model for this call; an engine whose ``transcribe`` takes no
+        ``model`` keeps its own.
+        """
         try:
             engine = AURIS_REGISTRY.load_engine(name)
         except Exception as exc:
@@ -203,9 +218,14 @@ class AurisPlugin(AIPluginBase):
         try:
             import inspect
 
+            kwargs: dict[str, str] = {}
+            if model and "model" in inspect.signature(engine.transcribe).parameters:
+                kwargs["model"] = model
             if inspect.iscoroutinefunction(engine.transcribe):
-                return await engine.transcribe(file_path, mime_type)
-            return await asyncio.to_thread(engine.transcribe, file_path, mime_type)
+                return await engine.transcribe(file_path, mime_type, **kwargs)
+            return await asyncio.to_thread(
+                engine.transcribe, file_path, mime_type, **kwargs
+            )
         except Exception as exc:
             log_error(f"[auris_plugin] Transcription error ({name}): {exc}")
             return None

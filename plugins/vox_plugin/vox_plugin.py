@@ -40,7 +40,7 @@ from core.beat_utils import is_outbound_beat
 from core.app_paths import default_tts_output_dir, resolve_tts_output_dir
 from core.config_manager import config_registry
 from core.config import (
-    get_vox_fallback_engines_async,
+    get_vox_fallback_entries_async,
     get_vox_language_override_async,
 )
 from core.core_initializer import register_plugin, INTERFACE_REGISTRY
@@ -733,16 +733,20 @@ class VoxPlugin(AIPluginBase):
         synthesized = await _synthesize_with(name, kwargs)
         if synthesized is None:
             # The primary engine is unavailable: walk the configured fallback
-            # engines in order. They use their own configured model/voice, so
-            # the primary's per-call model/voice pins are not forwarded.
-            for fallback_name in await get_vox_fallback_engines_async():
+            # engines in order. They use their own configured voice and the model
+            # chosen for them in the list, so the primary's per-call model/voice
+            # pins are not forwarded.
+            for fallback_name, fallback_model in await get_vox_fallback_entries_async():
                 if fallback_name == name:
                     continue
                 log_warning(
                     f"[vox_plugin] Engine '{name}' failed; trying fallback "
                     f"engine '{fallback_name}'."
                 )
-                synthesized = await _synthesize_with(fallback_name, base_kwargs)
+                fallback_kwargs = dict(base_kwargs)
+                if fallback_model:
+                    fallback_kwargs["model"] = fallback_model
+                synthesized = await _synthesize_with(fallback_name, fallback_kwargs)
                 if synthesized is not None:
                     name = fallback_name
                     break

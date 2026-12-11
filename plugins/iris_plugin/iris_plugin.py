@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from core.ai_plugin_base import AIPluginBase
-from core.config import get_iris_fallback_engines_async
+from core.config import get_iris_fallback_entries_async
 from core.config_manager import config_registry
 from core.core_initializer import register_plugin
 from core.iris_registry import IRIS_REGISTRY
@@ -186,9 +186,13 @@ class IrisPlugin(AIPluginBase):
         )
         if result is None and engine_name is None:
             # The active engine is unavailable or gave nothing usable: walk the
-            # configured fallback engines in order. They use their own default
-            # model, so the active engine's model pin is not forwarded.
-            for fallback_name in await get_iris_fallback_engines_async():
+            # configured fallback engines in order. Each runs with the model chosen
+            # for it in the list (its own default when none), never the active
+            # engine's model pin.
+            for (
+                fallback_name,
+                fallback_model,
+            ) in await get_iris_fallback_entries_async():
                 if fallback_name == name:
                     continue
                 log_warning(
@@ -196,7 +200,11 @@ class IrisPlugin(AIPluginBase):
                     f"engine '{fallback_name}'."
                 )
                 result = await self._describe_with(
-                    fallback_name, file_path, mime_type, effective_prompt, None
+                    fallback_name,
+                    file_path,
+                    mime_type,
+                    effective_prompt,
+                    fallback_model,
                 )
                 if result is not None:
                     name = fallback_name
