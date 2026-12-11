@@ -1124,7 +1124,14 @@ class KaradaStateServer:
         state: Dict[str, Any] = {
             "avatar_model": avatar_model,
             "animation": animation,
+            # The emotion state itself (what the debug window and anything that reasons about
+            # feelings reads)...
             "face_values": face_values,
+            # ...and what to DRAW from it, resolved per skin and scaled by what the avatar is
+            # doing, the same weights a live ``avatar_face`` frame carries. A client joining or
+            # reloading draws this; drawing ``face_values`` as weights would show the raw
+            # emotions at full strength (a wide open-mouthed grin at rest).
+            "face": self.resolve_face_values(face_values),
             "audio": self.get_current_audio(),
         }
         # Active transient expression override, if any, so a late-joining

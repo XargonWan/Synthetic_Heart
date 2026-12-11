@@ -663,3 +663,27 @@ class TestWatchdog:
             )
 
         assert handler.current_state == AnimationState.IDLE
+
+
+class TestFullStateFace:
+    @pytest.mark.asyncio
+    async def test_the_snapshot_carries_the_face_to_draw_next_to_the_emotions(
+        self,
+    ) -> None:
+        """A client that joins or reloads draws ``face`` (resolved, a micro-expression at rest),
+        not the raw emotions, which would show a wide open-mouthed grin at full strength."""
+        handler, _transport = _make_handler()
+        handler._emotion_presets = lambda: {  # type: ignore[method-assign]
+            "happy": {"mouth_smile": 0.25, "eyes_smile": 0.2},
+            "neutral": {},
+        }
+
+        await handler.set_face_values({"happy": 0.55, "neutral": 0.5})
+        state = await handler.get_full_state()
+
+        assert state["face_values"] == {"happy": 0.55, "neutral": 0.5}
+        face = state["face"]
+        assert set(face) == {"mouth_smile", "eyes_smile"}
+        # 0.25 * 0.55 = 0.1375 at rest is cut to the resting ceiling (0.06 mouth, 0.18 eyes)
+        assert face["mouth_smile"] <= 0.18 and face["eyes_smile"] <= 0.18
+        assert "happy" not in face
