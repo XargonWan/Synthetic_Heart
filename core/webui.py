@@ -72,6 +72,7 @@ from core.animation_handler import (
     set_karada_state_server,
 )
 from core.karada_ws_transport import WebSocketTransport
+from core.vrm_front import VrmFrontStaticFiles
 from core import webui_auth
 from core.webui_auth import WebUIAuthMiddleware
 from core import animation_uploads
@@ -635,7 +636,7 @@ class SynthWebUIInterface:
             try:
                 self.app.mount(
                     "/skins",
-                    StaticFiles(directory=str(skins_dir)),
+                    VrmFrontStaticFiles(directory=str(skins_dir)),
                     name="synth-webui-skins",
                 )
                 log_info(f"{LOG_PREFIX} Mounted /skins to {skins_dir}")
@@ -661,7 +662,7 @@ class SynthWebUIInterface:
             try:
                 self.app.mount(
                     "/avatars",
-                    StaticFiles(directory=str(self.vrm_dir)),
+                    VrmFrontStaticFiles(directory=str(self.vrm_dir)),
                     name="synth-webui-avatars",
                 )
                 log_info(f"{LOG_PREFIX} Mounted /avatars to {self.vrm_dir}")
@@ -6011,6 +6012,67 @@ class SynthWebUIInterface:
             except ValueError:
                 pass
         return None
+
+    def _skin_of_active_model(self) -> Optional[str]:
+        """The installed skin whose VRM the active model is a copy of, by content.
+
+        Activating a skin copies its VRM into ``vrm_dir`` under a new name, so after a restart
+        neither the marker nor the name says which skin it was. The file does: same size, same
+        SHA-256. ``None`` when the active model is a custom upload (no skin has that file).
+        """
+        import hashlib
+
+        active = getattr(self, "active_vrm", None)
+        if not isinstance(active, str) or not active:
+            return None
+        active_path = self.vrm_dir / Path(active).name
+        try:
+            size = active_path.stat().st_size
+        except OSError:
+            return None
+        skins_dir = Path(__file__).resolve().parent.parent / "skins"
+        digest: Optional[str] = None
+        for skin_dir in sorted(p for p in skins_dir.iterdir() if p.is_dir()):
+            if skin_dir.name == "temp":
+                continue
+            for vrm_file in skin_dir.rglob("*.vrm"):
+                try:
+                    if vrm_file.stat().st_size != size:
+                        continue
+                    if digest is None:
+                        digest = hashlib.sha256(active_path.read_bytes()).hexdigest()
+                    if hashlib.sha256(vrm_file.read_bytes()).hexdigest() == digest:
+                        return skin_dir.name
+                except OSError:
+                    continue
+        return None
+
+    async def sync_avatar_skin_state(self) -> None:
+        """Make the persona know how its skin looks even if the skin was activated before.
+
+        The skin and its look are kept as state when a skin is activated. A model activated
+        before that state existed (or a restart that lost the name) leaves it empty and the
+        persona then describes whatever its profile says. Fills it from the installed skin the
+        active model is a copy of, without announcing a change. Never raises.
+        """
+        try:
+            from core.system_events import get_avatar_skin_block
+
+            if get_avatar_skin_block():
+                return
+            skin = self._derive_skin_from_active_vrm() or self._skin_of_active_model()
+            if not skin:
+                return
+            skin_dir = Path(__file__).resolve().parent.parent / "skins" / skin
+            if not skin_dir.is_dir():
+                return
+            self._current_skin = skin
+            await self._record_skin_change(skin_dir, skin, announce=False)
+            log_info(
+                f"{LOG_PREFIX} avatar skin state filled from the active model: {skin}"
+            )
+        except Exception as exc:
+            log_debug(f"{LOG_PREFIX} avatar skin state not synced: {exc}")
 
     async def get_current_skin(self):
         """Handler for **GET /api/skins/current_skin**.
@@ -14222,6 +14284,8 @@ class SynthWebUIInterface:
                         f"{LOG_PREFIX} Exception while getting persona manager: {pm_exc_outer}"
                     )
                     self.persona_manager = None
+
+            await self.sync_avatar_skin_state()
 
             # Start the periodic Karada touch-event cleanup task.
             try:

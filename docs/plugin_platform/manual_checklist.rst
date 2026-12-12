@@ -437,6 +437,14 @@ Rift Vessel
    herself an aim, and her old aims are still there (same scope as before). Not tried against
    the real mod by the author: ``tests/rift_harness.py`` was rewritten for the extension but
    could not be run here (the mod is not a folder in the RetroXR checkout).
+#. **A VRM 1.0 skin in RetroXR** (2026-12-12): activate ``Rekku_christmas`` (or ``Zero``, both VRM 1.0)
+   in Persona, step into the teleporter: she comes out facing the room, walks forward and turns
+   towards you like Rei does (it was back to the room and walking backwards). In the chat page the
+   same skin faces the camera (VRM renderer 0.1.8). The mod's cached copy of the old file is
+   replaced by itself: the asset manifest's hash changed.
+#. **The persona knows its skin** (2026-12-12): after a restart with the Christmas skin on, ask how
+   she is dressed: she answers with the red velvet dress, not the profile's old outfit
+   (``[Your appearance]`` is in every prompt).
 #. **Minecraft is an extension** (``official/minecraft``): on an installation that visited Minecraft
    (a chat history under ``vessel/minecraft``) or whose server address was changed, the first start
    fetches it (Store bar: "Downloading node 22.x", then the bridge's packages), carries the

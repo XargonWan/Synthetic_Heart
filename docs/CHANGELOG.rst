@@ -1,6 +1,13 @@
 Changelog
 =========
 
+2026-12-12 - Every served VRM faces -Z; the persona knows its skin
+-------------------------------------------------------------------
+
+- Fix: a VRM 1.0 skin (``Rekku_christmas``, ``Zero``) came out of the RetroXR teleporter with its back to the room and walked backwards: a VRM 0.x model faces -Z, a VRM 1.0 one +Z, and the mod expects -Z. Karada now serves a VRM 1.0 model turned half a circle (``core/vrm_front.py``, on ``/avatars`` and ``/skins``, and the asset manifest hashes what is served, so a mod that cached the old file fetches the new one); the file on disk is not touched and a VRM 0.x model is served as it is. The VRM renderer extension (0.1.8) now finds which way a model looks by measuring it, so it works with both an old and a new Core. Checked in Godot 4.8: the Christmas and Zero skins now have their left arm on -X like Rei and Rekku.
+- Fix: the persona kept describing the clothes of its profile (a black t-shirt) after the Christmas skin was put on: the skin's look is kept as state when a skin is activated, and a skin activated before that state existed left it empty. At start the Core now finds the installed skin the active model is a copy of (same SHA-256) and fills the state, without announcing a change.
+- Change: every prompt carries ``[Your appearance]``: "Your appearance, from the skin you are wearing at the moment (<name>): <how it looks>".
+
 2026-12-12 - One button style, a taller chat, phone layouts
 -----------------------------------------------------------
 

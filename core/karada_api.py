@@ -33,6 +33,7 @@ from fastapi.responses import JSONResponse
 from core.animation_handler import AnimationState
 from core import webui_auth
 from core.karada_transport import KaradaTransport
+from core.vrm_front import served_digest
 from core.logging_utils import log_info, log_warning
 
 if TYPE_CHECKING:
@@ -127,8 +128,12 @@ def _build_asset_manifest(skins_root: Path) -> Dict[str, Any]:
             continue
         try:
             rel = f"/skins/{p.relative_to(skins_root).as_posix()}"
-            size = p.stat().st_size
-            h = hashlib.sha256(p.read_bytes()).hexdigest()
+            if p.suffix.lower() == ".vrm":
+                # What is served is what is hashed: a VRM 1.0 model leaves turned to face -Z.
+                h, size = served_digest(p)
+            else:
+                size = p.stat().st_size
+                h = hashlib.sha256(p.read_bytes()).hexdigest()
             assets[rel] = {"hash": f"sha256:{h}", "size": size}
         except Exception:
             continue

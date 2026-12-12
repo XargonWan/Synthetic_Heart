@@ -45,6 +45,19 @@ Who reads them: the classic WebUI and its chat page (``core/webui_templates``,
 maps blend shapes). ``core/webui.py`` alone has 109 mentions of ``vrm_*`` (model upload,
 the model list, the active model), ``core/animation_handler.py`` 49.
 
+Which way a served model faces
+------------------------------
+
+A VRM 0.x model faces -Z and a VRM 1.0 one faces +Z. A client that loads the file as it is (the
+RetroXR mod reads it with Godot's own glTF importer) cannot tell which it got, and the mod expects
+-Z: a VRM 1.0 skin (``Rekku_christmas``, ``Zero``) came out of the teleporter with its back to the
+room and walked backwards. So **every model Karada serves faces -Z**: ``core/vrm_front.py`` turns a
+VRM 1.0 file half a circle about the vertical axis on the way out (``/avatars`` and ``/skins``; the
+asset manifest hashes what is served), marks it ``asset.extras.synthFront`` so it is not turned twice,
+and leaves the file on disk as it was authored. A VRM 0.x file is served untouched. A renderer that
+needs to know measures it (the left arm is on -X when the model faces -Z); the VRM renderer extension
+does, instead of reading the VRM version.
+
 What is already independent of the format: the state names (``think``, ``write``...), the
 audio frame (URL, lip-sync, text), and Karada's own logic (presence, the expression timeline).
 
