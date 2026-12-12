@@ -413,9 +413,13 @@ def get_avatar_skin_block() -> str:
         look = str(state.get("look") or "").strip()
         if not name and not look:
             return ""
-        head = f"Your avatar skin right now is {name}." if name else "Your avatar skin:"
+        head = (
+            f"Your appearance, from the skin you are wearing at the moment ({name}):"
+            if name
+            else "Your appearance, from the skin you are wearing at the moment:"
+        )
         tail = (
-            " It is how you look to whoever sees you, and it replaces any older "
+            " This is how you look to whoever sees you; it replaces any older "
             "description of your clothes or appearance."
         )
         return f"{head} {look}{tail}" if look else f"{head}{tail}"

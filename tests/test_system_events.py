@@ -345,6 +345,9 @@ def test_the_skin_in_use_and_its_look_are_kept_for_every_turn(
 
     block = se.get_avatar_skin_block()
     assert "Rekku" in block and "Abito natalizio rosso." in block
+    assert block.startswith(
+        "Your appearance, from the skin you are wearing at the moment (Rekku):"
+    )
     assert "replaces any older description" in block
     # The same skin activated again refreshes the state without a second announcement.
     assert list(se._mem_events) == []
@@ -356,7 +359,7 @@ def test_the_skin_in_use_and_its_look_are_kept_for_every_turn(
 def test_the_prompt_renders_the_avatar_skin_block() -> None:
     from core.prompt_engine import _PLUGIN_CONTEXT_BLOCKS
 
-    assert ("avatar_skin", "[Your avatar]", None) in _PLUGIN_CONTEXT_BLOCKS
+    assert ("avatar_skin", "[Your appearance]", None) in _PLUGIN_CONTEXT_BLOCKS
 
 
 async def test_the_trainer_rides_in_the_runtime_injections(monkeypatch):

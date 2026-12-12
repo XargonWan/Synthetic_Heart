@@ -1229,7 +1229,7 @@ _PLUGIN_CONTEXT_BLOCKS: tuple[tuple[str, str, str | None], ...] = (
     ("system_events", "[Recent system events]", None),
     # The avatar skin in use now and how it looks (``core.system_events``): the persona
     # profile is only seeded from a skin once, so this is what keeps the look current.
-    ("avatar_skin", "[Your avatar]", None),
+    ("avatar_skin", "[Your appearance]", None),
     # Who the trainer is and how to reach them (``core.persona_manager.build_trainer_block``),
     # read from the live config: the persona profile no longer carries this line.
     ("trainer", "[Your trainer]", None),
