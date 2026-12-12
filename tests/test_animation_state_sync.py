@@ -3,6 +3,7 @@ from typing import Any, cast
 
 import pytest
 from fastapi.websockets import WebSocketDisconnect
+from starlette.websockets import WebSocketState
 
 from core.webui import SynthWebUIInterface
 from core.animation_handler import AnimationState
@@ -118,6 +119,8 @@ async def test_websocket_touch_message_triggers_authoritative_touch_animation():
         def __init__(self):
             self.sent = []
             self.client = None
+            self.client_state = WebSocketState.CONNECTED
+            self.application_state = WebSocketState.CONNECTED
             self._messages = [
                 json.dumps({"type": "hello", "client_type": "webui"}),
                 json.dumps({"type": "touch", "part": "Head", "mapped_part": "head"}),

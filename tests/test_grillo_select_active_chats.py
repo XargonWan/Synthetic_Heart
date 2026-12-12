@@ -11,18 +11,19 @@ class FakeHistoryEvaluator:
         return f"[History Evaluator] Recent messages for {path}\n1. User: hi"
 
 
+def _recent_paths(monkeypatch, *paths: str) -> None:
+    """Make ``core.interface_paths`` report these interface paths, newest first."""
+
+    async def fake_recent(limit=5):
+        return [{"interface_path": p} for p in paths]
+
+    monkeypatch.setattr("core.interface_paths.get_recent_interface_paths", fake_recent)
+
+
 @pytest.mark.asyncio
 async def test_grillo_skips_chats_with_last_message_from_synth(monkeypatch):
-    # Prepare recent_chats to return two chats
-    import core.recent_chats as recent_chats
-
-    async def fake_last_active(n=5):
-        return [(1, "Chat One"), (2, "Chat Two")]
-
-    monkeypatch.setattr(recent_chats, "get_last_active_chats_verbose", fake_last_active)
-    monkeypatch.setattr(
-        recent_chats, "get_chat_path", lambda cid: f"telegram_bot/{cid}"
-    )
+    # Prepare the recent interface paths to return two chats
+    _recent_paths(monkeypatch, "telegram_bot/1", "telegram_bot/2")
 
     # get_last_message: synth for first, user for second
     async def fake_get_last_message(path):
@@ -39,7 +40,8 @@ async def test_grillo_skips_chats_with_last_message_from_synth(monkeypatch):
 
     prompt = await gp._create_memory_consolidation_prompt()
     # Should have used chat 2's history
-    assert "Chat Two" in prompt or "Recent messages for telegram_bot/2" in prompt
+    assert "Recent messages for telegram_bot/2" in prompt
+    assert "telegram_bot/1" not in prompt
 
 
 @pytest.mark.asyncio
@@ -82,16 +84,9 @@ async def test_create_beat_prompt_prefers_builtin_memory_consolidation_prompt(
 
 @pytest.mark.asyncio
 async def test_grillo_uses_trainer_chat_even_if_last_is_synth(monkeypatch):
-    import core.recent_chats as recent_chats
     from core.interfaces_registry import get_interface_registry
 
-    async def fake_last_active(n=5):
-        return [(10, "Trainer Chat")]
-
-    monkeypatch.setattr(recent_chats, "get_last_active_chats_verbose", fake_last_active)
-    monkeypatch.setattr(
-        recent_chats, "get_chat_path", lambda cid: f"telegram_bot/{cid}"
-    )
+    _recent_paths(monkeypatch, "telegram_bot/10")
 
     async def fake_get_last_message(path):
         return {"sender_name": "self", "sender_id": "self", "text": "I said this"}
@@ -108,18 +103,12 @@ async def test_grillo_uses_trainer_chat_even_if_last_is_synth(monkeypatch):
     gp.history_evaluator = FakeHistoryEvaluator()
 
     prompt = await gp._create_memory_consolidation_prompt()
-    assert "Trainer Chat" in prompt or "telegram_bot/10" in prompt
+    assert "Recent messages for telegram_bot/10" in prompt
 
 
 @pytest.mark.asyncio
 async def test_grillo_allows_webui_chat(monkeypatch):
-    import core.recent_chats as recent_chats
-
-    async def fake_last_active(n=5):
-        return [(99, "WebUI chat")]
-
-    monkeypatch.setattr(recent_chats, "get_last_active_chats_verbose", fake_last_active)
-    monkeypatch.setattr(recent_chats, "get_chat_path", lambda cid: f"synth_webui/{cid}")
+    _recent_paths(monkeypatch, "synth_webui/99")
 
     async def fake_get_last_message(path):
         return {"sender_name": "self", "sender_id": "self", "text": "I said this"}
@@ -132,4 +121,4 @@ async def test_grillo_allows_webui_chat(monkeypatch):
     gp.history_evaluator = FakeHistoryEvaluator()
 
     prompt = await gp._create_memory_consolidation_prompt()
-    assert "WebUI chat" in prompt or "synth_webui/99" in prompt
+    assert "Recent messages for synth_webui/99" in prompt

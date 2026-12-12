@@ -625,23 +625,18 @@ requested ``loop`` parameter according to the following hierarchy:
    * - No descriptor
      - Respects the ``loop`` parameter passed to ``play_animation()``
 
-When ``effective_loop`` is ``False`` and the state is not IDLE, a background task
-(``_non_loop_fallback``) schedules a return to IDLE after the clip completes,
-acting as a safety net in case the client does not send a completion event.
+When ``effective_loop`` is ``False`` and the call carries an explicit
+``context_id`` (a one-shot overlay such as a WebUI touch), ``play_animation()``
+schedules an auto-release (``_schedule_overlay_release``) sized to the clip
+(``_estimate_overlay_duration``), so the overlay frees itself and the previous
+context resumes even if the trigger never calls ``stop_animation()``.  A renewed
+call with the same ``context_id`` cancels and reschedules the release.
 
-The duration passed to ``_non_loop_fallback`` is calculated as follows:
-
-* If a descriptor is available, all defined sections (``intro``, ``loop``,
-  ``outro``) are measured in frames, converted to seconds using the descriptor's
-  ``fps`` value (default 30), and summed together.  A safety buffer of 1.5&nbsp;seconds
-  is then added to accommodate network latency and the front end's own "finished"
-  event handling.
-* If no descriptor or usable frame information exists, a conservative default of
-  3&nbsp;seconds is used before adding the 1.5&nbsp;second buffer.
-
-This scheme prevents the backend fallback from firing partway through an
-animation's outro – a problem that used to manifest as the VRM dropping into
-T‑pose mid‑transition when playing non‑looping clips such as ``write``.
+Non-looping clips without a ``context_id`` are not timed by the server: the
+front end plays the outro and returns to idle on its own, and the 10-second
+watchdog forces IDLE if the state is stuck with no active task.  (Earlier
+versions also scheduled a ``_non_loop_fallback`` task summing the descriptor
+sections plus 1.5 s; the call was removed in ``fdd771c0``.)
 
 IDLE Rotation Loop
 ==================

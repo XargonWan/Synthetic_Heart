@@ -33,15 +33,11 @@ def stub_queue_dependencies(monkeypatch):
     async def _not_blocked(user_id):
         return False
 
-    async def _track_chat(chat_id, meta):
-        return None
-
     fake_queue = _FakeQueue()
     monkeypatch.setattr("core.message_queue.is_user_blocked", _not_blocked)
     monkeypatch.setattr("core.plugin_instance.get_plugin", lambda: _FakePlugin())
     monkeypatch.setattr("core.message_queue._get_queue", lambda: fake_queue)
     monkeypatch.setattr("core.rate_limit.is_allowed", lambda *args, **kwargs: True)
-    monkeypatch.setattr("core.message_queue.recent_chats.track_chat", _track_chat)
     return fake_queue
 
 

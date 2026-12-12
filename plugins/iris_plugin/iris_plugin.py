@@ -1,8 +1,9 @@
 # plugins/iris_plugin.py
 """Iris — core vision plugin.
 
-Provides the ``vision_describe`` action and routes all image/video analysis
-through the Iris engine registry.  Interfaces and other plugins should call
+Routes all image/video analysis through the Iris engine registry (there is no
+LLM-facing action since eda6ce84: ``vision_describe`` was removed from
+``get_supported_actions``).  Interfaces and other plugins should call
 ``IrisPlugin.describe_media()`` instead of invoking engines directly.
 
 Engines are registered by importing their modules; this plugin automatically

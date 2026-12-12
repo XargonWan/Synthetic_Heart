@@ -1,10 +1,6 @@
-"""Tests for the chat_id -> interface_path map that grillo outreach targeting
-relies on (core.recent_chats.set_chat_path / get_chat_path).
-
-The map is populated from chat_context_manager.add_message_to_context so that
-recent_chats.get_last_active_chats results can be resolved back to a routable
-interface path (grillo_outreach's primary target-selection path).
-"""
+"""Tests for the chat_id -> interface_path map in ``core.recent_chats`` and for
+the chat-activity hook of ``chat_context_manager.add_message_to_context``
+(which refreshes ``interface_paths`` since the interface_path migration)."""
 
 import pytest
 from unittest.mock import AsyncMock, patch
@@ -37,16 +33,13 @@ def test_set_chat_path_saves_only_on_change(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_add_message_to_context_records_chat_path(monkeypatch):
+async def test_add_message_to_context_touches_the_interface_path(monkeypatch):
+    """Chat activity lives in ``interface_paths``: every message refreshes it."""
     from core.chat_context_manager import add_message_to_context
 
-    monkeypatch.setattr(recent_chats, "chat_path_map", {})
-    monkeypatch.setattr(recent_chats, "_save_chat_paths", lambda: None)
-
+    touched = AsyncMock(return_value=None)
     with (
-        patch(
-            "plugins.recent_chats.update_chat_activity", AsyncMock(return_value=None)
-        ),
+        patch("core.interface_paths.touch_interface_path", touched),
         patch(
             "core.chat_history_cache.save_chat_message", AsyncMock(return_value=True)
         ),
@@ -58,4 +51,4 @@ async def test_add_message_to_context_records_chat_path(monkeypatch):
             sender_id="5551234567",
         )
 
-    assert recent_chats.get_chat_path("5551234567") == "telegram_bot/5551234567"
+    touched.assert_awaited_once_with("telegram_bot/5551234567")

@@ -141,30 +141,6 @@ async def test_iris_plugin_disabled_returns_none() -> None:
         assert result is None
 
 
-def test_iris_plugin_is_enabled_tracks_active_engine() -> None:
-    from plugins.iris_plugin import IrisPlugin
-
-    plugin = IrisPlugin.__new__(IrisPlugin)
-    plugin._active_engine_name = "disabled"
-    plugin._engine_settings = {}
-    plugin._default_prompt = "Describe this image."
-    plugin._default_model = ""
-
-    with patch.object(
-        plugin,
-        "refresh_config",
-        side_effect=lambda: setattr(plugin, "_active_engine_name", "disabled"),
-    ):
-        assert plugin.is_enabled() is False
-
-    with patch.object(
-        plugin,
-        "refresh_config",
-        side_effect=lambda: setattr(plugin, "_active_engine_name", "vision"),
-    ):
-        assert plugin.is_enabled() is True
-
-
 @pytest.mark.asyncio
 async def test_iris_plugin_inline_returns_none() -> None:
     """'inline' has no description engine, so describe_media returns None."""
@@ -179,24 +155,6 @@ async def test_iris_plugin_inline_returns_none() -> None:
 
         result = await plugin.describe_media("/tmp/fake.jpg")
         assert result is None
-
-
-def test_iris_plugin_inline_is_not_enabled() -> None:
-    """'inline' must not expose the vision_describe action (is_enabled False)."""
-    from plugins.iris_plugin import IrisPlugin
-
-    plugin = IrisPlugin.__new__(IrisPlugin)
-    plugin._active_engine_name = "inline"
-    plugin._engine_settings = {}
-    plugin._default_prompt = "Describe this image."
-    plugin._default_model = ""
-
-    with patch.object(
-        plugin,
-        "refresh_config",
-        side_effect=lambda: setattr(plugin, "_active_engine_name", "inline"),
-    ):
-        assert plugin.is_enabled() is False
 
 
 def test_get_active_iris_engine_reflects_pseudo_engine() -> None:
@@ -667,126 +625,6 @@ def test_iris_result_full() -> None:
 # ---------------------------------------------------------------------------
 # IrisPlugin action handler
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_handle_custom_action_vision_describe(tmp_path) -> None:
-    from plugins.iris_base import IrisEngineBase, IrisResult
-
-    class MockEngine(IrisEngineBase):
-        def describe_image(
-            self,
-            file_path: str,
-            mime_type: str | None = None,
-            prompt: str | None = None,
-            model: str | None = None,
-        ) -> IrisResult | None:
-            return IrisResult(description="mountains", language="en", confidence=0.9)
-
-    test_file = tmp_path / "img.png"
-    test_file.write_bytes(b"\x89PNG")
-
-    with patch("core.core_initializer.register_plugin"):
-        from plugins.iris_plugin import IrisPlugin
-        from core.iris_registry import IrisRegistry
-
-        reg = IrisRegistry()
-        reg.register_instance("mock", MockEngine(), label="Mock")
-
-        plugin = IrisPlugin.__new__(IrisPlugin)
-        plugin._active_engine_name = "mock"
-        plugin._engine_settings = {}
-        plugin._default_prompt = "Describe."
-        plugin._default_model = ""
-
-        with (
-            patch("plugins.iris_plugin.IRIS_REGISTRY", reg),
-            patch.object(plugin, "refresh_config"),
-        ):
-            response = await plugin.handle_custom_action(
-                "vision_describe",
-                {"image_path": str(test_file), "mime_type": "image/png"},
-            )
-
-    assert response["status"] == "success"
-    assert response["description"] == "mountains"
-    assert response["language"] == "en"
-    assert response["confidence"] == 0.9
-
-
-@pytest.mark.asyncio
-async def test_execute_action_vision_describe_uses_current_attachment() -> None:
-    from plugins.iris_base import IrisEngineBase, IrisResult
-
-    class MockEngine(IrisEngineBase):
-        def describe_image(
-            self,
-            file_path: str,
-            mime_type: str | None = None,
-            prompt: str | None = None,
-            model: str | None = None,
-        ) -> IrisResult | None:
-            with open(file_path, "rb") as fh:
-                assert fh.read() == b"\x89PNG"
-            assert mime_type == "image/png"
-            return IrisResult(description="mountains", language="en", confidence=0.9)
-
-    attachment_b64 = base64.b64encode(b"\x89PNG").decode("ascii")
-    fake_message = types.SimpleNamespace(
-        interface_path="custom/123",
-        attachments=[
-            {
-                "mime_type": "image/png",
-                "filename": "img.png",
-                "data": attachment_b64,
-            }
-        ],
-    )
-
-    with patch("core.core_initializer.register_plugin"):
-        from plugins.iris_plugin import IrisPlugin
-        from core.iris_registry import IrisRegistry
-
-        reg = IrisRegistry()
-        reg.register_instance("mock", MockEngine(), label="Mock")
-
-        plugin = IrisPlugin.__new__(IrisPlugin)
-        plugin._active_engine_name = "mock"
-        plugin._engine_settings = {}
-        plugin._default_prompt = "Describe."
-        plugin._default_model = ""
-
-        with (
-            patch("plugins.iris_plugin.IRIS_REGISTRY", reg),
-            patch.object(plugin, "refresh_config"),
-        ):
-            response = await plugin.execute_action(
-                {"type": "vision_describe", "payload": {}},
-                {},
-                None,
-                fake_message,
-            )
-
-    assert response["status"] == "success"
-    assert response["description"] == "mountains"
-    assert response["language"] == "en"
-    assert response["confidence"] == 0.9
-
-
-@pytest.mark.asyncio
-async def test_handle_custom_action_unknown() -> None:
-    with patch("core.core_initializer.register_plugin"):
-        from plugins.iris_plugin import IrisPlugin
-
-        plugin = IrisPlugin.__new__(IrisPlugin)
-        plugin._active_engine_name = "disabled"
-        plugin._engine_settings = {}
-        plugin._default_prompt = "Describe."
-        plugin._default_model = ""
-
-        response = await plugin.handle_custom_action("unknown_action", {})
-
-    assert response["status"] == "error"
 
 
 # ---------------------------------------------------------------------------

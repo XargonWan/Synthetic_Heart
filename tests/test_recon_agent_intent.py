@@ -16,7 +16,10 @@ def test_instruction_notes_attachments_when_present():
         context_memory={"attachment_paths": ["/app/attachments/ideas.md"]}
     )
     assert "attached file" in instruction
-    assert "does NOT require tools" in instruction
+    # reading/quoting an attachment is a direct reply; acting on it in several
+    # dependent steps is agentic work
+    assert "single direct reply" in instruction
+    assert "multi-step dependent work and agent_needed=true" in instruction
 
 
 def test_instruction_stays_plain_without_attachments():
