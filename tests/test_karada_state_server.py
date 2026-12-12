@@ -295,13 +295,7 @@ class TestPriorityPreemption:
         assert handler.current_state == AnimationState.TOUCH
         assert handler._current_context_id == "__webui_touch_overlay"
 
-        await handler._non_loop_fallback(
-            None,
-            AnimationState.TOUCH,
-            "Touch.fbx",
-            0.0,
-            "__webui_touch_overlay",
-        )
+        await handler.stop_animation("__webui_touch_overlay", None)
 
         assert handler.current_state == AnimationState.THINK
         assert handler._current_context_id == "ctx_think"
@@ -385,13 +379,7 @@ class TestPriorityPreemption:
             loop=False,
         )
 
-        await handler._non_loop_fallback(
-            None,
-            AnimationState.TOUCH,
-            "Touch.fbx",
-            0.0,
-            "__webui_touch_overlay",
-        )
+        await handler.stop_animation("__webui_touch_overlay", None)
 
         assert think_choice_count == 1
         assert transport.animation_payloads[0]["type"] == "avatar_animation"

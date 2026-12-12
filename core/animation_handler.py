@@ -2321,47 +2321,6 @@ class KaradaStateServer:
             if self._rotation_tasks.get(key) is asyncio.current_task():
                 del self._rotation_tasks[key]
 
-    async def _non_loop_fallback(
-        self,
-        session_id: Optional[str],
-        state: AnimationState,
-        animation_file: str,
-        duration: float,
-        context_id: Optional[str] = None,
-    ):
-        """Wait for duration and revert to Idle if the animation completed and no other contexts are active.
-
-        The ``duration`` parameter is computed by ``play_animation()`` and normally
-        represents the total clip length (intro+loop+outro) plus a 1.5‑second safety
-        buffer.  When descriptor data is unavailable the caller will supply a default
-        of 3 s (which also gets the 1.5 s buffer added).
-        """
-        try:
-            await asyncio.sleep(duration + 0.05)
-            should_resume = False
-            async with self._lock:
-                # Only act if the current animation/state match what we scheduled for
-                if (
-                    self.current_state != state
-                    or self.current_animation != animation_file
-                ):
-                    return
-                if context_id and self._current_context_id != context_id:
-                    return
-                if context_id:
-                    self._active_tasks.pop(context_id, None)
-                    self._forget_active_context(context_id)
-                    if self._current_context_id == context_id:
-                        self._current_context_id = None
-                should_resume = True
-
-            if should_resume:
-                await self._resume_context_or_idle(
-                    session_id, excluded_context_id=context_id
-                )
-        except Exception:
-            pass
-
     # ------------------------------------------------------------------
     # Audio state tracking (for late-joining clients)
     # ------------------------------------------------------------------

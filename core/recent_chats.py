@@ -3,43 +3,12 @@ from core.db import ensure_core_tables
 import aiomysql
 import time
 import re
-from core.logging_utils import log_debug, log_info, log_warning
-import json
-from pathlib import Path
+from core.logging_utils import log_debug, log_warning
 from core.abstract_context import AbstractContext
 from typing import Union, Optional, Callable
 
 MAX_ENTRIES = 100
 _metadata = {}
-# Keyed by str(chat_id): chat ids may be ints or strings
-# (webui sessions, UUIDs), and JSON persistence stringifies keys anyway.
-chat_path_map: dict[str, str] = {}
-
-_CHAT_MAP_PATH = Path(__file__).with_name("chat_paths.json")
-
-
-def _save_chat_paths():
-    try:
-        with _CHAT_MAP_PATH.open("w", encoding="utf-8") as f:
-            json.dump(chat_path_map, f)
-        log_debug(
-            f"[recent_chats] Saved chat path map with {len(chat_path_map)} entries"
-        )
-    except Exception as e:  # pragma: no cover - best effort
-        log_warning(f"[recent_chats] Failed to save chat path map: {e}")
-
-
-if _CHAT_MAP_PATH.exists():
-    try:
-        with _CHAT_MAP_PATH.open("r", encoding="utf-8") as f:
-            # Keys stay strings: int(k) here would discard the whole map when
-            # any non-numeric chat id (webui session, UUID) was persisted.
-            chat_path_map = {str(k): v for k, v in json.load(f).items()}
-        log_debug(
-            f"[recent_chats] Loaded chat path map with {len(chat_path_map)} entries"
-        )
-    except Exception as e:  # pragma: no cover - best effort
-        log_warning(f"[recent_chats] Failed to load chat path map: {e}")
 
 
 async def track_chat(chat_id: Union[int, str], interface_name: str, metadata=None):
@@ -95,34 +64,6 @@ async def reset_chat(chat_id: Union[int, str], interface_name: str):
         log_warning(f"[recent_chats] Unexpected error in reset_chat: {e}")
 
     _metadata.pop(chat_id, None)
-    if chat_path_map.pop(str(chat_id), None) is not None:
-        _save_chat_paths()
-
-
-def set_chat_path(chat_id: Union[int, str], chat_path: str) -> None:
-    # No-op when the mapping is already current: this is called for every
-    # message (see chat_context_manager.add_message_to_context), so skipping
-    # unchanged entries avoids rewriting chat_paths.json on each turn.
-    key = str(chat_id)
-    if chat_path_map.get(key) == chat_path:
-        return
-    chat_path_map[key] = chat_path
-    _save_chat_paths()
-
-
-def get_chat_path(chat_id: Union[int, str]) -> str | None:
-    return chat_path_map.get(str(chat_id))
-
-
-def clear_chat_path(chat_id: Union[int, str]) -> None:
-    """Remove chat path mapping for the given chat_id."""
-    key = str(chat_id)
-    if key in chat_path_map:
-        del chat_path_map[key]
-        _save_chat_paths()
-        log_info(f"[recent_chats] Cleared chat path for chat_id: {chat_id}")
-    else:
-        log_debug(f"[recent_chats] No chat path found for chat_id: {chat_id}")
 
 
 async def get_last_active_chats(n=10):
