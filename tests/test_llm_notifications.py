@@ -178,12 +178,11 @@ async def test_cortex_command_lists_engines():
 
         mock_list_engines.side_effect = _list
         res = await command_registry.cortex_command()
-        assert "base: `manual`" in res
+        assert "*Active Cortex engine:* `manual`" in res
         assert "grillo override: `grillo_engine`" in res
         assert "trainer override: `trainer_engine`" in res
-        assert "llm_provider:" in res
-        assert "zen_engine:" in res
-        assert "`llm_provider/manual`" in res
+        # one flat list of kind/engine, the active one marked
+        assert "`llm_provider/manual` ✅" in res
         assert "`zen_engine/zen_gemini`" in res
         # default config should not show any live override when not set
         assert "live override" not in res
@@ -502,3 +501,28 @@ async def test_load_plugin_ensures_start_propagates(monkeypatch):
 
     with pytest.raises(Exception):
         await load_plugin("zen_chatgpt", ensure_started=True, start_timeout=1.0)
+
+
+@pytest.mark.asyncio
+async def test_scope_listings_survive_an_unresolvable_cortex():
+    """`/cortex_grillo` and `/cortex_trainer` must list even when BASE_CORTEX is broken.
+
+    The listing is what the user opens to fix a broken setting, so an unresolved
+    engine is shown as such instead of aborting the command.
+    """
+    from core import command_registry
+
+    with (
+        patch(
+            "core.config.get_active_cortex_engine",
+            new=AsyncMock(side_effect=ValueError("BASE_CORTEX is not configured")),
+        ),
+        patch("core.config.list_available_cortex_engines", return_value=["manual"]),
+    ):
+        for command in (
+            command_registry.cortex_grillo_command,
+            command_registry.cortex_trainer_command,
+        ):
+            text = await command()
+            assert "unresolved" in text or "Default" in text
+            assert "`manual`" in text

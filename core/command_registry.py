@@ -540,6 +540,32 @@ async def _resolve_cortex_target(args: tuple) -> tuple[str, str | None]:
     return await _resolve_cortex_choice(first), model
 
 
+async def _safe_active_cortex(scope: str | None) -> str:
+    """Resolve the active engine for *scope*, degrading gracefully.
+
+    ``get_active_cortex_engine`` re-raises when the configured engine is
+    unresolvable (e.g. a stale ``BASE_CORTEX`` pointing at an engine that
+    is no longer registered).  We must never let that abort the command:
+    otherwise listing (``/cortex``, ``/cortex list``) would break exactly
+    when the user needs it most to fix the broken setting.  Fall back to
+    the raw configured value, or a placeholder, so listing still renders.
+    """
+    from core.config import get_active_cortex_engine
+
+    try:
+        return await get_active_cortex_engine(scope)
+    except Exception:
+        from core.config import config_registry
+
+        key = {
+            None: "BASE_CORTEX",
+            "grillo": "GRILLO_CORTEX",
+            "trainer": "TRAINER_CORTEX",
+        }.get(scope, "BASE_CORTEX")
+        raw = config_registry.get_value(key, "Default")
+        return f"{raw} (unresolved)" if raw not in (None, "") else "unresolved"
+
+
 async def cortex_command(*args) -> str:
     """Handle Cortex switching command.
 
@@ -562,39 +588,15 @@ async def cortex_command(*args) -> str:
     contexts.
     """
     from core.config import (
-        get_active_cortex_engine,
         list_available_cortex_engines,
         list_available_cortexs,
     )
     from core.cortex_registry import get_cortex_registry
 
-    async def _safe_active(scope: str | None) -> str:
-        """Resolve the active engine for *scope*, degrading gracefully.
-
-        ``get_active_cortex_engine`` re-raises when the configured engine is
-        unresolvable (e.g. a stale ``BASE_CORTEX`` pointing at an engine that
-        is no longer registered).  We must never let that abort the command:
-        otherwise listing (``/cortex``, ``/cortex list``) would break exactly
-        when the user needs it most to fix the broken setting.  Fall back to
-        the raw configured value, or a placeholder, so listing still renders.
-        """
-        try:
-            return await get_active_cortex_engine(scope)
-        except Exception:
-            from core.config import config_registry
-
-            key = {
-                None: "BASE_CORTEX",
-                "grillo": "GRILLO_CORTEX",
-                "trainer": "TRAINER_CORTEX",
-            }.get(scope, "BASE_CORTEX")
-            raw = config_registry.get_value(key, "Default")
-            return f"{raw} (unresolved)" if raw not in (None, "") else "unresolved"
-
     # resolve active engines across scopes (degrade gracefully on failure)
-    base = await _safe_active(None)
-    grillo = await _safe_active("grillo")
-    trainer = await _safe_active("trainer")
+    base = await _safe_active_cortex(None)
+    grillo = await _safe_active_cortex("grillo")
+    trainer = await _safe_active_cortex("trainer")
 
     reg = get_cortex_registry()
 
@@ -794,12 +796,11 @@ async def cortex_grillo_command(*args) -> str:
     """
     from core.config import (
         set_scope_cortex,
-        get_active_cortex_engine,
         list_available_cortex_engines,
     )
 
     if not args:
-        current = await get_active_cortex_engine("grillo")
+        current = await _safe_active_cortex("grillo")
         engines = list_available_cortex_engines(None)
         msg = f"*Active Cortex (grillo override):* `{current}`\n\n*Available:*"
         msg += "\n" + "\n".join(f"• `{name}`" for name in engines)
@@ -824,12 +825,11 @@ async def cortex_trainer_command(*args) -> str:
     """
     from core.config import (
         set_scope_cortex,
-        get_active_cortex_engine,
         list_available_cortex_engines,
     )
 
     if not args:
-        current = await get_active_cortex_engine("trainer")
+        current = await _safe_active_cortex("trainer")
         engines = list_available_cortex_engines(None)
         msg = f"*Active Cortex (trainer override):* `{current}`\n\n*Available:*"
         msg += "\n" + "\n".join(f"• `{name}`" for name in engines)
