@@ -636,7 +636,7 @@ Non-looping clips without a ``context_id`` are not timed by the server: the
 front end plays the outro and returns to idle on its own, and the 10-second
 watchdog forces IDLE if the state is stuck with no active task.  (Earlier
 versions also scheduled a ``_non_loop_fallback`` task summing the descriptor
-sections plus 1.5 s; the call was removed in ``fdd771c0``.)
+sections plus 1.5 s; the call was removed in ``fdd771c0`` and the method itself in ``c1940581``.)
 
 IDLE Rotation Loop
 ==================

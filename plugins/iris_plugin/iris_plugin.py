@@ -397,6 +397,9 @@ class IrisPlugin(AIPluginBase):
     # ------------------------------------------------------------------
     # Vision helpers
     # ------------------------------------------------------------------
+    # The media-resolution helpers of the removed ``vision_describe`` action
+    # (_resolve_media_target, _resolve_cached_media, _materialize_*_media) were
+    # deleted in c1940581; ``git show c1940581`` brings them back.
 
     @staticmethod
     def _mime_suffix(mime_type: str | None) -> str:

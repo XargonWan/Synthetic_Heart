@@ -9,6 +9,9 @@ from typing import Union, Optional, Callable
 
 MAX_ENTRIES = 100
 _metadata = {}
+# The chat_id -> interface_path JSON map (set_chat_path / get_chat_path /
+# clear_chat_path, chat_paths.json) had no callers since the move to
+# ``core.interface_paths`` and was deleted in c1940581; ``git show c1940581`` brings it back.
 
 
 async def track_chat(chat_id: Union[int, str], interface_name: str, metadata=None):

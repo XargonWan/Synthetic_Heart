@@ -2321,6 +2321,9 @@ class KaradaStateServer:
             if self._rotation_tasks.get(key) is asyncio.current_task():
                 del self._rotation_tasks[key]
 
+    # ``_non_loop_fallback`` (the timed return to Idle that play_animation no
+    # longer schedules) was deleted in c1940581; ``git show c1940581`` brings it back.
+
     # ------------------------------------------------------------------
     # Audio state tracking (for late-joining clients)
     # ------------------------------------------------------------------
