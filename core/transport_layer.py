@@ -1081,6 +1081,22 @@ def _attempt_recover_actions_from_text(
         except Exception:
             existing = set()
 
+        # Chats already answered by a parsed message action. A message recovered
+        # for one of them is a duplicate of the real reply (typically the prompt's
+        # own example payload echoed in the output, "Your reply text here"); only
+        # a message aimed at a chat nothing covers yet is a genuinely lost one.
+        covered_paths: set = set()
+        has_message = False
+        try:
+            for a in found_json.get("actions", []):
+                if isinstance(a, dict) and _is_message_action_name(a.get("type")):
+                    has_message = True
+                    payload = a.get("payload")
+                    if isinstance(payload, dict) and payload.get("interface_path"):
+                        covered_paths.add(payload["interface_path"])
+        except Exception:
+            pass
+
         # Candidate action types we try to recover if missing (dynamic)
         candidates = []
         try:
@@ -1203,6 +1219,11 @@ def _attempt_recover_actions_from_text(
                     candidate != "send_message"
                     and candidate.startswith("message_")
                     and not interface_path
+                ):
+                    continue
+
+                if has_message and (
+                    not interface_path or interface_path in covered_paths
                 ):
                     continue
 
