@@ -85,6 +85,16 @@ Prefer structural signals such as:
 
 Small syntax parsers and user-declared commands are exceptions only when the feature is explicitly command-oriented.
 
+### Cognitive homeostasis (no self-reinforcing loops)
+
+Reprocessing what the persona already knows is not new evidence that it matters. A beat that thinks about, says, or writes down something already known must not make it more present in the next prompt, and must not make it more likely to be said again.
+
+- Reuse the existing history, SOUL provenance and lifecycle. No parallel store, no communication ledger, no counters, no similarity or classifier for repetition, no keyword or regex over content, no extra LLM call.
+- The Core stores the persona's own delivered lines (`_persist_outbound_message`). Anything that must know "I already spoke here" (the awaiting-reply gate, `own_lines`, the delivery repeat guard) reads that history; never depend on an interface to write it.
+- Speaking, thinking and writing the diary are three independent choices. A beat is an opportunity, not a quota; `{"actions": []}` is a successful beat. Do not write "REQUIRED" for something a beat can legitimately not have. Define what is worth writing by novelty ("genuinely yours"), so an empty beat is a judgement, not chance.
+- Recall fatigue is per memory cell, so a fresh cell escapes it: reduce redundant cells at the source rather than penalising internally generated memories, which would also punish genuine discoveries.
+- State which guarantees are deterministic (code) and which are the model's reaction to wording (measure live).
+
 ### Cross-platform baseline
 
 Linux containers are the primary runtime.

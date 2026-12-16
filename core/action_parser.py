@@ -1296,6 +1296,33 @@ ACTIVE_CORTEX_ENGINE = None
 AVAILABLE_PLUGINS = []
 
 
+async def _persist_outbound_message(payload: Dict[str, Any]) -> None:
+    """Record a delivered ``send_message`` as the persona's own line in the chat.
+
+    The Core owns the conversation history, so it writes the persona's side
+    itself instead of relying on each interface to do it. Live 2026-12-16: once
+    the interfaces moved out of the Core, no Telegram/Discord line of the
+    persona was stored after 2026-12-10, so a proactive beat saw a chat idle for
+    days, the AWAITING-REPLY gate never closed, and the same outreach went out
+    every run. ``save_chat_message`` drops an identical line stored in the last
+    few seconds, so an interface that still saves its own copy adds no duplicate.
+    Structural only (path + delivered text), never inspects what the text means;
+    a storage failure never affects the delivery.
+    """
+    try:
+        interface_path = payload.get("interface_path")
+        text = payload.get("text")
+        if not isinstance(interface_path, str) or not interface_path.strip():
+            return
+        if not isinstance(text, str) or not text.strip():
+            return
+        from core.chat_context_manager import save_response_message
+
+        await save_response_message(interface_path.strip(), text)
+    except Exception as exc:
+        log_debug(f"[action_parser] outbound message not persisted: {exc!r}")
+
+
 async def _dispatch_send_message(
     action: Dict[str, Any], context: Dict[str, Any], bot, original_message
 ) -> Dict[str, Any]:
@@ -1516,6 +1543,8 @@ async def _dispatch_send_message(
         out: Dict[str, Any] = {"ok": bool(result), "result": result}
         if drops:
             out["capability_drops"] = drops
+        if result:
+            await _persist_outbound_message(payload)
         return out
     except Exception as e:
         log_error(

@@ -1268,9 +1268,11 @@ def test_observer_prose_matches_the_awaiting_reply_gate():
     # ... and the marker is what switches it off, not who spoke last alone.
     assert "is NOT marked AWAITING-REPLY or LIVE-CONVERSATION" in text
 
-    # Reaching out is still the run's purpose, and a quiet network is still the
-    # cue to act: neither half may come back with the gate.
-    assert "reaching out to it is the purpose of the beat" in text
+    # Reaching out is an opportunity, not an obligation, and silence is an
+    # equally successful outcome; "silence is not [the failure]" keeps the
+    # gate from reading as a blanket ban.
+    assert "never an obligation" in text
+    assert "equally successful outcomes" in text
     assert "silence is not" in text
 
     # Guardrails that must survive the rewrite.
@@ -1293,7 +1295,7 @@ def test_observer_prose_matches_the_awaiting_reply_gate():
 
 
 def test_quiet_run_note_frames_outreach_as_the_job():
-    """A quiet network is the observer's cue to act, not a reason to stay silent."""
+    """A quiet network leaves the run free for initiative; speaking stays optional."""
     plugin = gco.GrilloChatObserverPlugin()
     prompt = plugin._build_observer_prompt(
         [],
@@ -1314,7 +1316,8 @@ def test_quiet_run_note_frames_outreach_as_the_job():
         decay_driven=True,
     )
 
-    assert "that is what this run is for" in prompt
+    assert "free for your own initiative" in prompt
+    assert "just as good an outcome" in prompt
     assert "skipping any marked LIVE-CONVERSATION or AWAITING-REPLY" in prompt
     assert "Otherwise return" not in prompt
     # The live target is still flagged off-limits, the idle one is not.
