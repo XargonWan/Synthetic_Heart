@@ -28,6 +28,7 @@ from core.image_processor import process_image_message
 from core.abstract_context import AbstractContext, AbstractUser, AbstractMessage
 from core.mention_utils import is_message_for_bot
 from core.config_manager import config_registry
+from core.llm_priority import PriorityLease, is_background
 from core.multimodal_attachment import (
     get_mime_type,
     is_supported_type,
@@ -128,8 +129,22 @@ def _restore_plugin_instance(instance: object) -> None:
     )
 
 
-# Global lease to serialize LLM chains (Recon + prompt + actions) across tasks
-_llm_chain_lock = asyncio.Lock()
+def _background_max_wait() -> float:
+    """Seconds a background chain may wait behind people's chains before it goes next."""
+    try:
+        return float(
+            config_registry.get_value(
+                "LLM_BACKGROUND_MAX_WAIT_SEC", 600, value_type=int
+            )
+        )
+    except Exception:
+        return 600.0
+
+
+# Global lease to serialize LLM chains (Recon + prompt + actions) across tasks. People's
+# chains go before the agent loop's and the drones' (see core/llm_priority.py), so a long
+# job such as reading a document never makes a message wait behind its every step.
+_llm_chain_lock = PriorityLease(max_background_wait=_background_max_wait)
 _llm_chain_depth = contextvars.ContextVar("llm_chain_depth", default=0)
 
 try:
@@ -151,6 +166,23 @@ try:
         component="agent",
         advanced=True,
         needs_component_reload=False,
+    )
+    register_exposed_var(
+        "LLM_BACKGROUND_MAX_WAIT_SEC",
+        label="Background LLM work: longest wait (s)",
+        default=600,
+        value_type=int,
+        ui_type="number",
+        description=(
+            "The agent loop and the drones (reading a long document, a research errand) wait "
+            "for people's messages: a message goes to the model first. After this many "
+            "seconds a waiting background step goes next anyway, so a busy chat slows a long "
+            "job down but never stops it. 0 = never (strict priority)."
+        ),
+        scope="agent",
+        component="agent",
+        advanced=True,
+        validator={"min": 0},
     )
 except Exception:
     pass
@@ -178,12 +210,21 @@ async def _llm_chain_lease():
         timeout = 2400
 
     acquired = False
+    asked_at = _time.monotonic()
     try:
         if timeout > 0:
-            await asyncio.wait_for(_llm_chain_lock.acquire(), timeout=timeout)
+            await asyncio.wait_for(
+                _llm_chain_lock.acquire(background=is_background()), timeout=timeout
+            )
         else:
-            await _llm_chain_lock.acquire()
+            await _llm_chain_lock.acquire(background=is_background())
         acquired = True
+        waited = _time.monotonic() - asked_at
+        if waited >= 2:
+            log_info(
+                f"[llm_lease] {'background' if is_background() else 'message'} chain "
+                f"waited {waited:.0f}s for the model"
+            )
     except asyncio.TimeoutError:
         log_warning(
             f"[plugin_instance] LLM chain lease acquire timed out after {timeout}s; proceeding without lock"

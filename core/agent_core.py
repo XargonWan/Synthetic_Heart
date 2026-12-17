@@ -22,6 +22,7 @@ from typing import Any, Coroutine, Dict, Optional
 from core.logging_utils import log_debug, log_info, log_warning, log_error
 from core.config_manager import config_registry
 from core.agent_router import _is_pure_message
+from core.llm_priority import background_llm
 
 # Expose agent configuration variable for max iterations
 try:
@@ -1445,6 +1446,7 @@ class AgentLoopManager:
             log_warning(f"[agent_core] _persist_agentic_turn failed: {e}")
             return None
 
+    @background_llm
     async def run_agentic_turn(
         self,
         *,
