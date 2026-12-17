@@ -86,6 +86,9 @@ class KaradaApiTransport(KaradaTransport):
     async def broadcast_expression(self, payload: Dict[str, Any]) -> None:
         await self._broadcast(payload, "broadcast expression")
 
+    async def broadcast_loading(self, payload: Dict[str, Any]) -> None:
+        await self._broadcast(payload, "broadcast loading")
+
     async def send_to_session(self, session_id: str, payload: Dict[str, Any]) -> None:
         ws = self._connections.get(session_id)
         if ws:
@@ -231,6 +234,26 @@ def create_karada_router(
         """Return the current TTS audio state (or null)."""
         audio = handler.get_current_audio()
         return JSONResponse(content=audio or {})
+
+    # == Model loading progress =============================================
+
+    @router.post("/loading")
+    async def post_loading(body: Dict[str, Any]) -> JSONResponse:
+        """A renderer reports how far its model is in loading.
+
+        Body: ``{"stage": "download|parse|prepare|ready", "progress": 0..1 | null,
+        "name": "<model name>"}``. The Karada keeps it and tells every client.
+        """
+        try:
+            applied = await handler.set_loading(
+                body.get("stage"),
+                body.get("progress"),
+                name=body.get("name"),
+                source="karada_api",
+            )
+        except ValueError as exc:
+            return JSONResponse(status_code=400, content={"error": str(exc)})
+        return JSONResponse(content={"status": "ok", "loading": applied})
 
     # == Action request =====================================================
 

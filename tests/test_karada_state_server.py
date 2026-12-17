@@ -675,3 +675,56 @@ class TestFullStateFace:
         # 0.25 * 0.55 = 0.1375 at rest is cut to the resting ceiling (0.06 mouth, 0.18 eyes)
         assert face["mouth_smile"] <= 0.18 and face["eyes_smile"] <= 0.18
         assert "happy" not in face
+
+
+# ---------------------------------------------------------------------------
+# Model loading progress (renderer-agnostic)
+# ---------------------------------------------------------------------------
+
+
+class _LoadingTransport(FakeTransport):
+    def __init__(self) -> None:
+        super().__init__()
+        self.loading_payloads: List[Dict[str, Any]] = []
+
+    async def broadcast_loading(self, payload: Dict[str, Any]) -> None:
+        self.loading_payloads.append(payload)
+
+
+@pytest.mark.asyncio
+async def test_set_loading_broadcasts_and_is_part_of_the_full_state() -> None:
+    server = KaradaStateServer()
+    transport = _LoadingTransport()
+    server.add_transport(transport)
+
+    await server.set_loading("download", 0.35, name="Rei")
+    await server.set_loading("download", 7, name="Rei")  # clamped
+
+    assert [p["progress"] for p in transport.loading_payloads] == [0.35, 1.0]
+    assert transport.loading_payloads[0]["type"] == "avatar_loading"
+    assert (await server.get_full_state())["loading"]["stage"] == "download"
+
+
+@pytest.mark.asyncio
+async def test_loading_ready_clears_state_and_unknown_size_is_none() -> None:
+    server = KaradaStateServer()
+    transport = _LoadingTransport()
+    server.add_transport(transport)
+
+    await server.set_loading("download", None)
+    assert transport.loading_payloads[-1]["progress"] is None
+    await server.set_loading("ready")
+    assert transport.loading_payloads[-1]["stage"] == "ready"
+    assert server.get_loading() is None
+    assert "loading" not in await server.get_full_state()
+    # Ready with nothing loading, and a repeated frame, are not re-sent.
+    count = len(transport.loading_payloads)
+    await server.set_loading("ready")
+    assert len(transport.loading_payloads) == count
+
+
+@pytest.mark.asyncio
+async def test_set_loading_rejects_an_unknown_stage() -> None:
+    server = KaradaStateServer()
+    with pytest.raises(ValueError):
+        await server.set_loading("exploding", 0.5)

@@ -206,6 +206,8 @@ class KaradaStateServer:
         # doing what it does. An embodied client (RetroXR) holds back her think/write poses
         # while she is arriving. Any vessel may use it.
         self._presence: Optional[str] = None
+        # Model loading progress, reported by whichever renderer draws her; ``None`` when idle.
+        self._loading: Optional[Dict[str, Any]] = None
 
         # Priority registration: maps state names to their priority values.
         # Starts from ANIMATION_STATE_PRIORITIES and can be extended at runtime.
@@ -482,6 +484,59 @@ class KaradaStateServer:
                 log_warning(
                     f"[KaradaStateServer] failed to broadcast presence via {type(transport).__name__}: {exc}"
                 )
+
+    LOADING_STAGES = ("download", "parse", "prepare", "ready")
+
+    def get_loading(self) -> Optional[Dict[str, Any]]:
+        """The model loading in progress (``stage``/``progress``/``name``), or ``None``."""
+        return dict(self._loading) if self._loading else None
+
+    async def set_loading(
+        self,
+        stage: Any,
+        progress: Any = None,
+        name: Optional[str] = None,
+        source: str = "",
+    ) -> Optional[Dict[str, Any]]:
+        """Record how far the avatar's model is in loading and tell every transport.
+
+        Renderer-agnostic: a VRM, Live2D or Inochi2D renderer reports the same way. ``stage`` is
+        one of :attr:`LOADING_STAGES`; ``progress`` is the overall fraction ``0..1`` (clamped) or
+        ``None`` when the size is unknown (the client shows an indeterminate bar). ``ready`` ends
+        the loading. Returns the stored state, ``None`` once ready.
+
+        Raises:
+            ValueError: ``stage`` is not a known stage.
+        """
+        stage = str(stage or "").strip().lower()
+        if stage not in self.LOADING_STAGES:
+            raise ValueError(f"unknown loading stage: {stage or '<empty>'}")
+        fraction: Optional[float] = None
+        if progress is not None and not isinstance(progress, bool):
+            try:
+                value = float(progress)
+            except (TypeError, ValueError):
+                value = float("nan")
+            if value == value:  # not NaN
+                fraction = min(1.0, max(0.0, value))
+        label = str(name).strip()[:120] if name else None
+        if stage == "ready":
+            fraction = 1.0
+        state = {"stage": stage, "progress": fraction, "name": label}
+        if state == (self._loading or {}) or (
+            stage == "ready" and self._loading is None
+        ):
+            return None if stage == "ready" else self.get_loading()
+        self._loading = None if stage == "ready" else state
+        payload = {"type": "avatar_loading", **state}
+        for transport in list(self._transports):
+            try:
+                await transport.broadcast_loading(payload)
+            except Exception as exc:  # pragma: no cover - best effort
+                log_warning(
+                    f"[KaradaStateServer] failed to broadcast loading via {type(transport).__name__}: {exc}"
+                )
+        return self.get_loading()
 
     async def clear_face_values(self) -> None:
         """Clear all tracked face values and broadcast a neutral snapshot."""
@@ -1140,6 +1195,8 @@ class KaradaStateServer:
             state["expression"] = dict(self._current_expression)
         if self._presence:
             state["presence"] = self._presence
+        if self._loading:
+            state["loading"] = dict(self._loading)
         return state
 
     async def set_vrm_model(

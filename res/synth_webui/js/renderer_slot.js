@@ -20,6 +20,86 @@
     const URL_RENDERER = '/api/extensions/renderer';
     const WAIT_STEPS_MS = [0, 1000, 2000, 3000, 5000, 5000, 8000, 10000, 15000];
 
+    /* Model loading progress.
+     *
+     * The Karada owns it: a renderer (VRM today; Live2D, Inochi2D... tomorrow) only REPORTS how
+     * far it is, with ``SynthKarada.reportLoading``, and the loading screen is drawn from the
+     * ``avatar_loading`` frames the Karada sends to every client (and from its full state, for
+     * a client that joins late). So every renderer shows the same progress, the same way.
+     */
+    const LOADING_LABELS = { download: 'Downloading', parse: 'Reading model', prepare: 'Preparing', ready: 'Ready' };
+    const REPORT_MIN_INTERVAL_MS = 120;
+    let lastReport = 0;
+    let pendingReport = null;
+    let pendingTimer = null;
+
+    function applyLoading(frame) {
+        const bar = document.getElementById('vrm-loading-bar');
+        const label = document.getElementById('vrm-loading-stage');
+        if (!bar || !frame) return;
+        const fill = bar.querySelector('.vrm-loading-bar-fill');
+        const known = typeof frame.progress === 'number' && isFinite(frame.progress);
+        const percent = known ? Math.round(Math.min(1, Math.max(0, frame.progress)) * 100) : null;
+        bar.classList.toggle('indeterminate', !known);
+        if (known) {
+            if (fill) fill.style.width = percent + '%';
+            bar.setAttribute('aria-valuenow', String(percent));
+        } else {
+            bar.removeAttribute('aria-valuenow');
+        }
+        if (label) {
+            const text = LOADING_LABELS[frame.stage] || '';
+            label.textContent = known && frame.stage !== 'ready' ? text + ' · ' + percent + '%' : text;
+        }
+    }
+
+    function sendReport(report) {
+        lastReport = Date.now();
+        try {
+            fetch('/api/karada/loading', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(report),
+                keepalive: true,
+            }).catch(() => {});
+        } catch (err) { /* the bar is cosmetic */ }
+    }
+
+    /* Report ``{stage, progress, name}``; progress is the overall 0..1 or null if unknown. Bursts
+     * are thinned (the latest wins) except a change of stage, which is always sent at once. */
+    function reportLoading(stage, progress, name) {
+        const report = { stage: stage, progress: progress == null ? null : progress, name: name || null };
+        const stageChanged = !pendingReport || pendingReport.stage !== stage;
+        pendingReport = report;
+        const wait = REPORT_MIN_INTERVAL_MS - (Date.now() - lastReport);
+        if (stageChanged || wait <= 0) {
+            if (pendingTimer) { clearTimeout(pendingTimer); pendingTimer = null; }
+            sendReport(report);
+            return;
+        }
+        if (!pendingTimer) {
+            pendingTimer = setTimeout(() => {
+                pendingTimer = null;
+                sendReport(pendingReport);
+            }, wait);
+        }
+    }
+
+    window.SynthKarada = Object.assign(window.SynthKarada || {}, {
+        reportLoading: reportLoading,
+        applyLoading: applyLoading,
+    });
+
+    async function catchUpLoading() {
+        try {
+            const response = await fetch('/api/karada/state', { credentials: 'same-origin', cache: 'no-store' });
+            if (!response.ok) return;
+            const state = await response.json();
+            if (state && state.loading) applyLoading(state.loading);
+        } catch (err) { /* nothing to catch up on */ }
+    }
+
     function stage() {
         return document.querySelector('.home-vrm');
     }
@@ -70,5 +150,6 @@
         }
     }
 
+    catchUpLoading();
     start();
 })();

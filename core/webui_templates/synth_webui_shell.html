@@ -784,6 +784,40 @@
             color: var(--accent);
             font-weight: 700;
         }
+        .vrm-loading-bar {
+            position: relative;
+            width: min(260px, 60%);
+            height: 4px;
+            margin-top: 1rem;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.08);
+            overflow: hidden;
+        }
+        .vrm-loading-bar-fill {
+            height: 100%;
+            width: 0%;
+            border-radius: inherit;
+            background: var(--accent);
+            transition: width 0.25s ease;
+        }
+        .vrm-loading-bar.indeterminate .vrm-loading-bar-fill {
+            width: 35%;
+            transition: none;
+            animation: vrm-bar-slide 1.2s ease-in-out infinite;
+        }
+        @keyframes vrm-bar-slide {
+            from { transform: translateX(-100%); }
+            to { transform: translateX(300%); }
+        }
+        .vrm-loading-stage {
+            margin: 0.5rem 0 0;
+            min-height: 1em;
+            color: var(--text-soft);
+            font-size: 0.7rem;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            opacity: 0.8;
+        }
         .settings-grid {
             display: flex;
             /* Vertical stacking by default */

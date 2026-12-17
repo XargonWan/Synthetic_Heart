@@ -80,6 +80,16 @@ class KaradaTransport(ABC):
         """
         return None
 
+    async def broadcast_loading(self, payload: Dict[str, Any]) -> None:
+        """Tell clients how far the avatar's model is in loading (optional).
+
+        ``payload`` is ``{"type": "avatar_loading", "stage": ..., "progress": 0..1 | None,
+        "name": ...}``. Not abstract: a transport with nothing to draw (a game room) ignores it.
+        Every renderer, whatever the model format, reports through the same state so every
+        client shows the same progress.
+        """
+        return None
+
     # ------------------------------------------------------------------
     # Targeted send (single client / session)
     # ------------------------------------------------------------------

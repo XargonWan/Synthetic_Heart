@@ -1549,6 +1549,12 @@
                                     window.VRMAnimations.setFaceValues(data.values);
                                 }
                             } catch (e) { /* ignore */ }
+                        } else if (data.type === 'avatar_loading') {
+                            try {
+                                if (window.SynthKarada && typeof window.SynthKarada.applyLoading === 'function') {
+                                    window.SynthKarada.applyLoading(data);
+                                }
+                            } catch (e) { /* ignore */ }
                         } else if (data.type === 'avatar_model') {
                             try {
                                 if (typeof window.refreshVRM === 'function') {
