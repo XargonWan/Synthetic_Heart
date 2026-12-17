@@ -12,6 +12,7 @@ from datetime import datetime
 import json
 import base64
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -658,6 +659,8 @@ async def handle_incoming_message(
             attachments = await _extract_multimodal_attachments(
                 bot, message, interface_name
             )
+        # A file no engine can take inline is still a media the synth was sent: say so.
+        _announce_unopened_attachments(message)
         if attachments:
             log_info(
                 f"[plugin_instance] Message contains {len(attachments)} attachments from user {user_id}"
@@ -2229,6 +2232,75 @@ def _persist_attachments_to_sandbox(attachments: list[dict]) -> list[str]:
             )
             continue
     return persisted
+
+
+def _stage_unopened_attachments(message: Any) -> list[dict[str, Any]]:
+    """Copy the attachments the engines cannot take as input into the agent sandbox.
+
+    ``_extract_multimodal_attachments`` keeps only the kinds an engine can read inline
+    (images, audio, video, PDF and text); anything else, such as an OpenDocument or an
+    archive, used to be dropped without a word, so the synth never knew the file came with
+    the message. They are copied (the media storage is outside the sandbox the file actions
+    may read) under the first sandbox root and returned as ``{filename, mime_type, size,
+    path}`` so the turn can name them. Streams the copy, never reads a file into memory.
+    Fail-safe: a file that cannot be copied is skipped, never raises.
+    """
+    import re as _re
+
+    staged: list[dict[str, Any]] = []
+    try:
+        roots = agent_fs_roots()
+        if not roots:
+            return staged
+        target_dir = Path(roots[0]).resolve() / "attachments"
+        for attachment in getattr(message, "attachments", None) or []:
+            if not isinstance(attachment, dict):
+                continue
+            source = attachment.get("path")
+            filename = str(attachment.get("filename") or attachment.get("name") or "")
+            mime_type = str(
+                attachment.get("content_type") or attachment.get("mime_type") or ""
+            ) or get_mime_type(source, filename)
+            if not source or (mime_type and is_supported_type(mime_type)):
+                continue
+            try:
+                origin = Path(str(source))
+                if not origin.is_file():
+                    continue
+                safe = _re.sub(r"[^A-Za-z0-9._-]+", "_", filename or origin.name)
+                safe = safe.strip("._") or "attachment"
+                target_dir.mkdir(parents=True, exist_ok=True)
+                target = target_dir / f"{int(_time.time() * 1000)}_{safe}"
+                shutil.copyfile(origin, target)
+                staged.append(
+                    {
+                        "filename": filename or origin.name,
+                        "mime_type": mime_type or "application/octet-stream",
+                        "size": target.stat().st_size,
+                        "path": str(target),
+                    }
+                )
+            except Exception as exc:  # noqa: BLE001 - one bad file must not stop the turn
+                log_warning(f"[plugin_instance] Could not stage attachment: {exc}")
+    except Exception as exc:  # noqa: BLE001
+        log_warning(f"[plugin_instance] Staging unopened attachments failed: {exc}")
+    return staged
+
+
+def _announce_unopened_attachments(message: Any) -> int:
+    """Tell the current turn about the files it cannot be shown. Returns how many."""
+    from core import attachment_notice
+
+    staged = _stage_unopened_attachments(message)
+    if not staged:
+        return 0
+    note = attachment_notice.received_note(staged)
+    original = getattr(message, "text", "") or ""
+    setattr(message, "text", f"{original}\n\n{note}" if original else note)
+    log_info(
+        f"[plugin_instance] Announced {len(staged)} file(s) the engines cannot read"
+    )
+    return len(staged)
 
 
 async def _extract_multimodal_attachments(

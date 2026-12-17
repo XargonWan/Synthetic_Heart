@@ -61,3 +61,55 @@ def test_fail_safe_never_raises():
     # Non-dict attachments and a message without a settable text must not raise.
     assert _inject_text_attachment_content(None, [{"mime_type": "text/plain"}]) is False
     assert _inject_text_attachment_content(SimpleNamespace(text="hi"), "junk") is False
+
+
+def test_a_file_no_engine_can_read_is_announced_with_where_it_is(tmp_path, monkeypatch):
+    """An ODT (no engine takes it as input) used to be dropped without a word: the synth
+    never learned it came with the message. It is copied into the sandbox and named."""
+    from core import plugin_instance
+    from core.plugin_instance import _announce_unopened_attachments
+
+    sandbox = tmp_path / "sandbox"
+    sandbox.mkdir()
+    monkeypatch.setattr(plugin_instance, "agent_fs_roots", lambda: [sandbox])
+    book = tmp_path / "media" / "Volume_4_-_Doin_It_Right.odt"
+    book.parent.mkdir()
+    book.write_bytes(b"PK" + b"x" * 36_197)
+    photo = tmp_path / "media" / "photo.png"
+    photo.write_bytes(b"\x89PNG")
+    msg = SimpleNamespace(
+        text="Ok, come proseguiamo?",
+        attachments=[
+            {
+                "path": str(book),
+                "filename": "Volume 4 - Doin It Right.odt",
+                "mime_type": "application/vnd.oasis.opendocument.text",
+            },
+            {"path": str(photo), "filename": "photo.png", "mime_type": "image/png"},
+        ],
+    )
+
+    assert _announce_unopened_attachments(msg) == 1
+    assert msg.text.startswith("Ok, come proseguiamo?\n\n[Attachment ")
+    assert '"Volume 4 - Doin It Right.odt"' in msg.text and "35 KB" in msg.text
+    assert "photo.png" not in msg.text  # an image goes through Iris, not this note
+    [copy] = list((sandbox / "attachments").iterdir())
+    assert str(copy) in msg.text and copy.read_bytes() == book.read_bytes()
+    assert "document_" not in msg.text  # the Core names no plugin's action
+
+
+def test_nothing_is_announced_when_every_attachment_is_readable(tmp_path, monkeypatch):
+    from core import plugin_instance
+    from core.plugin_instance import _announce_unopened_attachments
+
+    monkeypatch.setattr(plugin_instance, "agent_fs_roots", lambda: [tmp_path])
+    note = tmp_path / "n.md"
+    note.write_text("hello")
+    msg = SimpleNamespace(
+        text="read",
+        attachments=[
+            {"path": str(note), "filename": "n.md", "mime_type": "text/markdown"}
+        ],
+    )
+    assert _announce_unopened_attachments(msg) == 0 and msg.text == "read"
+    assert _announce_unopened_attachments(SimpleNamespace(text="hi")) == 0
