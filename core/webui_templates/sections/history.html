@@ -214,13 +214,17 @@
         <div id="agent-legacy-layout" style="display:grid;grid-template-columns:var(--agent-left-w, minmax(0,34%)) 6px minmax(0,1fr);gap:0;align-items:start;overflow:hidden;height:100%;">
           <div id="agent-left-pane" style="display:grid;gap:1rem;overflow-y:auto;overflow-x:hidden;min-width:0;height:100%;padding-right:1rem;">
             <div style="min-width:0;">
-              <h3 style="margin:0 0 0.5rem 0;">Tasks</h3>
+              <div class="agent-tasks-head">
+                <h3 style="margin:0;">Tasks</h3>
+                <button type="button" id="agent-clear-failed-btn" class="agent-btn danger" style="display:none;" onclick="clearFailedAgentTasks()" title="Delete every task that failed">Clear failed</button>
+              </div>
               <div id="agent-tasks-list" style="min-width:0;">Loading tasks...</div>
             </div>
           </div>
           <div id="agent-col-resizer" class="agent-col-resizer" role="separator" aria-orientation="vertical" title="Drag to resize"></div>
           <div id="agent-right-pane" style="display:flex;flex-direction:column;overflow:hidden;height:100%;padding-left:1rem;">
             <div id="agent-task-meta" class="agent-meta-bar">Select a task from the left pane.</div>
+            <div id="agent-live" class="agent-live" style="display:none;" aria-live="polite"></div>
             <div id="agent-conversation" class="agent-conversation">
               <div class="agent-empty">Select a task from the left pane.</div>
             </div>
@@ -1663,11 +1667,138 @@
         display: flex;
         gap: 0.35rem;
       }
-      .agent-meta-bar .agent-meta-actions .pill {
-        padding: 2px 8px;
-        font-size: 0.9rem;
+      .agent-meta-bar .agent-btn { margin-left: auto; }
+
+      /* ── Buttons of the Agent tab: solid, one size, never overlapping ── */
+      .agent-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.35rem;
+        min-height: 30px;
+        padding: 0.35rem 0.9rem;
+        border: 0;
+        border-radius: 8px;
+        background: var(--accent);
+        color: var(--accent-contrast, #07070c);
+        font: inherit;
+        font-size: 0.82rem;
+        font-weight: 600;
         line-height: 1.2;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: filter 0.15s ease;
       }
+      .agent-btn:hover:not(:disabled) { filter: brightness(1.12); }
+      .agent-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+      .agent-btn.danger { background: var(--error, #ef5350); color: #fff; }
+      .agent-btn.neutral { background: rgba(255, 255, 255, 0.16); color: var(--text, #f5f5ff); }
+      .agent-btn.agent-icon-btn { width: 30px; padding: 0; font-size: 0.95rem; }
+
+      .agent-tasks-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        margin: 0 0 0.5rem 0;
+      }
+
+      /* One task: the card on the left, its two buttons side by side on the right. */
+      .agent-task-row {
+        display: flex;
+        align-items: stretch;
+        gap: 6px;
+        margin-bottom: 6px;
+        min-width: 0;
+      }
+      .agent-task-card {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        text-align: left;
+        padding: 7px 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface, transparent);
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        box-shadow: none;
+      }
+      .agent-task-card.selected {
+        border: 2px solid var(--primary, #4f8cff);
+        padding: 6px 9px;
+        background: var(--panel, rgba(79, 140, 255, 0.08));
+      }
+      .agent-task-title {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .agent-task-sub {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        font-size: 0.78rem;
+        opacity: 0.85;
+      }
+      .agent-task-sub .agent-task-when {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        opacity: 0.7;
+      }
+      .agent-task-tools {
+        flex: 0 0 auto;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 4px;
+      }
+
+      /* What the agent is doing right now. */
+      .agent-live {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: flex-start;
+        gap: 0.6rem;
+        padding: 0.55rem 0.75rem;
+        font-size: 0.85rem;
+        line-height: 1.35;
+        border-bottom: 1px solid var(--border);
+        background: rgba(79, 140, 255, 0.1);
+      }
+      .agent-live .agent-live-body { min-width: 0; flex: 1 1 auto; }
+      .agent-live .agent-live-title { font-weight: 600; }
+      .agent-live .agent-live-meta { opacity: 0.7; font-size: 0.78rem; margin-top: 1px; }
+      .agent-live .agent-live-detail {
+        margin-top: 3px;
+        font-family: var(--mono, ui-monospace, monospace);
+        font-size: 0.8rem;
+        overflow-wrap: anywhere;
+        opacity: 0.9;
+      }
+      .agent-live.tool { background: rgba(83, 194, 112, 0.12); }
+      .agent-live.waiting { background: rgba(255, 193, 7, 0.12); }
+      .agent-live.stalled { background: rgba(239, 83, 80, 0.14); }
+      .agent-live.stalled .agent-live-title { color: #ef8f8d; }
+      .agent-live-badge {
+        font-size: 0.74rem;
+        font-weight: 600;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: rgba(79, 140, 255, 0.22);
+        white-space: nowrap;
+      }
+      .agent-live-badge.tool { background: rgba(83, 194, 112, 0.25); }
+      .agent-live-badge.waiting { background: rgba(255, 193, 7, 0.25); }
+      .agent-live-badge.stalled { background: rgba(239, 83, 80, 0.28); color: #ef8f8d; }
 
       .agent-conversation {
         flex: 1 1 auto;

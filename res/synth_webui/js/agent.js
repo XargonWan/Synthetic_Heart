@@ -318,6 +318,9 @@ async function fetchAgentTasks(){
     if(!container) return;
     if(!list.length){
       _renderIfChanged(container, '<div class="card">No agent tasks found.</div>');
+      const emptyClear = document.getElementById('agent-clear-failed-btn');
+      if(emptyClear) emptyClear.style.display = 'none';
+      _renderLiveStrip({status: ''});
       const conv = document.getElementById('agent-conversation');
       if(conv) _renderIfChanged(conv, '<div class="agent-empty">No task selected.</div>');
       const meta = document.getElementById('agent-task-meta');
@@ -326,6 +329,12 @@ async function fetchAgentTasks(){
       return;
     }
 
+    const failedCount = list.filter(t => String(t.status || '').toLowerCase() === 'failed').length;
+    const clearBtn = document.getElementById('agent-clear-failed-btn');
+    if(clearBtn){
+      clearBtn.style.display = failedCount ? '' : 'none';
+      clearBtn.textContent = `Clear failed (${failedCount})`;
+    }
     const ids = new Set(list.map(t => String(t.id)));
     if(_selectedAgentTaskId == null || !ids.has(_selectedAgentTaskId)){
       _selectedAgentTaskId = String(list[0].id);
@@ -334,8 +343,6 @@ async function fetchAgentTasks(){
     const html = list.map(t=>{
       const idStr = String(t.id);
       const isSelected = idStr === _selectedAgentTaskId;
-      const border = isSelected ? '2px solid var(--primary, #4f8cff)' : '1px solid var(--border)';
-      const bg = isSelected ? 'var(--panel, rgba(79,140,255,0.08))' : 'var(--surface, transparent)';
       const when = t.created_at ? new Date(t.created_at).toLocaleString() : '';
       // Where the task came from, so two tasks from one message are not a mystery.
       const origin = t.parent_task_id != null
@@ -344,16 +351,18 @@ async function fetchAgentTasks(){
       const subtitle = origin ? `${origin} · ${when}` : when;
       const label = t.name ? _escapeHtml(t.name) : `<small>Task</small>`;
       const nameAttr = t.name ? _escapeHtml(t.name) : '';
-      return `<div style="position:relative;margin-bottom:4px;">
-        <button type="button" data-agent-task-id="${idStr}" class="card" style="width:100%;text-align:left;border:${border};background:${bg};cursor:pointer;border-radius:8px;padding:6px 66px 6px 10px;box-shadow:none;gap:0;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-            <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>#${t.id}</strong> ${label}</div>
+      return `<div class="agent-task-row">
+        <button type="button" data-agent-task-id="${idStr}" class="agent-task-card${isSelected ? ' selected' : ''}">
+          <div class="agent-task-title"><strong>#${t.id}</strong> ${label}</div>
+          <div class="agent-task-sub">
+            <span class="agent-task-when">${_escapeHtml(subtitle)}</span>
+            <span class="agent-card-status">${_renderTaskState(t)}</span>
           </div>
-          <div style="margin-top:2px;opacity:0.6;"><small>${_escapeHtml(subtitle)}</small></div>
         </button>
-        <button type="button" class="pill sm danger history-delete-btn" data-agent-task-rename="${idStr}" data-agent-task-name="${nameAttr}" title="Rename this task" style="position:absolute; top:4px; right:34px;">✏️</button>
-        <button type="button" class="pill sm danger history-delete-btn" data-agent-task-delete="${idStr}" title="Delete this task" style="position:absolute; top:4px; right:4px;">🗑</button>
-        <div class="agent-card-status" style="position:absolute;bottom:6px;right:8px;">${_renderAgentStatus(t.status)}</div>
+        <div class="agent-task-tools">
+          <button type="button" class="agent-btn agent-icon-btn neutral" data-agent-task-rename="${idStr}" data-agent-task-name="${nameAttr}" title="Rename this task">✏️</button>
+          <button type="button" class="agent-btn agent-icon-btn danger" data-agent-task-delete="${idStr}" title="Delete this task">🗑</button>
+        </div>
       </div>`;
     }).join('');
 
@@ -452,9 +461,9 @@ async function loadAgentTask(id){
       let actionBtn = '';
       if(status === 'pending'){
         const done = actionsExecuted != null ? actionsExecuted : '?';
-        actionBtn = `<button type="button" class="pill pill-accent agent-continue-btn" onclick="continueAgentTask(${Number(data.id)})" title="Grant another batch of iterations">▶ Continue (${_escapeHtml(String(done))} actions so far)</button>`;
+        actionBtn = `<button type="button" class="agent-btn agent-continue-btn" onclick="continueAgentTask(${Number(data.id)})" title="Grant another batch of iterations">▶ Continue (${_escapeHtml(String(done))} actions so far)</button>`;
       } else if(status === 'failed'){
-        actionBtn = `<button type="button" class="pill agent-retry-btn" onclick="retryAgentTask(${Number(data.id)})" title="Relaunch this task from where it failed">↻ Retry</button>`;
+        actionBtn = `<button type="button" class="agent-btn agent-retry-btn" onclick="retryAgentTask(${Number(data.id)})" title="Relaunch this task from where it failed">↻ Retry</button>`;
       }
       metaBar.innerHTML = `
         <span>Task <strong>#${_escapeHtml(String(data.id))}</strong></span>
@@ -463,6 +472,8 @@ async function loadAgentTask(id){
         <span>${_escapeHtml(createdAt)}</span>
         ${actionBtn}`;
     }
+
+    _renderLiveStrip(data);
 
     const parts = [];
 
@@ -498,6 +509,86 @@ async function loadAgentTask(id){
     _hydrateSubTasks();
     if(changed && wasNearBottom) _scrollConversationToBottom(true);
   }catch(e){ console.error(e); }
+}
+
+
+// ── What is it doing right now ────────────────────────────────────────────
+
+const _PHASE_LABEL = {
+  waiting: 'Waiting for the model',
+  thinking: 'Thinking',
+  tool: 'Running a command',
+};
+
+function _duration(seconds){
+  const n = Math.max(0, Math.round(Number(seconds) || 0));
+  if(n < 60) return `${n}s`;
+  const m = Math.floor(n / 60);
+  if(m < 60) return `${m}m ${n % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+// One short state for the task list: dots + what it is doing, or the plain status.
+function _renderTaskState(t){
+  if(String(t.status || '').toLowerCase() !== 'running') return _renderAgentStatus(t.status);
+  if(t.activity){
+    const phase = t.activity.phase || 'thinking';
+    const label = phase === 'tool' ? 'running a command' : (phase === 'waiting' ? 'waiting for the model' : 'thinking');
+    return `${_renderAgentStatus('running')} <small>${_escapeHtml(label)} · ${_escapeHtml(_duration(t.activity.phase_seconds))}</small>`;
+  }
+  return '<small class="agent-status-failed">stalled</small>';
+}
+
+// The strip above the conversation: what the selected task is doing right now.
+function _renderLiveStrip(data){
+  const el = document.getElementById('agent-live');
+  if(!el) return;
+  if(String(data.status || '').toLowerCase() !== 'running'){
+    el.style.display = 'none';
+    el.innerHTML = '';
+    return;
+  }
+  let html;
+  const act = data.activity;
+  if(act){
+    const phase = act.phase || 'thinking';
+    const step = (act.iteration != null)
+      ? `step ${act.iteration}${act.max_iterations ? ' of ' + act.max_iterations : ''}`
+      : '';
+    const meta = [step, `${_duration(act.phase_seconds)} in this phase`, `${_duration(act.running_seconds)} since it started`]
+      .filter(Boolean).join(' · ');
+    const detail = act.detail
+      ? `<div class="agent-live-detail">${phase === 'tool' ? '$ ' : ''}${_escapeHtml(act.detail)}</div>` : '';
+    html = `${_renderAgentStatus('running')}
+      <div class="agent-live-body">
+        <div class="agent-live-title">${_escapeHtml(_PHASE_LABEL[phase] || phase)} <span class="agent-live-badge ${_escapeHtml(phase)}">${_escapeHtml(phase)}</span></div>
+        <div class="agent-live-meta">${_escapeHtml(meta)}</div>
+        ${detail}
+      </div>`;
+    el.className = `agent-live ${phase}`;
+  }else{
+    const idle = data.idle_seconds != null ? ` It has not changed for ${_duration(data.idle_seconds)}.` : '';
+    html = `<div class="agent-live-body">
+      <div class="agent-live-title">Stalled <span class="agent-live-badge stalled">stalled</span></div>
+      <div class="agent-live-meta">The task is marked running, but nothing is executing it any more (the server was probably restarted, or the loop ended without closing it).${_escapeHtml(idle)}</div>
+    </div>`;
+    el.className = 'agent-live stalled';
+  }
+  el.innerHTML = html;
+  el.style.display = 'flex';
+}
+
+async function clearFailedAgentTasks(){
+  if(!window.confirm('Delete every failed agent task? This cannot be undone.')) return;
+  const btn = document.getElementById('agent-clear-failed-btn');
+  if(btn) btn.disabled = true;
+  try{
+    const resp = await fetch(_apiBase + '/api/agent/tasks/clear-failed', {method:'POST'});
+    if(!resp.ok){ console.error('Failed to clear failed agent tasks', resp.status); return; }
+    _selectedAgentTaskId = null;
+    await fetchAgentTasks();
+  }catch(e){ console.error(e); }
+  finally{ if(btn) btn.disabled = false; }
 }
 
 async function deleteAgentTask(id){
@@ -622,6 +713,7 @@ window.renameAgentTask = renameAgentTask;
 window.sendTaskMessage = sendTaskMessage;
 window.continueAgentTask = continueAgentTask;
 window.retryAgentTask = retryAgentTask;
+window.clearFailedAgentTasks = clearFailedAgentTasks;
 
 // Expose for loader
 window.SynthWebUI = window.SynthWebUI || {};
@@ -725,7 +817,7 @@ window.SynthWebUI.initAgentTab = function(){
       msgInput.__agentBound = true;
     }
 
-    window.__synth_agent_tasks_timer = setInterval(fetchAgentTasks, 5000);
+    window.__synth_agent_tasks_timer = setInterval(fetchAgentTasks, 3000);
     window.__synth_agent_tools_timer = setInterval(fetchAgentTools, 15000);
   }catch(e){ console.error('initAgentTab failed', e); }
 };

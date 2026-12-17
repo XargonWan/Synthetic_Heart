@@ -1041,6 +1041,7 @@ class SynthWebUIInterface:
         self.app.get("/api/agent/tasks/{task_id}")(self.get_agent_task)
         self.app.post("/api/agent/run")(self.run_agent_turn)
         self.app.get("/api/agent/tools")(self.list_agent_tools)
+        self.app.post("/api/agent/tasks/clear-failed")(self.clear_failed_agent_tasks)
         self.app.delete("/api/agent/tasks/{task_id}")(self.delete_agent_task)
         self.app.patch("/api/agent/tasks/{task_id}")(self.rename_agent_task)
         self.app.post("/api/agent/tasks/{task_id}/message")(
@@ -1367,6 +1368,7 @@ class SynthWebUIInterface:
                                 # sub-agent, the task that spawned it.
                                 "source": source,
                                 "parent_task_id": parent_task_id,
+                                **self._agent_task_liveness(r[0], r[2]),
                             }
                         )
                     return JSONResponse({"tasks": tasks})
@@ -1380,6 +1382,40 @@ class SynthWebUIInterface:
             log_error(f"{LOG_PREFIX} list_agent_tasks failed: {error_msg}")
             raise HTTPException(status_code=500, detail=error_msg)
 
+    @staticmethod
+    def _agent_task_liveness(task_id: int, status: Any) -> dict[str, Any]:
+        """What the loop of a task is doing now, for the Agent panel.
+
+        Only a ``running`` task has an activity. A ``running`` row whose loop is gone
+        (restart, crash, a loop that never finalised the row) has no live entry and is
+        reported as ``stalled`` instead of as work in progress.
+        """
+        if str(status or "").lower() != "running":
+            return {"activity": None, "stalled": False}
+        try:
+            from core.agent_activity import get_activity
+
+            activity = get_activity(int(task_id))
+        except Exception:
+            activity = None
+        return {"activity": activity, "stalled": activity is None}
+
+    async def clear_failed_agent_tasks(self):
+        """Delete every task whose status is ``failed``; running and parked tasks stay."""
+        try:
+            from core.db import get_conn_ctx
+
+            async with get_conn_ctx() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("DELETE FROM agent_tasks WHERE status='failed'")
+                    deleted = int(cur.rowcount or 0)
+                    await conn.commit()
+            return JSONResponse({"status": "cleared", "deleted": deleted})
+        except Exception as e:
+            error_msg = str(e)
+            log_error(f"{LOG_PREFIX} clear_failed_agent_tasks failed: {error_msg}")
+            raise HTTPException(status_code=500, detail=error_msg)
+
     async def get_agent_task(self, task_id: int):
         try:
             from core.db import get_conn_ctx
@@ -1387,7 +1423,8 @@ class SynthWebUIInterface:
             async with get_conn_ctx() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute(
-                        "SELECT id, engine, status, input, iterations_meta, output, trainer_id, metadata, created_at, updated_at FROM agent_tasks WHERE id=%s",
+                        "SELECT id, engine, status, input, iterations_meta, output, trainer_id, metadata, created_at, updated_at, "
+                        "EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - updated_at)) FROM agent_tasks WHERE id=%s",
                         (int(task_id),),
                     )
                     row = await cur.fetchone()
@@ -1395,6 +1432,12 @@ class SynthWebUIInterface:
                         raise HTTPException(status_code=404, detail="task not found")
                     return JSONResponse(
                         {
+                            **self._agent_task_liveness(row[0], row[2]),
+                            "idle_seconds": (
+                                round(float(row[10]), 1)
+                                if row[10] is not None
+                                else None
+                            ),
                             "id": row[0],
                             "engine": row[1],
                             "status": row[2],
