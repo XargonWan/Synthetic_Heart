@@ -252,6 +252,19 @@ If any attachment is refused the **whole message** is refused and nothing is kep
 extension may delete its own file as soon as the call returns. A summary
 (``filename``, ``mime_type``, ``size``) is stored in the history metadata.
 
+**A file that never arrived.** Any attachment is a media, and the synth must know when
+one is missing, whatever the interface: otherwise it answers about a file it never saw
+as if it had read it. An extension that could not fetch a file (too large for the
+platform's download, a failed transfer, a format nothing opens) lists it in
+``unreceived`` of ``interfaces.inbound`` / ``interfaces.request``, each
+``{"filename", "reason", "size"?}`` with ``reason`` one of ``too_large``,
+``download_failed``, ``unsupported``, ``not_handled`` (the interface does not fetch files
+at all; at most 20). The Core words it
+(``core/attachment_notice.py``): a note is appended to the message text, so both the
+current turn and the chat history carry it, and the list is kept in the history metadata
+under ``unreceived``. The extension reports the fact; the wording is the Core's, so every
+interface says the same thing.
+
 **Outbound** (the model attaches a file to a reply). The model chooses the path, so it is
 first checked by the Core's own outbound rule (``resolve_safe_outbound_path``: allowed
 roots, never credential or key files, must exist and be a regular file). The Core then

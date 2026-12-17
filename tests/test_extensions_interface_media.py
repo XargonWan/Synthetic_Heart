@@ -457,3 +457,56 @@ class TestOutboundAttachments:
         text_only = mrig.host.interfaces["chat"]
         drops = resolve_capability_drops(text_only, wanted, "chat")
         assert {d["feature"] for d in drops} == {"media", "send_as_voice"}
+
+
+class TestUnreceivedAttachments:
+    """A file that never arrived is told to the synth, whichever interface sent it."""
+
+    @pytest.mark.asyncio
+    async def test_the_synth_and_the_history_are_told_the_file_is_missing(
+        self, mrig: MediaRig
+    ) -> None:
+        client = await mrig.connect()
+        result = await client.call(
+            "interfaces.inbound",
+            **inbound_args(
+                text="read this",
+                unreceived=[
+                    {"filename": "book.odt", "reason": "too_large", "size": 40_307_188}
+                ],
+            ),
+        )
+        assert result == {"queued": True}
+        message = mrig.messaging.enqueued[0]["message"]
+        assert message.text.startswith("read this\n\n")
+        assert 'Attachment "book.odt" (38.4 MB)' in message.text
+        assert "too large" in message.text and "do not answer as if" in message.text
+        recorded = mrig.messaging.recorded[0]
+        assert recorded["text"] == message.text
+        assert recorded["metadata"]["unreceived"][0]["filename"] == "book.odt"
+        assert not hasattr(message, "attachments")
+
+    @pytest.mark.asyncio
+    async def test_a_file_alone_still_makes_a_message(self, mrig: MediaRig) -> None:
+        client = await mrig.connect()
+        await client.call(
+            "interfaces.inbound",
+            **inbound_args(text="", unreceived=[{"filename": "a.pdf"}]),
+        )
+        text = mrig.messaging.enqueued[0]["message"].text
+        assert text.startswith("[Attachment") and "the download failed" in text
+
+    @pytest.mark.asyncio
+    async def test_a_bad_report_is_refused(self, mrig: MediaRig) -> None:
+        client = await mrig.connect()
+        for bad in (
+            [{"filename": "a", "reason": "because"}],
+            [{"reason": "too_large"}],
+            "a.pdf",
+        ):
+            with pytest.raises(RpcError) as err:
+                await client.call(
+                    "interfaces.inbound", **inbound_args(text="x", unreceived=bad)
+                )
+            assert err.value.code == ErrorCode.INVALID_PARAMS
+        assert not mrig.messaging.enqueued

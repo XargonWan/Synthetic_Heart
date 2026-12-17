@@ -63,6 +63,7 @@ from synth_sdk.paths import (
 )
 from synth_sdk.rpc import ErrorCode, RpcError
 
+from core import attachment_notice
 from core.extensions.gateway import ApiMethod, CallContext, Gateway, Param, Session
 from core.extensions.media import MediaBridge, MediaError
 from core.interface_traits import SEND_MESSAGE, InterfaceTraits
@@ -1099,6 +1100,24 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
         if args["human_count"] is not None:
             wrapped.human_count = args["human_count"]
 
+        try:
+            unreceived = (
+                [] if backlog else attachment_notice.normalise(args["unreceived"])
+            )
+        except ValueError as exc:
+            stats.rejected += 1
+            gateway.record(ctx.extension_id, method, "invalid_params", str(exc)[:80])
+            raise RpcError(ErrorCode.INVALID_PARAMS, str(exc)) from None
+        if unreceived:
+            # A file that never arrived is told to the synth like any other media is
+            # (Iris describes an image, this says the file is missing), and it goes in
+            # the history too: the next turn must not find a bare filename and assume
+            # it was read.
+            note = attachment_notice.unreceived_note(unreceived)
+            text = f"{text}\n\n{note}" if text else note
+            wrapped.text = text
+            metadata = {**(metadata or {}), "unreceived": unreceived}
+
         await messaging.record(
             path, text, sender_name, sender_id, message_id, metadata, sent_at
         )
@@ -1151,6 +1170,7 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
                 "is_explicit_trigger": False,
                 "is_voice_input": False,
                 "attachments": None,
+                "unreceived": None,
                 "history": None,
                 "reply_timeout": 0.0,
             },
@@ -1264,6 +1284,7 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
         Param("is_explicit_trigger", "bool", required=False, default=False),
         Param("is_voice_input", "bool", required=False, default=False),
         Param("attachments", "json", required=False, default=None),
+        Param("unreceived", "json", required=False, default=None),
     )
     for method in (
         ApiMethod(

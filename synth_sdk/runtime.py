@@ -287,6 +287,7 @@ class Interfaces(_Namespace):
         timestamp: str | None = None,
         human_count: int | None = None,
         attachments: list[dict[str, Any]] | None = None,
+        unreceived: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Deliver a message received on the platform. Returns ``{"queued": True}``
         or ``{"handled": "command"}``.
@@ -303,7 +304,12 @@ class Interfaces(_Namespace):
         ``forwarded_from`` says who first said a forwarded message, for any kind of
         message: ``{"sender_id", "sender_name", "date"}`` (all optional). The Core
         tells the model it is not the user's own words, and a forwarded voice note is
-        never taken as the user speaking."""
+        never taken as the user speaking.
+
+        ``unreceived`` lists the files that came with the message but that you could not
+        hand over, each ``{"filename", "reason", "size"?}`` with ``reason`` one of
+        ``too_large``, ``download_failed``, ``unsupported``, ``not_handled``. The Core tells the model the
+        file is missing, so it never answers as if it had read it."""
         params = self._message_params(
             interface_id,
             path,
@@ -330,6 +336,8 @@ class Interfaces(_Namespace):
         )
         if attachments is not None:
             params["attachments"] = attachments
+        if unreceived:
+            params["unreceived"] = unreceived
         return dict(await self._ctx.call("interfaces.inbound", **params))
 
     async def backlog(
@@ -400,6 +408,7 @@ class Interfaces(_Namespace):
         timestamp: str | None = None,
         human_count: int | None = None,
         attachments: list[dict[str, Any]] | None = None,
+        unreceived: list[dict[str, Any]] | None = None,
         history: list[dict[str, str]] | None = None,
         reply_timeout: float = 0.0,
     ) -> dict[str, Any]:
@@ -435,6 +444,8 @@ class Interfaces(_Namespace):
         )
         if attachments is not None:
             params["attachments"] = attachments
+        if unreceived:
+            params["unreceived"] = unreceived
         if history is not None:
             params["history"] = history
         # A turn can take minutes: wait as long as the Core is allowed to hold the call.
