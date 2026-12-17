@@ -123,7 +123,9 @@ def received_note(items: list[dict[str, Any]]) -> str:
         where = f" ({facts})" if facts else ""
         lines.append(
             f'[Attachment "{item["filename"]}"{where} was received and saved at '
-            f"{item['path']}. It is not shown to you directly: to read it, use an "
-            "action that can open a file of this kind and pass it this path.]"
+            f"{item['path']}. It is not shown to you directly: read it yourself with an "
+            "action that opens documents, one part at a time, passing this path exactly as "
+            "written (copy it, do not retype it). Do not use a shell or a sub-agent for it. "
+            "If it is long, tell the person before you start.]"
         )
     return "\n".join(lines)

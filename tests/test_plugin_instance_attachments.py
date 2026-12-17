@@ -98,6 +98,7 @@ def test_a_file_no_engine_can_read_is_announced_with_where_it_is(tmp_path, monke
     # a short name the model can copy back without a slip, with the extension kept
     assert copy.suffix == ".odt" and len(copy.name) <= 14 and "Volume" not in copy.name
     assert "document_" not in msg.text  # the Core names no plugin's action
+    assert "copy it, do not retype it" in msg.text and "sub-agent" in msg.text
 
 
 def test_nothing_is_announced_when_every_attachment_is_readable(tmp_path, monkeypatch):
