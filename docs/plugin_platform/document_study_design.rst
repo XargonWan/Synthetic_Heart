@@ -52,10 +52,14 @@ Step 2, not built: layered notes
 What has to exist first
 -----------------------
 
-* ``ingest_summary`` has no audience: its cells are ``shared`` (see the ``TODO(privacy)`` in
-  ``core/soul/service.py``) and ``INGEST_KINDS`` has no kind for a document. A book sent in a
-  private chat must not be recalled in other chats (``MemCell.visibility``), so ingestion needs
-  an audience and a kind first. Without it this step must not be built.
+* **Kind.** ``INGEST_KINDS`` in ``core/soul/service.py`` has no kind for a document, so one is
+  added.
+* **Privacy: deliberately left for later.** ``ingest_summary`` has no audience: its cells are
+  ``shared`` (see the ``TODO(privacy)`` in the same file), so a document sent in a private chat
+  would be recallable in other chats (``MemCell.visibility`` is what a one-to-one chat uses to stay
+  private). The maintainer decided this does not matter for now and that privacy will be worked on
+  as a whole later; until then notes of a document are shared. Nothing here depends on it, and it
+  must not be forgotten when that work starts.
 * Who runs the loop. An extension cannot write to SOUL (a new gateway API would have to follow
   the rules of ``api_inventory.rst``: one call, one operation, the Core fixes the scope), and a
   Drone cannot be the coordinator (single level, bounded). So either a small Core service walks
