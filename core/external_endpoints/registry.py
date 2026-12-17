@@ -332,9 +332,9 @@ class ExternalEndpointRegistry:
         log_debug(f"[ext_endpoints] Updated subsystem_map for id={endpoint_id}")
 
     async def record_vision_probes(
-        self, endpoint_id: int, outcomes: list[tuple[str, bool, int]]
+        self, endpoint_id: int, outcomes: list[tuple[str, bool, int, bool]]
     ) -> None:
-        """Store image-probe outcomes ``(model_id, ok, elapsed_ms)`` on the endpoint.
+        """Store image-probe outcomes ``(model_id, ok, elapsed_ms, blind)`` on the endpoint.
 
         The Iris model selector reads them (see ``vision_filter``). Registries are
         re-synced so the engine instance the WebUI lists from carries the new data.
@@ -349,8 +349,10 @@ class ExternalEndpointRegistry:
         if ep is None:
             return
         metadata = list(ep.models_metadata or [])
-        for model_id, ok, elapsed_ms in outcomes:
-            metadata = record_probe(metadata, model_id, ok=ok, elapsed_ms=elapsed_ms)
+        for model_id, ok, elapsed_ms, blind in outcomes:
+            metadata = record_probe(
+                metadata, model_id, ok=ok, elapsed_ms=elapsed_ms, blind=blind
+            )
         async with get_conn_ctx() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(

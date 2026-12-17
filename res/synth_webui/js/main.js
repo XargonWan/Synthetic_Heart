@@ -5205,11 +5205,13 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                     // The selector offers a model that declares vision, or one whose
                     // image probe passed. A model with neither (a speech or embedding
-                    // model, one that cannot answer a photo) is not listed.
+                    // model, one that cannot answer a photo) is not listed, and neither is
+                    // one whose probe showed it does not see (a declared skill is a claim).
                     const irisListed = (meta) => {
                         if (!meta) return false;
                         const caps = meta.capabilities || {};
                         const probe = meta.vision_probe || {};
+                        if (probe.blind) return false; // answered without reading the picture: it does not see
                         return !!caps.vision || !!probe.ok;
                     };
 
@@ -5268,7 +5270,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                 const res = await fetch(`/api/external-endpoints/${id}/vision-probe-models`, { method: 'POST' });
                                 const out = await res.json();
                                 if (!res.ok) throw new Error(out.detail || res.statusText);
-                                window.showToast && window.showToast(`Image probe: ${out.passed} of ${out.probed} models answered`);
+                                window.showToast && window.showToast(`Image probe: ${out.passed} of ${out.probed} models read the test picture`);
                                 if (typeof window.loadEnginesSummary === 'function') {
                                     await window.loadEnginesSummary();
                                 } else if (window.SynthWebUI && window.SynthWebUI.loadEnginesSummary) {

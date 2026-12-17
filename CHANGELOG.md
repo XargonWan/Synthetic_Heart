@@ -1,3 +1,29 @@
+### fix(persona): the identity block says that Synthetic Heart the project is the persona's own home
+
+**Symptom.** Jay shared the Synth website link; Rekku answered about "the Synthetic Heart site" as a third party's project and said she would go and visit it (live on the .42 server, 2026-12-17).
+
+**Root cause.** The Core's identity paragraph says the persona is a SyntH inhabiting the Synthetic Heart infrastructure, but never that Synthetic Heart is also the open-source project, site and repository. The model had to infer it; the link came through recon as an external page to visit.
+
+**Fix.** `core/persona_manager.py`: `SYNTH_PROJECT_NOTE`, appended after the identity paragraph in `get_static_identity_content`. No link in it (a constant URL in every prompt invites quoting). `SYNTH_IDENTITY_TEMPLATE` is unchanged so `strip_baked_identity` still matches profiles that carry the old paragraph.
+
+**Deterministic vs probabilistic.** Deterministic (`tests/test_persona_profiles.py`): the note precedes the profile, has no URL, stripping still works. Probabilistic: the model's reaction; 2 live samples per variant against Zen gemini showed first-person ownership in 1 of 2 with the note and 0 of 2 without, so it is a tendency, not a guarantee.
+
+**Location.** `core/persona_manager.py`, `tests/test_persona_profiles.py`.
+
+### fix(iris): the vision probe passes only when the model reads a number from the picture, so blind models are no longer offered
+
+**Symptom.** Models that "support vision" were selectable in the Iris selector, but the synth then said it could not see the photo (live on the .42 server, 2026-12-17).
+
+**Root cause, measured on the .42.** `run_vision_probe` counted any non-empty text as a pass, and the selector lists a model when it declares vision *or* passed the probe. Probing the zen engine with the old probe: `claude` answered `⚠️ Media upload failed. Please verify the file and try again.` and was recorded `ok=True`; `gemini` returned its page chrome plus the prompt echo (`Conversation with Gemini IMPORTANT: ...`) and was `ok=True`. That text is what Iris would inject as "what you can see right now". The declaration is no better: `logfare-claude` declares vision, yet every model on it answers HTTP 405 on `/v1/messages` (its Anthropic route), and `harmonyai` (the active Iris engine) times out on text-only requests too (external, not fixed here).
+
+**Fix.** The probe picture now carries a fresh random 5-digit number on a clean band; the probe asks the model to read it out, and passes only if those digits are in the answer (digits only: no wording, any language). An answer without the number is `blind` (a verdict); no answer (timeout, HTTP error) stays a plain failure (proves nothing about the model). A `blind` outcome unlists the model even if the endpoint declares vision; a declared model that was never probed is now probed by the bulk probe instead of trusted. The single "Test Vision" answer shows what the model said when it was blind.
+
+**Not changed.** The runtime path (`media_dispatcher`, the Iris fallback chain): a description cannot be checked at runtime without semantic judgement, so the guarantee lives in the probe. The zen web engine's page-chrome/echo output is an engine-side issue (external repo).
+
+**Deterministic vs probabilistic.** Deterministic (`tests/test_vision_filter.py`): digits comparison in any language, blind vs failed, listing and bulk-probe rules, the number is drawn on the picture. Model behaviour (does a given model read the digits) is measured live.
+
+**Location.** `core/vision_probe_image.py`, `core/external_endpoints/{vision_probe,vision_filter,registry}.py`, `core/webui.py`, `res/synth_webui/js/main.js`, `tests/test_vision_filter.py`.
+
 ### fix(grillo): the persona's own outbound lines are stored by the Core; reaching out and the diary become choices (cognitive homeostasis)
 
 **Symptom.** With no human input, ten consecutive observer beats sent seven near-identical "it has been a few days, what is on your mind?" messages to the same DM, each with a diary entry (live on the .42 server, 2026-12-16). Some quoted the human's last two words back, or turned a word from another chat into a topic to bring up.

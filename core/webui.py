@@ -7269,7 +7269,15 @@ class SynthWebUIInterface:
             if outcome.model:
                 try:
                     await reg.record_vision_probes(
-                        ep_id, [(outcome.model, outcome.ok, outcome.elapsed_ms)]
+                        ep_id,
+                        [
+                            (
+                                outcome.model,
+                                outcome.ok,
+                                outcome.elapsed_ms,
+                                outcome.blind,
+                            )
+                        ],
                     )
                 except Exception as exc:
                     log_warning(f"{LOG_PREFIX} could not store the vision probe: {exc}")
@@ -7285,6 +7293,9 @@ class SynthWebUIInterface:
                 payload["slow"] = outcome.slow
             else:
                 payload["error"] = outcome.error
+                payload["blind"] = outcome.blind
+                if outcome.description:
+                    payload["description"] = outcome.description
             return JSONResponse(payload)
         except HTTPException:
             raise
@@ -7319,7 +7330,7 @@ class SynthWebUIInterface:
             adapter = get_adapter_for_endpoint(
                 ep, decrypt_api_key(ep.api_key_enc or "")
             )
-            outcomes: list[tuple[str, bool, int]] = []
+            outcomes: list[tuple[str, bool, int, bool]] = []
             summary: list[dict[str, Any]] = []
             for model in candidates:
                 result = await run_vision_probe(
@@ -7328,9 +7339,14 @@ class SynthWebUIInterface:
                     model,
                     timeout_seconds=VISION_BULK_PROBE_TIMEOUT_SECONDS,
                 )
-                outcomes.append((model, result.ok, result.elapsed_ms))
+                outcomes.append((model, result.ok, result.elapsed_ms, result.blind))
                 summary.append(
-                    {"model": model, "ok": result.ok, "elapsed_ms": result.elapsed_ms}
+                    {
+                        "model": model,
+                        "ok": result.ok,
+                        "blind": result.blind,
+                        "elapsed_ms": result.elapsed_ms,
+                    }
                 )
             await reg.record_vision_probes(ep_id, outcomes)
             return JSONResponse(

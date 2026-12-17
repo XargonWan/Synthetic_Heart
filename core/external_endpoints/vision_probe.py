@@ -4,6 +4,13 @@ Used by the WebUI's "Test Vision" button (one model) and by the bulk probe that
 decides which models the Iris selector offers. It goes through
 ``ExternalIrisEngine`` exactly as a chat photo does: the same adapter code, the
 Iris default prompt and the engine's own deadline.
+
+A probe passes only when the answer contains the number written in the picture
+(fresh every time, see ``core.vision_probe_image``). Any text is not enough: a
+model that cannot see, or an endpoint that drops the image, still answers
+("I can't see an image", "Media upload failed", an invented scene), and counting
+that as a pass made blind models selectable. The check compares digits only, so it
+holds in every language and never reads the wording of the answer.
 """
 
 from __future__ import annotations
@@ -16,7 +23,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from core.vision_probe_image import build_probe_photo
+from core.vision_probe_image import build_probe_photo, new_probe_code
 
 # A probe slower than this still passes but is flagged "slow": a chat photo is cut
 # at 120 s, and an answer near that is a stall waiting to happen.
@@ -34,6 +41,9 @@ class VisionProbeResult:
     image_bytes: int
     description: str = ""
     error: str = ""
+    #: The model answered but did not read the number: it does not see the image.
+    #: Unlike a timeout or an HTTP error (nothing was learnt), this is a verdict.
+    blind: bool = False
 
     @property
     def slow(self) -> bool:
@@ -47,6 +57,21 @@ def _iris_prompt() -> str:
         return str(_IRIS_DEFAULT_PROMPT_TEXT)
     except Exception:
         return "Describe this image."
+
+
+_READ_NUMBER_REQUEST = (
+    "Also read out the number written in the image, exactly as it appears."
+)
+
+
+def read_digits(text: str) -> str:
+    """The ASCII digits of ``text`` in order; the probe compares numbers, not words."""
+    return "".join(ch for ch in text or "" if ch in "0123456789")
+
+
+def saw_code(description: str, code: str) -> bool:
+    """True when ``description`` contains ``code`` (digits only, any wording around)."""
+    return bool(code) and code in read_digits(description)
 
 
 def effective_model(endpoint: Any, model: str | None) -> str:
@@ -84,7 +109,8 @@ async def run_vision_probe(
         dataclasses.replace(endpoint, extra_config=extra), adapter
     )
     tested = effective_model(endpoint, model)
-    image = build_probe_photo()
+    code = new_probe_code()
+    image = build_probe_photo(code)
     deadline = engine._get_request_timeout() + _HANG_MARGIN_SECONDS
     started = time.monotonic()
     path = ""
@@ -96,7 +122,10 @@ async def run_vision_probe(
             path = tmp.name
         result = await asyncio.wait_for(
             engine.describe_image(
-                path, "image/jpeg", _iris_prompt(), model=tested or None
+                path,
+                "image/jpeg",
+                f"{_iris_prompt()}\n\n{_READ_NUMBER_REQUEST}",
+                model=tested or None,
             ),
             timeout=deadline,
         )
@@ -112,8 +141,21 @@ async def run_vision_probe(
                 pass
     elapsed_ms = int((time.monotonic() - started) * 1000)
     description = ((result.description if result else "") or "").strip()
-    if description:
+    if description and saw_code(description, code):
         return VisionProbeResult(tested, True, elapsed_ms, len(image), description)
+    if description:
+        return VisionProbeResult(
+            tested,
+            False,
+            elapsed_ms,
+            len(image),
+            description,
+            error=(
+                "The model answered but did not read the number written in the "
+                "test picture: it does not receive or understand images."
+            ),
+            blind=True,
+        )
     return VisionProbeResult(
         tested,
         False,
