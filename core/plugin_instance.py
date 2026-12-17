@@ -2224,8 +2224,6 @@ def _persist_attachments_to_sandbox(attachments: list[dict]) -> list[str]:
         List of persisted absolute paths (possibly empty).
     """
     import base64 as _b64
-    import re as _re
-    import time as _time
 
     roots_raw = os.getenv("AGENT_FS_ROOTS") or ""
     if roots_raw.strip():
@@ -2258,13 +2256,10 @@ def _persist_attachments_to_sandbox(attachments: list[dict]) -> list[str]:
                 continue
 
             filename = str(att.get("filename") or "").strip() or "attachment"
-            # Sanitize: keep only safe filename characters (never a path).
-            safe_name = _re.sub(r"[^A-Za-z0-9._-]+", "_", filename).strip("._")
-            if not safe_name:
-                safe_name = "attachment"
             target_dir = sandbox_root / "attachments"
             target_dir.mkdir(parents=True, exist_ok=True)
-            target = target_dir / f"{int(_time.time() * 1000)}_{safe_name}"
+            # A short name, never a path: the model must be able to copy it exactly.
+            target = target_dir / _short_staged_name(filename)
             target.write_bytes(raw_bytes)
             att["path"] = str(target)
             persisted.append(str(target))
@@ -2274,6 +2269,19 @@ def _persist_attachments_to_sandbox(attachments: list[dict]) -> list[str]:
             )
             continue
     return persisted
+
+
+def _short_staged_name(filename: str) -> str:
+    """A short name for a file copied into the sandbox, with only its extension kept.
+
+    The model names the file back in a tool call, and a long title with dashes and
+    underscores gets mistyped (a live 38 MB ODT was lost to ``Volume_1-_Frammenti`` for
+    ``Volume_1_-_Frammenti``). The real title stays in what the model is told.
+    """
+    import re as _re
+
+    suffix = _re.sub(r"[^a-z0-9]", "", Path(filename or "").suffix.lower())[:8]
+    return f"att{secrets.token_hex(3)}{'.' + suffix if suffix else ''}"
 
 
 def _stage_unopened_attachments(message: Any) -> list[dict[str, Any]]:
@@ -2287,7 +2295,6 @@ def _stage_unopened_attachments(message: Any) -> list[dict[str, Any]]:
     path}`` so the turn can name them. Streams the copy, never reads a file into memory.
     Fail-safe: a file that cannot be copied is skipped, never raises.
     """
-    import re as _re
 
     staged: list[dict[str, Any]] = []
     try:
@@ -2309,18 +2316,8 @@ def _stage_unopened_attachments(message: Any) -> list[dict[str, Any]]:
                 origin = Path(str(source))
                 if not origin.is_file():
                     continue
-                # A short name the model can copy without a slip: it names the file back in a
-                # tool call, and a long title with dashes and underscores gets mistyped (a
-                # live 38 MB ODT was lost to "Volume_1-_Frammenti" for "Volume_1_-_Frammenti").
-                # The real title stays in the note; only the extension is kept here.
-                suffix = _re.sub(
-                    r"[^a-z0-9]", "", Path(filename or origin.name).suffix.lower()
-                )
                 target_dir.mkdir(parents=True, exist_ok=True)
-                target = (
-                    target_dir
-                    / f"att{secrets.token_hex(3)}{'.' + suffix[:8] if suffix else ''}"
-                )
+                target = target_dir / _short_staged_name(filename or origin.name)
                 shutil.copyfile(origin, target)
                 staged.append(
                     {
