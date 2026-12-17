@@ -12,6 +12,7 @@ from datetime import datetime
 import json
 import base64
 import os
+import secrets
 import shutil
 import tempfile
 from pathlib import Path
@@ -2267,10 +2268,18 @@ def _stage_unopened_attachments(message: Any) -> list[dict[str, Any]]:
                 origin = Path(str(source))
                 if not origin.is_file():
                     continue
-                safe = _re.sub(r"[^A-Za-z0-9._-]+", "_", filename or origin.name)
-                safe = safe.strip("._") or "attachment"
+                # A short name the model can copy without a slip: it names the file back in a
+                # tool call, and a long title with dashes and underscores gets mistyped (a
+                # live 38 MB ODT was lost to "Volume_1-_Frammenti" for "Volume_1_-_Frammenti").
+                # The real title stays in the note; only the extension is kept here.
+                suffix = _re.sub(
+                    r"[^a-z0-9]", "", Path(filename or origin.name).suffix.lower()
+                )
                 target_dir.mkdir(parents=True, exist_ok=True)
-                target = target_dir / f"{int(_time.time() * 1000)}_{safe}"
+                target = (
+                    target_dir
+                    / f"att{secrets.token_hex(3)}{'.' + suffix[:8] if suffix else ''}"
+                )
                 shutil.copyfile(origin, target)
                 staged.append(
                     {

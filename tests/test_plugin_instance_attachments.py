@@ -95,6 +95,8 @@ def test_a_file_no_engine_can_read_is_announced_with_where_it_is(tmp_path, monke
     assert "photo.png" not in msg.text  # an image goes through Iris, not this note
     [copy] = list((sandbox / "attachments").iterdir())
     assert str(copy) in msg.text and copy.read_bytes() == book.read_bytes()
+    # a short name the model can copy back without a slip, with the extension kept
+    assert copy.suffix == ".odt" and len(copy.name) <= 14 and "Volume" not in copy.name
     assert "document_" not in msg.text  # the Core names no plugin's action
 
 
