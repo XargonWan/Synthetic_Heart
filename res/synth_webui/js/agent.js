@@ -482,15 +482,25 @@ async function loadAgentTask(id){
       parts.push(`<div class="agent-msg user">${_escapeHtml(goal)}</div>`);
     }
 
-    // Reasoning / tool timeline.
+    // Reasoning / tool timeline, folded into "Worked for ..." like a chat app does;
+    // it stays open while the task runs so the steps can be followed live. A message the
+    // person typed stays outside the fold.
+    const stepHtml = [];
     for(const entry of iterationsMeta){
       const rendered = renderTimelineEntry(entry);
-      if(rendered) parts.push(rendered);
+      if(!rendered) continue;
+      if(entry && entry.role === 'user_message'){
+        if(stepHtml.length){ parts.push(_workedBlock(stepHtml.splice(0), data, status)); }
+        parts.push(rendered);
+      }else{
+        stepHtml.push(rendered);
+      }
     }
+    if(stepHtml.length) parts.push(_workedBlock(stepHtml, data, status));
 
     // Final answer bubble.
     if(finalText){
-      parts.push(`<div class="agent-msg assistant"><strong>Final answer</strong>\n${_escapeHtml(finalText)}</div>`);
+      parts.push(`<div class="agent-msg assistant">${_escapeHtml(finalText)}</div>`);
     }
 
     if(!parts.length){
@@ -576,6 +586,20 @@ function _renderLiveStrip(data){
   }
   el.innerHTML = html;
   el.style.display = 'flex';
+}
+
+// "Worked for 2m 27s": how long the task took, with its steps inside.
+function _workedBlock(items, data, status){
+  const running = String(status || '').toLowerCase() === 'running';
+  const start = data.created_at ? new Date(data.created_at).getTime() : NaN;
+  const end = running ? Date.now() : (data.updated_at ? new Date(data.updated_at).getTime() : NaN);
+  const span = (Number.isFinite(start) && Number.isFinite(end) && end >= start)
+    ? ` for ${_duration((end - start) / 1000)}` : '';
+  const label = running ? `Working${span}` : `Worked${span}`;
+  return `<details class="agent-worked"${running ? ' open' : ''}>
+    <summary>${_escapeHtml(label)}</summary>
+    <div class="agent-worked-body">${items.join('')}</div>
+  </details>`;
 }
 
 async function clearFailedAgentTasks(){

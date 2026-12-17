@@ -224,15 +224,15 @@
           <div id="agent-col-resizer" class="agent-col-resizer" role="separator" aria-orientation="vertical" title="Drag to resize"></div>
           <div id="agent-right-pane" style="display:flex;flex-direction:column;overflow:hidden;height:100%;padding-left:1rem;">
             <div id="agent-task-meta" class="agent-meta-bar">Select a task from the left pane.</div>
-            <div id="agent-live" class="agent-live" style="display:none;" aria-live="polite"></div>
             <div id="agent-conversation" class="agent-conversation">
               <div class="agent-empty">Select a task from the left pane.</div>
             </div>
+            <div id="agent-live" class="agent-live" style="display:none;" aria-live="polite"></div>
             <!-- Proposals render inline inside the conversation stream; this list is kept hidden for compatibility -->
             <div id="agent-proposals-list" style="display:none;"></div>
             <form id="agent-composer" class="agent-composer" onsubmit="return false;">
               <textarea id="agent-msg-input" class="agent-msg-input" rows="1" placeholder="Message the agent… (Enter to send, Shift+Enter for newline)"></textarea>
-              <button type="button" id="agent-send-btn" class="pill pill-accent agent-send-btn" title="Send">Send</button>
+              <button type="button" id="agent-send-btn" class="agent-send-btn" title="Send" aria-label="Send">↑</button>
             </form>
           </div>
         </div>
@@ -2002,6 +2002,121 @@
         outline: none;
         border-color: var(--accent, #4f8cff);
       }
+      /* ── Agent tab, chat-app layout: flat task list, one centred column ── */
+      #subtab-agent { --agent-col: 768px; }
+      #agent-left-pane { padding-right: 0 !important; gap: 0 !important; border-right: 1px solid var(--border); }
+      #agent-left-pane::-webkit-scrollbar, .agent-conversation::-webkit-scrollbar { width: 8px; }
+      #agent-left-pane::-webkit-scrollbar-thumb, .agent-conversation::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.14); border-radius: 8px;
+      }
+      .agent-tasks-head { padding: 0.25rem 0.6rem 0.5rem 0.6rem; }
+      .agent-tasks-head h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.6; }
+      #agent-tasks-list { padding: 0 0.4rem 0.6rem 0.4rem; }
+      .agent-task-row { position: relative; margin-bottom: 2px; gap: 0; align-items: center; }
+      .agent-task-card, .agent-task-card.selected {
+        border: 0; padding: 8px 64px 8px 10px; border-radius: 10px; background: transparent;
+        transition: background 0.12s ease;
+      }
+      .agent-task-card:hover { background: rgba(255, 255, 255, 0.06); }
+      .agent-task-card.selected { background: var(--accent-soft, rgba(107, 254, 254, 0.16)); }
+      .agent-task-title { font-size: 0.88rem; }
+      .agent-task-title strong { opacity: 0.55; font-weight: 500; margin-right: 2px; }
+      .agent-task-sub { font-size: 0.72rem; }
+      /* The two buttons sit over the right edge of the row and only show on hover / selection. */
+      .agent-task-tools {
+        position: absolute; top: 6px; right: 6px; flex-direction: row; gap: 4px;
+        opacity: 0; pointer-events: none; transition: opacity 0.12s ease;
+      }
+      .agent-task-row:hover .agent-task-tools,
+      .agent-task-row:focus-within .agent-task-tools { opacity: 1; pointer-events: auto; }
+      .agent-task-row:hover .agent-task-sub, .agent-task-row:focus-within .agent-task-sub { visibility: visible; }
+      .agent-btn.agent-icon-btn { width: 26px; min-height: 26px; border-radius: 999px; font-size: 0.8rem; }
+      @media (hover: none) { .agent-task-tools { opacity: 1; pointer-events: auto; } }
+
+      #agent-right-pane { padding-left: 0 !important; }
+      .agent-meta-bar {
+        padding: 0.55rem 1rem; border-bottom: 1px solid var(--border);
+        font-size: 0.8rem; gap: 0.4rem 0.9rem;
+      }
+      .agent-conversation {
+        --side: max(1rem, calc((100% - var(--agent-col)) / 2));
+        padding: 1.2rem var(--side) 1rem var(--side);
+        gap: 1.1rem;
+      }
+      /* The synth's text is plain on the page; only what the person writes sits in a bubble. */
+      .agent-msg.assistant {
+        max-width: 100%; align-self: stretch; padding: 0; border: 0; background: none;
+        border-radius: 0; font-size: 0.95rem; line-height: 1.6;
+      }
+      .agent-msg.user {
+        max-width: 80%; padding: 0.65rem 1rem; border-radius: 20px; border-bottom-right-radius: 20px;
+        background: var(--accent-soft, rgba(107, 254, 254, 0.16)); color: var(--text, #f5f5ff);
+        border: 1px solid rgba(107, 254, 254, 0.25);
+      }
+      .agent-msg.error { max-width: 100%; align-self: stretch; border-radius: 12px; }
+
+      /* "Worked for 2m 27s ›": the steps of the task, folded away once it is done. */
+      .agent-worked { align-self: stretch; }
+      .agent-worked > summary {
+        cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 0.4rem;
+        font-size: 0.85rem; color: var(--text-soft, #b9b9c9); padding: 2px 0; user-select: none;
+      }
+      .agent-worked > summary::-webkit-details-marker { display: none; }
+      .agent-worked > summary::after { content: "›"; transition: transform 0.15s ease; font-size: 1.1rem; line-height: 1; }
+      .agent-worked[open] > summary::after { transform: rotate(90deg); }
+      .agent-worked > summary:hover { color: var(--text, #f5f5ff); }
+      .agent-worked-body {
+        display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.5rem;
+        padding-left: 0.9rem; border-left: 2px solid var(--border);
+      }
+      .agent-worked-body .agent-tool { width: 100%; }
+      .agent-worked-body .agent-msg.assistant { opacity: 0.85; font-size: 0.88rem; }
+
+      /* What it is doing now: a quiet line above the composer, in the column. */
+      /* The three-dot "working" indicator and the status colours, also in this tab. */
+      .agent-typing { display: inline-flex; align-items: center; gap: 3px; height: 1em; margin-top: 0.3em; }
+      .agent-typing .agent-dot {
+        width: 6px; height: 6px; border-radius: 50%; background: var(--accent, #6bfefe); opacity: 0.4;
+        animation: agentTypingDot 1.4s infinite ease-in-out both;
+      }
+      .agent-typing .agent-dot:nth-child(2) { animation-delay: 0.2s; }
+      .agent-typing .agent-dot:nth-child(3) { animation-delay: 0.4s; }
+      @keyframes agentTypingDot {
+        0%, 80%, 100% { opacity: 0.3; transform: scale(0.8); }
+        40% { opacity: 1; transform: scale(1); }
+      }
+      .agent-status-failed { color: #ff7b93; font-weight: 600; }
+      .agent-status-completed { color: #3ecf6b; font-weight: 600; }
+      .agent-status-pending { color: var(--text, #fff); font-weight: 600; }
+      .agent-status-other { opacity: 0.7; }
+      .agent-live {
+        padding: 0.4rem 0; margin: 0 auto; width: min(100%, var(--agent-col));
+        box-sizing: border-box; border: 0; background: none; border-radius: 12px;
+      }
+      .agent-live.tool, .agent-live.waiting, .agent-live.stalled { background: none; }
+      .agent-live.stalled { background: rgba(239, 83, 80, 0.12); }
+
+      /* The composer is one rounded field with a round send button inside it. */
+      .agent-composer {
+        width: min(calc(100% - 2rem), var(--agent-col)); margin: 0.4rem auto 1rem auto;
+        box-sizing: border-box; padding: 0.35rem 0.4rem 0.35rem 1.1rem; gap: 0.4rem;
+        align-items: flex-end; border: 1px solid var(--border); border-radius: 26px;
+        background: var(--surface, rgba(24, 24, 36, 0.9));
+        box-shadow: 0 10px 30px -18px rgba(0, 0, 0, 0.8);
+      }
+      .agent-composer:focus-within { border-color: var(--accent, #6bfefe); }
+      .agent-composer .agent-msg-input {
+        border: 0; background: transparent; padding: 0.5rem 0; min-height: 24px; border-radius: 0;
+      }
+      .agent-composer .agent-msg-input:focus { border: 0; outline: none; }
+      .agent-send-btn {
+        flex: 0 0 auto; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
+        background: var(--accent); color: var(--accent-contrast, #07070c);
+        font-size: 1.1rem; font-weight: 700; line-height: 1; cursor: pointer;
+        display: inline-flex; align-items: center; justify-content: center;
+      }
+      .agent-send-btn:hover:not(:disabled) { filter: brightness(1.12); }
+      .agent-send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
       </style>
 
       <script src="/js/utils.js"></script>
