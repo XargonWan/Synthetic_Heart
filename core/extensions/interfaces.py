@@ -47,6 +47,7 @@ import base64
 import re
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -65,7 +66,7 @@ from synth_sdk.rpc import ErrorCode, RpcError
 
 from core import attachment_notice
 from core.extensions.gateway import ApiMethod, CallContext, Gateway, Param, Session
-from core.extensions.media import MediaBridge, MediaError
+from core.extensions.media import MediaBridge, MediaError, MediaTooLarge, safe_name
 from core.interface_traits import SEND_MESSAGE, InterfaceTraits
 from core.quoted_message import QUOTED_MEDIA_KINDS
 
@@ -1012,6 +1013,7 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
             )
         attachments_in = own_in or quoted_in
         imported: list[dict[str, Any]] = []
+        too_large: list[dict[str, Any]] = []
         if attachments_in:
             if media is None:
                 raise RpcError(
@@ -1024,7 +1026,36 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
                     ErrorCode.INVALID_PARAMS, "attachments must be a list of objects"
                 )
             try:
-                imported = await media.import_inbound(ctx.extension_id, attachments_in)
+                while True:
+                    try:
+                        imported = await media.import_inbound(
+                            ctx.extension_id, attachments_in
+                        )
+                        break
+                    except MediaTooLarge as big:
+                        # Bigger than the whole media storage: the file is not kept, the
+                        # message goes on and the synth is told (the person may raise
+                        # the limit). The others are tried again without it.
+                        too_large.append(
+                            {
+                                "filename": big.filename,
+                                "reason": "too_large",
+                                "size": big.size,
+                            }
+                        )
+                        rest = [
+                            a
+                            for a in attachments_in
+                            if safe_name(
+                                a.get("filename") or Path(str(a.get("path", ""))).name
+                            )
+                            != big.filename
+                        ]
+                        if len(rest) == len(attachments_in):
+                            rest = []  # cannot tell which one: none is kept
+                        attachments_in = rest
+                        if not attachments_in:
+                            break
             except MediaError as exc:
                 stats.rejected += 1
                 gateway.record(
@@ -1108,6 +1139,7 @@ def register_interface_api(gateway: Gateway, ports: InterfacePorts) -> Interface
             stats.rejected += 1
             gateway.record(ctx.extension_id, method, "invalid_params", str(exc)[:80])
             raise RpcError(ErrorCode.INVALID_PARAMS, str(exc)) from None
+        unreceived = too_large + unreceived
         if unreceived:
             # A file that never arrived is told to the synth like any other media is
             # (Iris describes an image, this says the file is missing), and it goes in

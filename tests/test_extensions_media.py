@@ -17,6 +17,7 @@ from core.extensions.media import (
     MediaBridge,
     MediaError,
     MediaLimits,
+    MediaTooLarge,
     open_inside,
     safe_name,
 )
@@ -273,36 +274,33 @@ class TestImportInbound:
 
     @pytest.mark.asyncio
     async def test_limits(self, tmp_path: Path) -> None:
-        limits = MediaLimits(
-            max_file_bytes=100,
-            max_files=2,
-            max_total_bytes=150,
-            inbound_quota_bytes=260,
-        )
+        limits = MediaLimits(max_files=2, inbound_quota_bytes=260)
         r = Rig(tmp_path, limits)
-        big = r.inbox("big.bin", b"x" * 101)
+        big = r.inbox("big.bin", b"x" * 261)
         a, b, c = (
             r.inbox("a.bin", b"a" * 90),
             r.inbox("b.bin", b"b" * 90),
             r.inbox("c.bin", b"c" * 10),
         )
-        with pytest.raises(MediaError, match="larger than"):
+        # only a file bigger than the whole storage is refused, and it says which one
+        with pytest.raises(MediaTooLarge) as refused:
             await r.bridge.import_inbound(EXT, [item(big)])
+        assert refused.value.filename == "big.bin"
+        assert (refused.value.size, refused.value.quota) == (261, 260)
         with pytest.raises(MediaError, match="at most 2"):
             await r.bridge.import_inbound(EXT, [item(a), item(b), item(c)])
-        with pytest.raises(MediaError, match="too large in total"):
-            await r.bridge.import_inbound(EXT, [item(a), item(b)])
-        await r.bridge.import_inbound(EXT, [item(a)])  # 90 used
-        await r.bridge.import_inbound(EXT, [item(b)])  # 180 used
-        with pytest.raises(MediaError, match="quota"):
-            await r.bridge.import_inbound(EXT, [item(a), item(c)])  # would be 280 > 260
+        # two files of one message that cannot both fit: refused, nothing is kept
+        wide_a, wide_b = r.inbox("wa.bin", b"a" * 150), r.inbox("wb.bin", b"b" * 150)
+        with pytest.raises(MediaTooLarge):
+            await r.bridge.import_inbound(EXT, [item(wide_a), item(wide_b)])
+        assert [p for p in r.inbound_root.rglob("*") if p.is_file()] == []
 
     @pytest.mark.asyncio
     async def test_a_file_that_grows_while_it_is_copied_is_stopped(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The size read before the copy cannot be trusted: the file may be growing."""
-        r = Rig(tmp_path, MediaLimits(max_file_bytes=100))
+        r = Rig(tmp_path, MediaLimits(inbound_quota_bytes=100))
         growing = r.inbox("grow.bin", b"x" * 500)
         real_open = media_module.open_inside
 
@@ -311,7 +309,7 @@ class TestImportInbound:
             return fd, 10  # "it is only 10 bytes"
 
         monkeypatch.setattr(media_module, "open_inside", lying)
-        with pytest.raises(MediaError, match="larger than"):
+        with pytest.raises(MediaTooLarge):
             await r.bridge.import_inbound(EXT, [item(growing)])
         assert [p for p in r.inbound_root.rglob("*") if p.is_file()] == []
 
@@ -321,16 +319,26 @@ class TestImportInbound:
             await rig.bridge.import_inbound(EXT, ["/tmp/x"])  # type: ignore[list-item]
 
     @pytest.mark.asyncio
-    async def test_the_quota_is_per_extension(self, tmp_path: Path) -> None:
+    async def test_the_quota_is_shared_and_the_oldest_copies_make_room(
+        self, tmp_path: Path
+    ) -> None:
+        now = [1000.0]
         r = Rig(tmp_path, MediaLimits(inbound_quota_bytes=100))
         other = tmp_path / "data" / "dev/other"
         other.mkdir(parents=True)
         (other / "x.bin").write_bytes(b"x" * 90)
         (r.data / "y.bin").write_bytes(b"y" * 90)
-        await r.bridge.import_inbound(EXT, [item(r.data / "y.bin")])
-        await r.bridge.import_inbound(
-            "dev/other", [item(other / "x.bin")]
-        )  # its own quota
+        (r.data / "z.bin").write_bytes(b"z" * 60)
+        first = await r.bridge.import_inbound(EXT, [item(r.data / "y.bin")])
+        os.utime(first[0]["path"], (now[0], now[0]))
+        # another extension's file does not fit next to it: the oldest copy goes
+        second = await r.bridge.import_inbound("dev/other", [item(other / "x.bin")])
+        assert not Path(first[0]["path"]).exists()
+        assert Path(second[0]["path"]).exists()
+        # the settings can change the quota while running
+        r.bridge._quota_provider = lambda: 200  # noqa: SLF001
+        third = await r.bridge.import_inbound(EXT, [item(r.data / "z.bin")])
+        assert Path(second[0]["path"]).exists() and Path(third[0]["path"]).exists()
 
     @pytest.mark.asyncio
     async def test_the_event_loop_is_not_blocked_by_a_big_copy(

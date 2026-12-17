@@ -18,8 +18,11 @@ only as **copies made by the Core**, and the Core never trusts a path it was giv
   directory (readable by that extension only), hands over the copy, and **deletes
   it as soon as the extension's delivery call returns**.
 
-Limits apply to every transfer: a size per file, a number of files and a total per
-message, and a quota for the inbound copies an extension may keep.
+Limits apply to every transfer: a number of files per message and, for what comes in,
+**one storage quota shared by every extension** (``MEDIA_STORAGE_QUOTA_MB``, 500 MB by
+default) instead of a limit per file. Inbound copies expire; when a new file does not fit,
+the oldest copies are removed to make room. Only a file larger than the whole quota is
+refused (:class:`MediaTooLarge`), so the synth can tell the person, who may raise it.
 
 The file system calls are blocking and may copy tens of megabytes, so every public
 method runs them in a worker thread. This module imports nothing from the Core: the
@@ -70,13 +73,24 @@ class MediaError(Exception):
         self.reason = reason
 
 
+class MediaTooLarge(MediaError):
+    """An inbound file is larger than the whole media storage quota."""
+
+    def __init__(self, filename: str, size: int, quota: int) -> None:
+        super().__init__(f"the file is larger than the media storage ({quota} bytes)")
+        self.filename = filename
+        self.size = size
+        self.quota = quota
+
+
 @dataclass(frozen=True)
 class MediaLimits:
     max_file_bytes: int = 25 * 1024 * 1024
     max_files: int = 8
     max_total_bytes: int = 50 * 1024 * 1024
-    #: What one extension may keep of inbound copies at any time.
-    inbound_quota_bytes: int = 2 * 1024 * 1024 * 1024
+    #: What every extension together may keep of inbound copies. A file bigger than this
+    #: is refused; a smaller one that does not fit pushes the oldest copies out.
+    inbound_quota_bytes: int = 500 * 1024 * 1024
     max_name_length: int = 100
     #: Inbound copies older than this are removed by :meth:`MediaBridge.prune`.
     inbound_ttl_seconds: float = 14 * 86400
@@ -173,6 +187,7 @@ class MediaBridge:
         classify: Classifier | None = None,
         limits: MediaLimits | None = None,
         clock: Callable[[], float] = time.time,
+        quota: Callable[[], int] | None = None,
     ) -> None:
         self._data_dir = data_dir
         self._uid = uid
@@ -181,46 +196,83 @@ class MediaBridge:
         self._classify = classify or _default_classify
         self.limits = limits or MediaLimits()
         self._clock = clock
+        self._quota_provider = quota
         self._used: dict[str, int] = {}
 
     # ------------------------------------------------------------- inbound
 
+    def quota_bytes(self) -> int:
+        """The media storage quota now (the setting may change while running)."""
+        if self._quota_provider is not None:
+            try:
+                value = int(self._quota_provider())
+                if value >= 0:  # 0: no file is accepted
+                    return value
+            except Exception:  # noqa: BLE001 - a broken setting must not stop uploads
+                pass
+        return self.limits.inbound_quota_bytes
+
     def _inbound_dir(self, extension_id: str) -> Path:
         return self._inbound_root / extension_slug(extension_id)
 
-    def _used_bytes(self, extension_id: str) -> int:
-        if extension_id not in self._used:
+    def _used_bytes(self, extension_id: str = "") -> int:
+        """What every extension's inbound copies take together (``extension_id`` is
+        kept for the callers that already pass it: the quota is shared)."""
+        if "*" not in self._used:
             total = 0
-            for path in self._inbound_dir(extension_id).rglob("*"):
+            for path in self._inbound_root.rglob("*"):
                 try:
                     if path.is_file() and not path.is_symlink():
                         total += path.stat().st_size
                 except OSError:
                     continue
-            self._used[extension_id] = total
-        return self._used[extension_id]
+            self._used["*"] = total
+        return self._used["*"]
+
+    def _make_room(self, needed: int, quota: int, keep: set[str]) -> None:
+        """Remove the oldest inbound copies until ``needed`` bytes fit in the quota.
+        The copies of the message being imported (``keep``) are never touched."""
+        used = self._used_bytes()
+        if used + needed <= quota:
+            return
+        found: list[tuple[float, int, Path]] = []
+        for path in self._inbound_root.rglob("*"):
+            try:
+                if path.is_file() and not path.is_symlink() and str(path) not in keep:
+                    stat_result = path.stat()
+                    found.append((stat_result.st_mtime, stat_result.st_size, path))
+            except OSError:
+                continue
+        for _mtime, size, path in sorted(found):
+            if used + needed <= quota:
+                break
+            try:
+                path.unlink()
+            except OSError:
+                continue
+            used -= size
+        self._used["*"] = max(0, used)
 
     def _import_one(
-        self, extension_id: str, item: Mapping[str, Any], budget: int
+        self, extension_id: str, item: Mapping[str, Any], keep: set[str]
     ) -> dict[str, Any]:
         data_dir = self._data_dir(extension_id)
         fd, size = open_inside(
             data_dir, item.get("path", ""), owner_uid=self._uid(extension_id)
         )
         limits = self.limits
+        quota = self.quota_bytes()
         try:
-            if size > limits.max_file_bytes:
-                raise MediaError(
-                    f"the file is larger than {limits.max_file_bytes} bytes"
-                )
-            if size > budget:
-                raise MediaError("the message's attachments are too large in total")
-            if self._used_bytes(extension_id) + size > limits.inbound_quota_bytes:
-                raise MediaError("the extension's attachment quota is used up")
             name = safe_name(
                 item.get("filename") or Path(str(item.get("path", ""))).name,
                 limit=limits.max_name_length,
             )
+            if size > quota:
+                raise MediaTooLarge(name, size, quota)
+            self._make_room(size, quota, keep)
+            if self._used_bytes() + size > quota:
+                # this message's other files already take the room
+                raise MediaTooLarge(name, size, quota)
             day = time.strftime("%Y%m%d", time.gmtime(self._clock()))
             directory = self._inbound_dir(extension_id) / day
             directory.mkdir(parents=True, exist_ok=True)
@@ -239,21 +291,17 @@ class MediaBridge:
                     if not chunk:
                         break
                     copied += len(chunk)
-                    if (
-                        copied > limits.max_file_bytes
-                    ):  # size on disk can change under us
+                    if copied > quota:  # size on disk can change under us
                         target.close()
                         dest.unlink(missing_ok=True)
-                        raise MediaError(
-                            f"the file is larger than {limits.max_file_bytes} bytes"
-                        )
+                        raise MediaTooLarge(name, copied, quota)
                     target.write(chunk)
         finally:
             try:
                 os.close(fd)
             except OSError:
                 pass
-        self._used[extension_id] = self._used_bytes(extension_id) + copied
+        self._used["*"] = self._used_bytes() + copied
         declared = str(item.get("mime_type") or "").lower()
         mime = (
             declared
@@ -268,20 +316,18 @@ class MediaBridge:
         if len(items) > self.limits.max_files:
             raise MediaError(f"at most {self.limits.max_files} attachments per message")
         imported: list[dict[str, Any]] = []
-        budget = self.limits.max_total_bytes
         try:
             for item in items:
                 if not isinstance(item, Mapping):
                     raise MediaError("each attachment must be an object")
-                result = self._import_one(extension_id, item, budget)
-                budget -= result["size"]
+                result = self._import_one(
+                    extension_id, item, {done["path"] for done in imported}
+                )
                 imported.append(result)
         except BaseException:
             for done in imported:  # all or nothing
                 Path(done["path"]).unlink(missing_ok=True)
-                self._used[extension_id] = max(
-                    0, self._used.get(extension_id, 0) - done["size"]
-                )
+                self._used["*"] = max(0, self._used.get("*", 0) - done["size"])
             raise
         return imported
 

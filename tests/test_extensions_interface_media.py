@@ -480,7 +480,8 @@ class TestUnreceivedAttachments:
         message = mrig.messaging.enqueued[0]["message"]
         assert message.text.startswith("read this\n\n")
         assert 'Attachment "book.odt" (38.4 MB)' in message.text
-        assert "too large" in message.text and "do not answer as if" in message.text
+        assert "larger than the media storage" in message.text
+        assert "do not answer as if" in message.text
         recorded = mrig.messaging.recorded[0]
         assert recorded["text"] == message.text
         assert recorded["metadata"]["unreceived"][0]["filename"] == "book.odt"
@@ -497,6 +498,56 @@ class TestUnreceivedAttachments:
         assert text.startswith("[Attachment") and "the download failed" in text
 
     @pytest.mark.asyncio
+    async def test_a_file_bigger_than_the_media_storage_is_told_not_dropped_silently(
+        self, mrig: MediaRig
+    ) -> None:
+        """The storage is one for every interface; a file over it does not stop the
+        message, the synth is told and the others of the same message are still kept."""
+        mrig.bridge._quota_provider = lambda: len(PNG) + 10  # noqa: SLF001
+        client = await mrig.connect()
+        huge = inbox(mrig, "huge.bin", b"x" * (len(PNG) + 11))
+        small = inbox(mrig, "small.png")
+        result = await client.call(
+            "interfaces.inbound",
+            **inbound_args(
+                text="here",
+                attachments=[attachment(huge, filename="huge.bin"), attachment(small)],
+            ),
+        )
+        assert result == {"queued": True}
+        message = mrig.messaging.enqueued[0]["message"]
+        assert [a["filename"] for a in message.attachments] == ["small.png"]
+        assert 'Attachment "huge.bin"' in message.text
+        assert (
+            "media storage is" in message.text
+            and "MEDIA_STORAGE_QUOTA_MB" in message.text
+        )
+        assert mrig.messaging.recorded[0]["metadata"]["unreceived"][0]["reason"] == (
+            "too_large"
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_media_storage_of_zero_accepts_no_file(
+        self, mrig: MediaRig
+    ) -> None:
+        mrig.bridge._quota_provider = lambda: 0  # noqa: SLF001
+        client = await mrig.connect()
+        await client.call(
+            "interfaces.inbound",
+            **inbound_args(
+                text="a picture",
+                attachments=[
+                    attachment(inbox(mrig, "photo.png"), filename="photo.png")
+                ],
+            ),
+        )
+        message = mrig.messaging.enqueued[0]["message"]
+        assert message.text.startswith("a picture")
+        assert not getattr(message, "attachments", None)
+        assert 'Attachment "photo.png"' in message.text
+        assert [p for p in mrig.bridge._inbound_root.rglob("*") if p.is_file()] == []  # noqa: SLF001
+
+    @pytest.mark.asyncio
     async def test_a_bad_report_is_refused(self, mrig: MediaRig) -> None:
         client = await mrig.connect()
         for bad in (
@@ -510,3 +561,17 @@ class TestUnreceivedAttachments:
                 )
             assert err.value.code == ErrorCode.INVALID_PARAMS
         assert not mrig.messaging.enqueued
+
+
+def test_the_media_storage_is_an_exposed_number_that_may_be_zero() -> None:
+    from core.extensions.runtime import media_storage_quota_bytes
+    from core.variables_engine import ValidationError, exposed_vars
+
+    definition = exposed_vars.get_definition("MEDIA_STORAGE_QUOTA_MB")
+    assert definition is not None
+    assert definition.ui_type == "number" and definition.default == 500
+    assert "0 to accept no file" in definition.description
+    definition.validate(0)  # allowed: no file at all
+    with pytest.raises(ValidationError):
+        definition.validate(-1)
+    assert media_storage_quota_bytes() == 500 * 1024 * 1024

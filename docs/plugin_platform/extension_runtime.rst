@@ -242,14 +242,23 @@ lists it in ``interfaces.inbound``. The Core:
    that user**;
 #. re-checks the file that was *actually opened* (Linux: ``/proc/self/fd``), so a path
    swapped for a symlink between the check and the open still cannot lead out;
-#. copies at most the size limit (checked while copying, not only beforehand) into a
-   directory the Core owns, with a sanitised file name, and gives **the copy** to the
+#. copies the file (the size is checked while copying, not only beforehand) into the
+   **media storage**, a directory the Core owns, with a sanitised file name, and gives **the copy** to the
    message chain in ``message.attachments`` (``mime_type``, ``filename``, ``path``): the
    shape the Core's existing extractor already reads, so images, audio and documents
    reach the model like those from any other interface.
 
-If any attachment is refused the **whole message** is refused and nothing is kept. The
-extension may delete its own file as soon as the call returns. A summary
+The media storage is **one for every interface together** (``MEDIA_STORAGE_QUOTA_MB``,
+500 MB by default, a setting of the Core; ``0`` accepts no file at all), not a limit per file or per extension. Received
+files expire (two weeks), and when a new one does not fit the oldest copies are deleted to
+make room. Only a file **larger than the whole storage** is not kept: the message still goes
+through, with that file reported to the synth as ``too_large`` (see below) so it can tell the
+person, who can raise the setting. An extension learns the room with ``core.info``
+(``media_quota_bytes``) so it does not download what the Core would refuse; a Core that does
+not say (the key is absent or ``None``) leaves it on its own conservative limit.
+
+Any other refusal (a path outside the data directory, too many files, a bad shape) refuses
+the **whole message** and nothing is kept. The extension may delete its own file as soon as the call returns. A summary
 (``filename``, ``mime_type``, ``size``) is stored in the history metadata.
 
 **A file that never arrived.** Any attachment is a media, and the synth must know when
@@ -257,8 +266,9 @@ one is missing, whatever the interface: otherwise it answers about a file it nev
 as if it had read it. An extension that could not fetch a file (too large for the
 platform's download, a failed transfer, a format nothing opens) lists it in
 ``unreceived`` of ``interfaces.inbound`` / ``interfaces.request``, each
-``{"filename", "reason", "size"?}`` with ``reason`` one of ``too_large``,
-``download_failed``, ``unsupported``, ``not_handled`` (the interface does not fetch files
+``{"filename", "reason", "size"?}`` with ``reason`` one of ``too_large`` (bigger than
+the media storage; the note tells the person they can raise it), ``platform_limit`` (the chat
+platform's own cap on downloads), ``download_failed``, ``unsupported``, ``not_handled`` (the interface does not fetch files
 at all; at most 20). The Core words it
 (``core/attachment_notice.py``): a note is appended to the message text, so both the
 current turn and the chat history carry it, and the list is kept in the history metadata

@@ -17,7 +17,8 @@ from typing import Any
 
 #: Why a file did not arrive. An interface picks one; the Core words it.
 REASONS: dict[str, str] = {
-    "too_large": "it is too large to be downloaded",
+    "too_large": "it is larger than the media storage you are allowed",
+    "platform_limit": "the chat platform does not let it be downloaded (its own size limit)",
     "download_failed": "the download failed",
     "unsupported": "its format cannot be opened",
     "not_handled": "this chat interface does not hand files over to you",
@@ -55,6 +56,15 @@ def normalise(items: Any) -> list[dict[str, Any]]:
     return out
 
 
+def _quota_mb() -> int | None:
+    try:
+        from core.extensions.runtime import media_storage_quota_bytes
+
+        return media_storage_quota_bytes() // 1048576
+    except Exception:  # noqa: BLE001 - the note must never fail the message
+        return None
+
+
 def unreceived_note(items: list[dict[str, Any]]) -> str:
     """The block appended to the message: one line per file that did not arrive."""
     lines = []
@@ -62,9 +72,58 @@ def unreceived_note(items: list[dict[str, Any]]) -> str:
         why = REASONS[item["reason"]]
         size = item.get("size")
         where = f" ({size / 1048576:.1f} MB)" if size else ""
-        lines.append(
+        line = (
             f'[Attachment "{item["filename"]}"{where} was sent to you but you did not '
             f"receive it: {why}. You cannot see its content, so do not answer as if "
-            "you had read it.]"
+            "you had read it."
+        )
+        if item["reason"] == "too_large":
+            quota = _quota_mb()
+            if quota == 0:
+                line += (
+                    " The media storage is set to 0, so no file is accepted: tell the "
+                    "person, who can raise it in the settings (Media storage, "
+                    "MEDIA_STORAGE_QUOTA_MB)."
+                )
+            else:
+                limit = f"{quota} MB" if quota else "the current limit"
+                line += (
+                    f" The media storage is {limit}: tell the person the file was too "
+                    "big and that they can raise it in the settings (Media storage, "
+                    "MEDIA_STORAGE_QUOTA_MB)."
+                )
+        lines.append(line + "]")
+    return "\n".join(lines)
+
+
+def _size_text(size: Any) -> str:
+    if not isinstance(size, int) or size < 0:
+        return ""
+    if size >= 1048576:
+        return f"{size / 1048576:.1f} MB"
+    return f"{max(1, round(size / 1024))} KB"
+
+
+def received_note(items: list[dict[str, Any]]) -> str:
+    """One line per file that arrived but that the Core cannot show the model inline.
+
+    The other half of :func:`unreceived_note`: a file the synth *has* but cannot see (a
+    document of a kind no engine takes as input) must still be announced, with where it
+    is, or the synth never learns it came with the message and answers as if there was
+    none. The Core names no action: the model picks one of those it was given that can open
+    a file, and passes the path.
+    """
+    lines = []
+    for item in items:
+        facts = ", ".join(
+            part
+            for part in (str(item.get("mime_type") or ""), _size_text(item.get("size")))
+            if part
+        )
+        where = f" ({facts})" if facts else ""
+        lines.append(
+            f'[Attachment "{item["filename"]}"{where} was received and saved at '
+            f"{item['path']}. It is not shown to you directly: to read it, use an "
+            "action that can open a file of this kind and pass it this path.]"
         )
     return "\n".join(lines)

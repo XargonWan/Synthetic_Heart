@@ -308,8 +308,8 @@ class Interfaces(_Namespace):
 
         ``unreceived`` lists the files that came with the message but that you could not
         hand over, each ``{"filename", "reason", "size"?}`` with ``reason`` one of
-        ``too_large``, ``download_failed``, ``unsupported``, ``not_handled``. The Core tells the model the
-        file is missing, so it never answers as if it had read it."""
+        ``too_large``, ``platform_limit``, ``download_failed``, ``unsupported``, ``not_handled``.
+        The Core tells the model the file is missing, so it never answers as if it had read it."""
         params = self._message_params(
             interface_id,
             path,
@@ -745,9 +745,12 @@ class CoreInfo(_Namespace):
     """Facts the Core shares about itself (capability ``core.info``)."""
 
     async def get(self) -> dict[str, Any]:
-        """``{"synth_name", "capabilities": {name: True}, "in_container", "location",
-        "time_zone"}``: ``location`` is the place name the prompt states (``""`` when none is
-        set) and ``time_zone`` an IANA name."""
+        """``{"synth_name", "capabilities": {name: True}, "media_quota_bytes", "in_container",
+        "location", "time_zone"}``: ``media_quota_bytes`` is the room the Core keeps for the
+        files people send (all interfaces together; ``0`` accepts none, ``None`` when the
+        Core does not say),
+        ``location`` is the place name the prompt states (``""`` when none is set) and
+        ``time_zone`` an IANA name."""
         return dict(await self._ctx.call("core.info"))
 
 

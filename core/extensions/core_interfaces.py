@@ -306,9 +306,12 @@ def core_info() -> dict[str, Any]:
         zone = str(get_local_timezone())
     except Exception:  # noqa: BLE001
         pass
+    from core.extensions.runtime import media_storage_quota_bytes
+
     return {
         "synth_name": name,
         "capabilities": capabilities,
+        "media_quota_bytes": media_storage_quota_bytes(),
         "in_container": in_container(),
         "location": location,
         "time_zone": zone,

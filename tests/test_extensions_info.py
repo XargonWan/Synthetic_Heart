@@ -34,6 +34,7 @@ async def env() -> AsyncIterator[tuple[Env, dict[str, Any]]]:
     state: dict[str, Any] = {
         "synth_name": "Rei",
         "capabilities": {"text": True, "vision": False, "audio": 1},
+        "media_quota_bytes": 500 * 1024 * 1024,
         "in_container": True,
         "location": "Dragonja valley",
         "time_zone": "Europe/Ljubljana",
@@ -64,6 +65,7 @@ async def test_returns_name_container_flag_and_only_the_true_capabilities(
     assert got == {
         "synth_name": "Rei",
         "capabilities": {"text": True, "audio": True},
+        "media_quota_bytes": 500 * 1024 * 1024,
         "in_container": True,
         "location": "Dragonja valley",
         "time_zone": "Europe/Ljubljana",
@@ -93,6 +95,7 @@ async def test_a_malformed_loader_result_is_sanitised(
         synth_name=None,
         capabilities="nope",
         in_container=0,
+        media_quota_bytes="lots",
         location=None,
         time_zone=None,
     )
@@ -100,6 +103,7 @@ async def test_a_malformed_loader_result_is_sanitised(
     assert await client.call("core.info") == {
         "synth_name": "",
         "capabilities": {},
+        "media_quota_bytes": None,
         "in_container": False,
         "location": "",
         "time_zone": "",

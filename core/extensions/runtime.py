@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core.variables_engine import register_exposed_var
 from core.extensions.skins import default_skins_dir
 from core.extensions.api import register_core_api
 from core.extensions.avatar import AvatarLoader, register_avatar_api
@@ -184,6 +185,7 @@ class ExtensionRuntime:
                     resolve_outbound=outbound_resolver,
                     classify=classifier,
                     limits=media_limits,
+                    quota=media_storage_quota_bytes,
                 )
                 interface_ports.media = self.media
             register_interface_api(self.gateway, interface_ports)
@@ -271,6 +273,7 @@ class ExtensionRuntime:
             self._log(f"[extensions] tightened permissions: {change}")
         report = StartReport(load_problems=self.scan())
         if self.media is not None:
+            media_storage_quota_bytes()  # registers the setting so the WebUI lists it
             try:
                 pruned = await self.media.prune(list(self.manager.manifests))
                 if any(pruned.values()):
@@ -464,6 +467,43 @@ async def _install_defaults(root: Path) -> str:
 def get_extension_runtime() -> ExtensionRuntime | None:
     """The running runtime, or ``None`` if it was not started."""
     return _runtime
+
+
+register_exposed_var(
+    "MEDIA_STORAGE_QUOTA_MB",
+    label="Media storage (MB)",
+    default=500,
+    value_type=int,
+    ui_type="number",
+    description=(
+        "Room for the files people send (images, documents, audio), shared by every "
+        "interface. Old files are deleted to make room for new ones; a file larger "
+        "than this is not kept and the synth tells the person, who can raise the limit "
+        "here. Set 0 to accept no file at all."
+    ),
+    scope="core",
+    component="extensions",
+    validator={"min": 0},
+)
+
+
+def media_storage_quota_bytes() -> int:
+    """The ``MEDIA_STORAGE_QUOTA_MB`` setting, in bytes: the room every extension's
+    received files may take together (500 MB by default; 0 accepts no file). Files expire,
+    and the oldest make room when a new one does not fit; only a file bigger than this is
+    refused."""
+    default_mb = 500
+    try:
+        from core.config_manager import config_registry
+
+        megabytes = int(
+            config_registry.get_value(
+                "MEDIA_STORAGE_QUOTA_MB", default_mb, value_type=int
+            )
+        )
+    except Exception:  # noqa: BLE001 - a broken setting falls back to the default
+        megabytes = default_mb
+    return max(0, megabytes) * 1024 * 1024
 
 
 def extensions_enabled() -> bool:
