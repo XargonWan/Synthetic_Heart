@@ -17,11 +17,12 @@ import importlib
 import json
 import re
 import sys
-from typing import Any, Coroutine, Dict, Optional
+from typing import Any, Callable, Coroutine, Dict, Optional
 
 from core.logging_utils import log_debug, log_info, log_warning, log_error
 from core.config_manager import config_registry
 from core.agent_router import _is_pure_message
+from core import agent_activity
 from core.llm_priority import background_llm
 
 # Expose agent configuration variable for max iterations
@@ -497,6 +498,18 @@ def _build_openai_tool_manifests() -> list[dict[str, Any]]:
         }
     )
     return manifests
+
+
+def _brief_args(args: Any) -> str:
+    """The arguments of a tool call in one short line, for the activity shown in the panel."""
+    if not isinstance(args, dict) or not args:
+        return ""
+    parts: list[str] = []
+    for key, value in list(args.items())[:4]:
+        text = value if isinstance(value, str) else json.dumps(value, default=str)
+        text = " ".join(str(text).split())
+        parts.append(f"{key}={text[:60]}")
+    return " ".join(parts)
 
 
 async def _call_with_hard_timeout(
@@ -1728,6 +1741,13 @@ class AgentLoopManager:
                 if not isinstance(args, dict):
                     args = {}
 
+                agent_activity.set_phase(
+                    task_id,
+                    agent_activity.TOOL,
+                    f"{name} {_brief_args(args)}",
+                    iteration=i,
+                    max_iterations=max_iterations,
+                )
                 exec_result = await agent_tool_executor.execute(
                     name,
                     args,
@@ -1777,7 +1797,12 @@ class AgentLoopManager:
                 stop_reason = "max_iterations"
 
         persisted_observations = 0
+        lease_credit = [
+            0.0
+        ]  # seconds queued behind people's messages, not the loop's own
         for i in range(1, max_iterations + 1):
+            start += lease_credit[0]
+            lease_credit[0] = 0.0
             elapsed = time.monotonic() - start
             if elapsed > timeout_seconds:
                 stop_reason = "timeout"
@@ -1816,18 +1841,26 @@ class AgentLoopManager:
                     # override) — call it directly through the Cortex registry so
                     # the agentic loop actually runs on the selected engine
                     # instead of the generic active plugin.
-                    raw_response = await _call_with_hard_timeout(
-                        self._call_engine_direct(prompt, engine, cortex_scope),
+                    raw_response = await self._in_model_slot(
+                        lambda: self._call_engine_direct(prompt, engine, cortex_scope),
+                        task_id=task_id,
+                        iteration=i,
+                        max_iterations=max_iterations,
                         timeout=per_call_timeout,
+                        credit=lease_credit,
                     )
                 else:
                     from core import plugin_instance
 
-                    raw_response = await _call_with_hard_timeout(
-                        plugin_instance.handle_incoming_message(
+                    raw_response = await self._in_model_slot(
+                        lambda: plugin_instance.handle_incoming_message(
                             bot=None, message=None, context_memory_or_prompt=prompt
                         ),
+                        task_id=task_id,
+                        iteration=i,
+                        max_iterations=max_iterations,
                         timeout=per_call_timeout,
+                        credit=lease_credit,
                     )
             except asyncio.TimeoutError:
                 # Recover the REAL cause before reporting a bare timeout: an
@@ -1913,14 +1946,22 @@ class AgentLoopManager:
                 )
                 if not structural:
                     try:
+                        start += lease_credit[0]
+                        lease_credit[0] = 0.0
                         remaining_after_primary = max(
                             1.0, timeout_seconds - (time.monotonic() - start)
                         )
-                        fallback_text = await _call_with_hard_timeout(
-                            self._call_engine_direct(prompt, engine, cortex_scope),
+                        fallback_text = await self._in_model_slot(
+                            lambda: self._call_engine_direct(
+                                prompt, engine, cortex_scope
+                            ),
+                            task_id=task_id,
+                            iteration=i,
+                            max_iterations=max_iterations,
                             timeout=max(
                                 2.0, min(engine_timeout, remaining_after_primary)
                             ),
+                            credit=lease_credit,
                         )
                     except asyncio.TimeoutError:
                         fallback_text = ""
@@ -1978,12 +2019,18 @@ class AgentLoopManager:
                                 f"agent-engine fallback: {notify_exc}"
                             )
                     try:
+                        start += lease_credit[0]
+                        lease_credit[0] = 0.0
                         remaining_after_base = max(
                             1.0, timeout_seconds - (time.monotonic() - start)
                         )
-                        base_text = await asyncio.wait_for(
-                            self._call_engine_direct(prompt, base_engine),
+                        base_text = await self._in_model_slot(
+                            lambda: self._call_engine_direct(prompt, base_engine),
+                            task_id=task_id,
+                            iteration=i,
+                            max_iterations=max_iterations,
                             timeout=max(2.0, min(engine_timeout, remaining_after_base)),
+                            credit=lease_credit,
                         )
                     except asyncio.TimeoutError:
                         base_text = ""
@@ -2283,6 +2330,13 @@ class AgentLoopManager:
                             continue
                         if text:
                             collected.append(text)
+                        agent_activity.set_phase(
+                            task_id,
+                            agent_activity.TOOL,
+                            f"{mc_name} {_brief_args(args)}",
+                            iteration=i,
+                            max_iterations=max_iterations,
+                        )
                         exec_result = await agent_tool_executor.execute(
                             mc_name,
                             args,
@@ -2670,6 +2724,13 @@ class AgentLoopManager:
                         }
                     )
                     continue
+                agent_activity.set_phase(
+                    task_id,
+                    agent_activity.TOOL,
+                    f"{name} {_brief_args(args)}",
+                    iteration=i,
+                    max_iterations=max_iterations,
+                )
                 exec_result = await agent_tool_executor.execute(
                     name,
                     args,
@@ -3159,6 +3220,46 @@ class AgentLoopManager:
                 "Files they sent me: " + ", ".join(str(a) for a in attachments) + "."
             )
         return "\n".join(lines)
+
+    async def _in_model_slot(
+        self,
+        make_call: Callable[[], Coroutine[Any, Any, str]],
+        *,
+        task_id: int | None,
+        iteration: int,
+        max_iterations: int,
+        timeout: float,
+        credit: list[float],
+    ) -> str:
+        """Run one model call of the loop behind people's messages.
+
+        The loop takes the same lease as a chat turn, as background work, so a message
+        goes to the model first (see ``core/llm_priority.py``). The time spent queued is
+        added to ``credit`` and given back to the turn budget by the caller: waiting for
+        someone else's turn is not time the loop used. ``timeout`` bounds only the call.
+        """
+        import time as _t
+
+        from core import plugin_instance
+
+        agent_activity.set_phase(
+            task_id,
+            agent_activity.WAITING,
+            "waiting for the model (people's messages go first)",
+            iteration=iteration,
+            max_iterations=max_iterations,
+        )
+        asked = _t.monotonic()
+        async with plugin_instance._llm_chain_lease():
+            credit[0] += _t.monotonic() - asked
+            agent_activity.set_phase(
+                task_id,
+                agent_activity.THINKING,
+                "the model is working on the next step",
+                iteration=iteration,
+                max_iterations=max_iterations,
+            )
+            return await _call_with_hard_timeout(make_call(), timeout=timeout)
 
     async def _call_engine_direct(
         self,
