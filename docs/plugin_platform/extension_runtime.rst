@@ -284,9 +284,11 @@ extension's user), sends the copies in ``payload["attachments"]``
 extension's delivery call returns**, also if it fails. The original is never touched.
 ``send_as_voice`` is forwarded so the extension can send audio as a voice note.
 
-Limits (``MediaLimits``): 25 MiB per file, 8 files and 50 MiB per message, 2 GiB of kept
-inbound copies per extension. Inbound copies older than 14 days, and staged files a crash
-left behind, are removed when the runtime starts. Copies run in a worker thread, so a
+Limits (``MediaLimits``): what the Core sends out is limited to 25 MiB per file, 8 files and
+50 MiB per message. What comes in has no limit per file or per extension: it is the one shared
+media storage described under *Inbound* (``MEDIA_STORAGE_QUOTA_MB``, 500 MB by default). Inbound
+copies older than 14 days, and staged files a crash left behind, are removed when the runtime
+starts. Copies run in a worker thread, so a
 large file does not stall the event loop.
 
 An extension that does not declare ``send_file``/``send_audio``/``send_voice`` gets no
