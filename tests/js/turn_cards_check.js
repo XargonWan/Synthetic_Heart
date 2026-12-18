@@ -42,7 +42,7 @@ global.fetch = async (url) => {
 };
 global.window = global;
 const processing = { id: 'p1', status: 'processing', kind: 'chat', interface: 'synth_webui', interface_path: 'synth_webui/s1',
-    chat_name: 'Session', priority_label: 'General', merged: 1, queue_seconds: 0.4, processing_seconds: 3.25,
+    chat_name: 'Session', priority: 5, priority_label: 'General', merged: 1, queue_seconds: 0.4, processing_seconds: 3.25,
     trigger: { text: 'hello there' }, corrector: { turns: 0, converged: null }, attempts: 0, reply: null, error: null,
     sections: [{ name: 'recon', seconds: 0.2, count: 1, data: { contributions: 3 } }] };
 const done = { ...processing, id: 'd1', status: 'processed', finished_at: 1700000100, started_at: 1700000000, queued_at: 1699999999,

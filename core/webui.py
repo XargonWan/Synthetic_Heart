@@ -8611,6 +8611,18 @@ class SynthWebUIInterface:
             log_error(f"{LOG_PREFIX} Failed to delete grillo entry: {exc}")
             return JSONResponse({"success": False, "error": str(exc)}, status_code=500)
 
+    @staticmethod
+    def _with_priority_number(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Add the numeric ``priority`` band next to each card's ``priority_label``."""
+        try:
+            from core.message_queue import priority_value
+        except Exception:
+            return cards
+        for card in cards:
+            if isinstance(card, dict) and card.get("priority") is None:
+                card["priority"] = priority_value(card.get("priority_label"))
+        return cards
+
     async def turns_live(self, request: Request):
         """The turns running now, as expandable cards (Activity > Queue).
 
@@ -8625,7 +8637,7 @@ class SynthWebUIInterface:
             return JSONResponse(
                 {
                     "success": True,
-                    "turns": turn_cards.live(),
+                    "turns": self._with_priority_number(turn_cards.live()),
                     "generated_at": self._dt_to_utc_iso(datetime.now(timezone.utc)),
                 }
             )
@@ -8653,7 +8665,11 @@ class SynthWebUIInterface:
 
             cards = await turn_cards.recent(limit, status=status, search=search)
             return JSONResponse(
-                {"success": True, "turns": cards, "total_count": len(cards)}
+                {
+                    "success": True,
+                    "turns": self._with_priority_number(cards),
+                    "total_count": len(cards),
+                }
             )
         except Exception as exc:
             log_error(f"{LOG_PREFIX} Failed to list turns: {exc}")
@@ -8672,7 +8688,9 @@ class SynthWebUIInterface:
             return JSONResponse(
                 {"success": False, "error": "no such turn"}, status_code=404
             )
-        return JSONResponse({"success": True, "turn": card})
+        return JSONResponse(
+            {"success": True, "turn": self._with_priority_number([card])[0]}
+        )
 
     async def history_queue(self, request: Request):
         """Return a snapshot of the message queue: the item being processed, then the backlog.

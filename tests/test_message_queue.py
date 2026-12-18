@@ -705,3 +705,12 @@ async def test_snapshot_lists_the_running_item_first_then_waiting_by_priority(
         "General",
         "Low",
     ]
+
+
+def test_priority_value_is_the_inverse_of_priority_label() -> None:
+    import core.message_queue as mq
+
+    for band in (mq.PRIORITY_EMERGENCY, mq.PRIORITY_GENERAL, mq.PRIORITY_BACKGROUND):
+        assert mq.priority_value(mq.priority_label(band)) == band
+    assert mq.priority_value("nonsense") is None
+    assert mq.priority_value(None) is None

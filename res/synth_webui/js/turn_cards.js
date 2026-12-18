@@ -154,7 +154,7 @@
             ['Finished', card.finished_at ? when(card.finished_at) : 'running'],
             ['Waited in queue', seconds(card.queue_seconds)],
             [card.status === 'processing' ? 'Running for' : 'Processing', seconds(card.processing_seconds)],
-            ['Priority', card.priority_label || '–'],
+            ['Priority', card.priority_label ? ((card.priority !== null && card.priority !== undefined ? card.priority + ' - ' : '') + card.priority_label) : '–'],
             ['Merged items', card.merged > 1 ? card.merged : '1'],
             ['LLM answers', card.attempts],
             ['Corrector turns', card.corrector ? card.corrector.turns : 0],
@@ -254,7 +254,8 @@
         head.appendChild(el('span', 'tc-kind', (card.kind || 'chat').replace(/_/g, ' ')));
         if (card.priority_label) {
             const band = String(card.priority_label).toLowerCase().replace(/[^a-z]/g, '');
-            const prio = el('span', 'tc-prio' + (band ? ' prio-' + band : ''), card.priority_label);
+            const num = (card.priority !== null && card.priority !== undefined) ? card.priority + ' - ' : '';
+            const prio = el('span', 'tc-prio' + (band ? ' prio-' + band : ''), num + card.priority_label);
             prio.title = 'Queue priority';
             head.appendChild(prio);
         }

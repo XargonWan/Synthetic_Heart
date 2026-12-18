@@ -102,6 +102,18 @@ _PRIORITY_LABELS: dict[int, str] = {
 }
 
 
+def priority_value(label: object) -> int | None:
+    """The numeric band of a display label (the inverse of :func:`priority_label`).
+
+    Turn cards store only the label; the WebUI shows ``N - Label``. ``None`` when the
+    label is unknown.
+    """
+    for value, name in _PRIORITY_LABELS.items():
+        if name == label:
+            return value
+    return None
+
+
 def priority_label(priority_val: int) -> str:
     """Return a human-readable name for a semantic priority band."""
     try:

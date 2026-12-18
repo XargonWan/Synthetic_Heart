@@ -1402,7 +1402,8 @@ function renderQueueItem(it) {
     // completed; the backlog behind it is "pending".
     const processing = !!(it && it.status === 'processing');
     const pos = processing ? '▶' : (it && it.position != null ? `#${it.position}` : '');
-    const label = escapeHtml((it && it.priority_label) || String((it && it.priority) || ''));
+    const baseLabel = (it && it.priority_label) || String((it && it.priority) || '');
+    const label = escapeHtml((it && it.priority != null && it.priority_label) ? `${it.priority} - ${baseLabel}` : baseLabel);
     const prioClass = queuePriorityClass(it && it.priority_label);
 
     // "Who enqueued": interface + interface_path + chat_name.
