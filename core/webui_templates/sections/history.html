@@ -255,6 +255,7 @@
           </select>
           <button type="button" id="history-queue-refresh" class="pill filter-refresh-btn" title="Reload queue">🔄</button>
         </div>
+        <div id="history-queue-agent" class="history-queue-agent" hidden></div>
         <div id="history-queue-live" class="history-queue-live" hidden></div>
         <div id="history-queue-content" class="history-container">
           <div class="loading-state">
@@ -734,6 +735,27 @@
       #subtab-queue { overflow-y: auto; }
       #subtab-queue .section-controls { position: sticky; top: 0; z-index: 5; background: var(--bg); }
       #subtab-queue .history-queue-live { flex: none; padding: 0 1rem; }
+      /* Agent tasks running now: each card opens the task in the Agent tab. */
+      #subtab-queue .history-queue-agent { flex: none; padding: 0 1rem 0.6rem 1rem; }
+      .queue-agent-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; color: var(--text-soft); margin: 0.2rem 0 0.4rem 0; }
+      .queue-agent-card {
+        display: flex; align-items: flex-start; gap: 0.7rem; width: 100%; text-align: left;
+        padding: 0.6rem 0.8rem; margin-bottom: 0.4rem; border: 1px solid var(--border);
+        border-radius: 10px; background: var(--surface, rgba(24, 24, 36, 0.9)); color: inherit;
+        font: inherit; cursor: pointer; transition: background 0.12s ease, border-color 0.12s ease;
+      }
+      .queue-agent-card:hover { background: var(--accent-soft); border-color: var(--accent); }
+      .queue-agent-card .qa-body { min-width: 0; flex: 1 1 auto; }
+      .queue-agent-card .qa-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; font-size: 0.9rem; }
+      .queue-agent-card .qa-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .queue-agent-card .qa-meta { font-size: 0.76rem; color: var(--text-soft); margin-top: 2px; }
+      .queue-agent-card .qa-detail { font-family: var(--mono, ui-monospace, monospace); font-size: 0.78rem; margin-top: 3px; overflow-wrap: anywhere; opacity: 0.9; }
+      .queue-agent-card .qa-open { flex: 0 0 auto; align-self: center; font-size: 0.78rem; color: var(--accent); white-space: nowrap; }
+      .queue-agent-card.stalled { border-color: rgba(239, 83, 80, 0.45); }
+      .queue-agent-card .qa-badge { font-size: 0.68rem; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: rgba(79, 140, 255, 0.22); }
+      .queue-agent-card .qa-badge.tool { background: rgba(83, 194, 112, 0.25); }
+      .queue-agent-card .qa-badge.waiting { background: rgba(255, 193, 7, 0.25); }
+      .queue-agent-card .qa-badge.stalled { background: rgba(239, 83, 80, 0.28); color: #ef8f8d; }
       #subtab-queue .history-container { flex: none; overflow: visible; min-height: 0; }
 
       /* Visual highlight when content is populated to aid debugging */

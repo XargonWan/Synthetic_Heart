@@ -1284,8 +1284,90 @@ async function loadHistoryQueue(silent) {
     if (window.SynthTurnCards) {
         window.SynthTurnCards.loadLive(document.getElementById('history-queue-live'));
     }
+    // The agent tasks running now; a card opens the task in the Agent tab.
+    loadQueueAgentActivity();
     // (Re)arm the live auto-refresh loop; safe to call repeatedly.
     startQueueAutoRefresh();
+}
+
+// Agent tasks that are running now, from the same API the Agent tab reads. A task whose loop
+// is gone is shown as stalled, so a stuck row is not mistaken for work in progress.
+function _qaDuration(seconds) {
+    const n = Math.max(0, Math.round(Number(seconds) || 0));
+    if (n < 60) return `${n}s`;
+    const m = Math.floor(n / 60);
+    return m < 60 ? `${m}m ${n % 60}s` : `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+function _qaEscape(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function _qaCard(task) {
+    const act = task.activity;
+    const stalled = !act;
+    const phase = stalled ? 'stalled' : (act.phase || 'thinking');
+    const label = { waiting: 'waiting for the model', thinking: 'thinking', tool: 'running a command', stalled: 'stalled' }[phase] || phase;
+    const step = (act && act.iteration != null) ? `step ${act.iteration}${act.max_iterations ? ' of ' + act.max_iterations : ''} · ` : '';
+    const meta = stalled
+        ? 'marked running, but nothing is executing it any more'
+        : `${step}${_qaDuration(act.phase_seconds)} in this phase · ${_qaDuration(act.running_seconds)} since it started`;
+    const detail = (act && act.detail) ? `<div class="qa-detail">${phase === 'tool' ? '$ ' : ''}${_qaEscape(act.detail)}</div>` : '';
+    const origin = task.parent_task_id != null ? `sub-agent of #${_qaEscape(task.parent_task_id)}` : _qaEscape(task.source || '');
+    const dots = stalled ? '' : '<span class="agent-typing" aria-hidden="true"><span class="agent-dot"></span><span class="agent-dot"></span><span class="agent-dot"></span></span>';
+    return `<button type="button" class="queue-agent-card${stalled ? ' stalled' : ''}" data-agent-task="${_qaEscape(task.id)}" title="Open this task in the Agent tab">
+        ${dots}
+        <span class="qa-body">
+            <span class="qa-head"><span class="qa-name">#${_qaEscape(task.id)} ${_qaEscape(task.name || 'Agent task')}</span><span class="qa-badge ${_qaEscape(phase)}">${_qaEscape(label)}</span></span>
+            <span class="qa-meta" style="display:block">${origin ? _qaEscape(origin) + ' · ' : ''}${_qaEscape(meta)}</span>
+            ${detail}
+        </span>
+        <span class="qa-open">Open in Agent ›</span>
+    </button>`;
+}
+
+// Go to the Agent sub-tab with one task selected.
+function openAgentTask(taskId) {
+    try {
+        if (window.SynthWebUI && typeof window.SynthWebUI.selectAgentTask === 'function') {
+            window.SynthWebUI.selectAgentTask(taskId);
+        }
+        const button = document.querySelector('.sub-nav-btn[data-subtab="agent"]');
+        if (button) button.click();
+        // The tab may only now have started: select again once it is up.
+        setTimeout(() => {
+            try { window.SynthWebUI && window.SynthWebUI.selectAgentTask && window.SynthWebUI.selectAgentTask(taskId); } catch (e) { /* ignore */ }
+        }, 400);
+    } catch (e) { console.error('Failed to open the agent task', e); }
+}
+
+async function loadQueueAgentActivity() {
+    const box = document.getElementById('history-queue-agent');
+    if (!box) return;
+    if (!box.__bound) {
+        box.__bound = true;
+        box.addEventListener('click', (ev) => {
+            const card = ev.target && ev.target.closest ? ev.target.closest('[data-agent-task]') : null;
+            if (card) openAgentTask(card.getAttribute('data-agent-task'));
+        });
+    }
+    try {
+        const response = await fetch('/api/agent/tasks');
+        const data = await response.json();
+        const running = ((data && data.tasks) || []).filter((t) => String(t.status || '').toLowerCase() === 'running');
+        if (!running.length) {
+            box.hidden = true;
+            box.__lastRenderedHtml = '';
+            box.textContent = '';
+            return;
+        }
+        const live = running.filter((t) => t.activity).length;
+        const title = `<div class="queue-agent-title">Agent activity · ${live} running${running.length > live ? ', ' + (running.length - live) + ' stalled' : ''}</div>`;
+        box.hidden = false;
+        _queueRenderIfChanged(box, title + running.map(_qaCard).join(''));
+    } catch (e) {
+        box.hidden = true;
+    }
 }
 
 // Start the live auto-refresh poll for the Queue sub-tab (idempotent). Only

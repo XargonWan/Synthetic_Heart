@@ -819,6 +819,12 @@ window.sendTaskMessage = sendTaskMessage;
 window.continueAgentTask = continueAgentTask;
 window.retryAgentTask = retryAgentTask;
 window.clearFailedAgentTasks = clearFailedAgentTasks;
+// Used by the Queue tab: open the Agent tab on this task.
+window.SynthWebUI = window.SynthWebUI || {};
+window.SynthWebUI.selectAgentTask = function(id){
+  _selectedAgentTaskId = String(id);
+  try{ fetchAgentTasks(); }catch(e){ console.error(e); }
+};
 
 // Expose for loader
 window.SynthWebUI = window.SynthWebUI || {};
