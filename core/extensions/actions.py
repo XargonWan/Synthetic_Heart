@@ -292,6 +292,25 @@ def _prompt_field(field: Mapping[str, Any]) -> dict[str, Any]:
     return shown
 
 
+def _json_schema(fields: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """The JSON schema of an action's fields, as the Core's registry and the engines read it."""
+    properties: dict[str, Any] = {}
+    for name, field in fields.items():
+        shown = _prompt_field(field)
+        entry: dict[str, Any] = {}
+        kind = shown.get("type")
+        if kind and kind != "any":
+            entry["type"] = kind
+        if shown.get("description"):
+            entry["description"] = shown["description"]
+        properties[name] = entry
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": [n for n, f in fields.items() if not f.get("optional")],
+    }
+
+
 class RemoteActionPlugin:
     """A plugin that stands for an extension's actions in the Core's registry."""
 
@@ -330,6 +349,12 @@ class RemoteActionPlugin:
         supported: dict[str, Any] = {
             name: {
                 "description": spec["description"],
+                # The schema as declared, with each field's type and description. A bare list
+                # of field names made the converter type every field ``string``, so an
+                # engine that follows the manifest sent ``"4000"`` for an integer and the
+                # call was refused.
+                "schema": _json_schema(spec["fields"]),
+                "brief": spec["description"],
                 "required_fields": [
                     f for f, d in spec["fields"].items() if not d.get("optional")
                 ],

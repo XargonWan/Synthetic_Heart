@@ -731,3 +731,57 @@ def test_a_file_field_shows_as_a_path_in_the_prompt_and_is_validated_as_text() -
         "payload.path must be a file"
     ]
     assert p.validate_payload("read_pdf", {"path": "/x.pdf"}) == []
+
+
+def test_the_declared_action_schema_keeps_each_fields_type_and_description() -> None:
+    """The registry and an engine that follows the manifest read this schema: a bare list of
+    field names typed every field ``string``, and an integer arrived as ``"4000"``."""
+    specs = clean_specs(
+        {
+            "read": {
+                "description": "Read it.",
+                "fields": {
+                    "path": {"type": "file", "description": "The document."},
+                    "max_chars": {
+                        "type": "integer",
+                        "optional": True,
+                        "description": "Characters in one part.",
+                    },
+                    "anything": {"type": "any", "optional": True},
+                },
+            }
+        },
+        ("read",),
+    )
+    action = RemoteActionPlugin(FakeSession(), specs, "Docs").get_supported_actions()[
+        "read"
+    ]  # type: ignore[arg-type]
+    schema = action["schema"]
+    assert schema["required"] == ["path"]
+    assert schema["properties"]["path"]["type"] == "string"
+    assert "path of a file" in schema["properties"]["path"]["description"]
+    assert schema["properties"]["max_chars"] == {
+        "type": "integer",
+        "description": "Characters in one part.",
+    }
+    assert "type" not in schema["properties"]["anything"]
+    assert action["brief"] == "Read it."
+
+
+def test_the_declared_schema_survives_the_core_converter() -> None:
+    from core.action_schema_converter import normalize_action_schema
+
+    specs = clean_specs(
+        {
+            "r": {
+                "description": "d",
+                "fields": {"n": {"type": "integer", "optional": True}},
+            }
+        },
+        ("r",),
+    )
+    raw = RemoteActionPlugin(FakeSession(), specs, "D").get_supported_actions()["r"]  # type: ignore[arg-type]
+    assert (
+        normalize_action_schema("r", raw)["schema"]["properties"]["n"]["type"]
+        == "integer"
+    )
