@@ -3565,9 +3565,13 @@ class AgentLoopManager:
                 return ""
             voice_prompt: Dict[str, Any] = dict(prompt)
             voice_prompt.pop("agent_mode", None)
+            # Delivery is detached and a flat message is the worse outcome, so give the
+            # persona turn the time one takes on this stack: the engine is shared (the
+            # lease waits for the turns of people first) and the chat prompt is large.
+            # Measured: 45 s timed out on the first real run, a complete turn took ~110 s.
             text = await _call_with_hard_timeout(
                 self._call_engine_direct(voice_prompt, base_engine, native_tools=False),
-                timeout=45.0,
+                timeout=180.0,
             )
             if not isinstance(text, str):
                 return ""
