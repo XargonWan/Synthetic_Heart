@@ -2179,6 +2179,33 @@
       .agent-worked-body .agent-tool { width: 100%; }
       .agent-worked-body .agent-msg.assistant { opacity: 0.85; font-size: 0.88rem; }
 
+      /* Thinking is quiet and muted; what is said to a person is a message. */
+      .agent-think, .agent-note {
+        font-size: 0.84rem; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+        color: var(--text-soft, #b9b9c9); padding: 0.1rem 0 0.1rem 0.7rem;
+        border-left: 2px solid rgba(107, 254, 254, 0.35);
+      }
+      .agent-note { border-left-color: rgba(255, 193, 7, 0.45); opacity: 0.8; font-size: 0.8rem; }
+      .agent-think-label {
+        display: block; font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.08em;
+        font-weight: 600; opacity: 0.7; margin-bottom: 1px;
+      }
+      .agent-msg.assistant.sent {
+        padding: 0.65rem 1rem; border-radius: 16px; border-bottom-left-radius: 6px;
+        background: var(--surface, rgba(24, 24, 36, 0.9)); border: 1px solid var(--border);
+        align-self: flex-start; max-width: 88%;
+      }
+      .agent-msg-to { font-size: 0.7rem; color: var(--text-soft, #b9b9c9); margin-bottom: 2px; }
+
+      .agent-fail {
+        align-self: stretch; border: 1px solid rgba(239, 83, 80, 0.45); border-radius: 12px;
+        background: rgba(239, 83, 80, 0.1); padding: 0.7rem 1rem; font-size: 0.9rem; line-height: 1.5;
+      }
+      .agent-fail-title { color: #ff7b93; font-weight: 700; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 2px; }
+      .agent-fail-detail { margin-top: 0.4rem; font-size: 0.8rem; color: var(--text-soft, #b9b9c9); }
+      .agent-fail-detail summary { cursor: pointer; }
+      .agent-fail-detail pre { white-space: pre-wrap; word-break: break-word; margin: 0.4rem 0 0 0; padding: 0.5rem 0.7rem; background: rgba(12, 12, 20, 0.5); border-radius: 8px; }
+
       /* What it is doing now: a quiet line above the composer, in the column. */
       /* The three-dot "working" indicator and the status colours, also in this tab. */
       .agent-typing { display: inline-flex; align-items: center; gap: 3px; height: 1em; margin-top: 0.3em; }

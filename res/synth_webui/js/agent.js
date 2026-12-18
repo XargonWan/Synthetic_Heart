@@ -198,6 +198,15 @@ function renderTimelineEntry(entry){
     return _bubble('user', txt);
   }
 
+  // The model's own text of a step: its thinking, not a message to anyone.
+  if(role === 'assistant' && typeof raw === 'string'){
+    return `<div class="agent-think"><span class="agent-think-label">Thinking</span>${_escapeHtml(raw)}</div>`;
+  }
+  // A reminder the loop gave the model.
+  if(role === 'system' && typeof raw === 'string'){
+    return `<div class="agent-note"><span class="agent-think-label">Loop</span>${_escapeHtml(raw)}</div>`;
+  }
+
   // Tool result rows (array of {tool, ok, result, error}).
   if(Array.isArray(raw)){
     return raw.map(item=>{
@@ -486,22 +495,47 @@ async function loadAgentTask(id){
     // it stays open while the task runs so the steps can be followed live. A message the
     // person typed stays outside the fold.
     const stepHtml = [];
+    const flush = () => { if(stepHtml.length) parts.push(_workedBlock(stepHtml.splice(0), data, status)); };
     for(const entry of iterationsMeta){
-      const rendered = renderTimelineEntry(entry);
-      if(!rendered) continue;
       if(entry && entry.role === 'user_message'){
-        if(stepHtml.length){ parts.push(_workedBlock(stepHtml.splice(0), data, status)); }
-        parts.push(rendered);
-      }else{
-        stepHtml.push(rendered);
+        flush();
+        const typed = renderTimelineEntry(entry);
+        if(typed) parts.push(typed);
+        continue;
       }
+      const raw = entry ? (entry.result ?? entry.actions_result ?? entry.content) : null;
+      if(Array.isArray(raw)){
+        // One tool call at a time: what the synth wrote to a chat is a message, the rest is work.
+        for(const item of raw){
+          if(_isSentMessage(item)){ flush(); parts.push(_sentMessage(item)); }
+          else{
+            const row = renderTimelineEntry({...entry, result: [item]});
+            if(row) stepHtml.push(row);
+          }
+        }
+        continue;
+      }
+      const rendered = renderTimelineEntry(entry);
+      if(rendered) stepHtml.push(rendered);
     }
-    if(stepHtml.length) parts.push(_workedBlock(stepHtml, data, status));
+    flush();
 
     // Final answer bubble.
     if(finalText){
       parts.push(`<div class="agent-msg assistant">${_escapeHtml(finalText)}</div>`);
     }
+
+    // The total time belongs to the last block only; the earlier ones are just "Steps".
+    let lastWorked = -1;
+    parts.forEach((h, idx) => { if(h.startsWith('<details class="agent-worked"')) lastWorked = idx; });
+    parts.forEach((h, idx) => {
+      if(idx !== lastWorked && h.startsWith('<details class="agent-worked"')){
+        parts[idx] = h.replace(/<summary>(?:Worked|Working)[^<]*<\/summary>/, '<summary>Steps</summary>');
+      }
+    });
+
+    const failure = _failureBlock(data, iterationsMeta, output);
+    if(failure) parts.push(failure);
 
     if(!parts.length){
       parts.push('<div class="agent-empty">No steps captured for this task yet.</div>');
@@ -586,6 +620,52 @@ function _renderLiveStrip(data){
   }
   el.innerHTML = html;
   el.style.display = 'flex';
+}
+
+// What the synth wrote to a chat with the outbound action is a message to a person.
+function _isSentMessage(item){
+  return !!(item && typeof item === 'object' && item.tool === 'send_message'
+    && item.ok && !item.error && item.arguments
+    && typeof item.arguments.text === 'string' && item.arguments.text.trim());
+}
+
+function _sentMessage(item){
+  const args = item.arguments || {};
+  const to = args.interface_path ? `<div class="agent-msg-to">to ${_escapeHtml(String(args.interface_path))}</div>` : '';
+  return `<div class="agent-msg assistant sent">${to}${_escapeHtml(args.text)}</div>`;
+}
+
+// Why a task stopped, in words. The loop records a stop reason; nothing is parsed from text.
+const _STOP_REASON = {
+  timeout: 'The model did not answer within the time limit.',
+  empty_response: 'The model kept returning an empty reply.',
+  engine_error: 'The engine returned an error.',
+  malformed_response: "The model's reply could not be understood.",
+  interrupted_by_restart: 'The task was interrupted: the server restarted while it was running.',
+  delivery_failed: 'The answer could not be delivered to the chat.',
+  max_iterations: 'The task ran out of steps before it finished.',
+  paused_max_iterations: 'The task ran out of steps and was paused.',
+  paused_timeout: 'The task ran out of time and was paused.',
+};
+
+function _failureBlock(data, iterationsMeta, output){
+  const status = String(data.status || '').toLowerCase();
+  const stop = String((output && output.stop_reason) || (data.output && data.output.stop_reason) || '');
+  if(status !== 'failed') return '';
+  const reason = _STOP_REASON[stop] || (stop ? `It stopped with “${stop}”.` : 'The task failed and left no reason.');
+  // The last error the loop recorded says what actually went wrong.
+  let detail = '';
+  for(let i = iterationsMeta.length - 1; i >= 0; i--){
+    const e = iterationsMeta[i];
+    if(e && e.role === 'error'){
+      detail = typeof e.result === 'string' ? e.result : JSON.stringify(e.result, null, 2);
+      break;
+    }
+  }
+  const more = detail
+    ? `<details class="agent-fail-detail"><summary>Details</summary><pre>${_escapeHtml(detail.slice(0, 1500))}</pre></details>` : '';
+  return `<div class="agent-fail"><div class="agent-fail-title">Failed</div>
+    <div>${_escapeHtml(reason)}</div>${more}</div>`;
 }
 
 // "Worked for 2m 27s": how long the task took, with its steps inside.
