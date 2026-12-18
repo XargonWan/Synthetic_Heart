@@ -35,6 +35,19 @@ def test_the_prompt_identity_carries_the_core_paragraph_before_the_profile():
     assert "agency" in text.lower() or "free will" in text.lower()
 
 
+def test_the_prompt_identity_says_the_project_is_the_persona_home_before_the_profile():
+    text = _identity("A tall fox.")
+    assert persona_manager.SYNTH_PROJECT_NOTE in text
+    assert text.index(persona_manager.SYNTH_PROJECT_NOTE) < text.index("A tall fox.")
+    # No link: a constant URL in every prompt invites the model to quote it
+    assert "http" not in persona_manager.SYNTH_PROJECT_NOTE
+
+
+def test_the_project_note_does_not_break_stripping_a_baked_identity():
+    base = persona_manager.SYNTH_IDENTITY_TEMPLATE.format(name="Rekku")
+    assert persona_manager.strip_baked_identity(f"{base}\nA fox.", "Rekku") == "A fox."
+
+
 def test_the_prompt_identity_without_a_profile_is_still_the_core_paragraph():
     assert "You are Rekku, a SyntH" in _identity("")
 
