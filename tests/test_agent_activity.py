@@ -284,3 +284,74 @@ def test_a_closed_circuit_or_no_engine_means_no_wait() -> None:
         assert _engine_circuit_wait("flaky") is None
     finally:
         timeout_breaker._breakers.pop("flaky", None)
+
+
+@pytest.mark.asyncio
+async def test_a_model_that_answers_in_text_twice_is_not_nudged_a_third_time(
+    monkeypatch: Any,
+) -> None:
+    """Run 685 answered the same question over and over, then ran ``uname -a`` to look busy."""
+    from core.agent_core import _agent_loop_manager
+
+    replies = iter(
+        ["The answer is 42.", "The answer is 42, as said.", "never asked for"]
+    )
+    calls: list[int] = []
+
+    async def fake_call(
+        prompt: Any, engine_name: Any, cortex_scope: str = "agent"
+    ) -> str:
+        calls.append(1)
+        return next(replies)
+
+    async def fake_persist(**kwargs: Any) -> int:
+        return 1
+
+    monkeypatch.setattr(_agent_loop_manager, "_call_engine_direct", fake_call)
+    monkeypatch.setattr(_agent_loop_manager, "_persist_agentic_turn", fake_persist)
+    result = await _agent_loop_manager.run_agentic_turn(
+        goal="what is 6 times 7",
+        engine="chatty-engine",
+        max_iterations=30,
+        timeout_seconds=30.0,
+    )
+    assert result["stop_reason"] == "model_done"
+    assert len(calls) == 2  # asked, nudged once, accepted
+    assert "42" in result["final_text"]
+
+
+@pytest.mark.asyncio
+async def test_a_resumed_task_does_not_carry_the_engine_errors_of_the_failed_attempt(
+    monkeypatch: Any,
+) -> None:
+    from core.agent_core import _agent_loop_manager
+
+    seen: list[Any] = []
+
+    async def fake_call(
+        prompt: Any, engine_name: Any, cortex_scope: str = "agent"
+    ) -> str:
+        seen.append(prompt)
+        return "done and dusted"
+
+    async def fake_persist(**kwargs: Any) -> int:
+        fake_persist.observations = kwargs["result"]["observations"]  # type: ignore[attr-defined]
+        return 1
+
+    monkeypatch.setattr(_agent_loop_manager, "_call_engine_direct", fake_call)
+    monkeypatch.setattr(_agent_loop_manager, "_persist_agentic_turn", fake_persist)
+    prior = [
+        {"iteration": 1, "role": "assistant", "content": "first answer"},
+        {"iteration": 2, "role": "error", "content": "empty_model_response (timeout)"},
+        {"iteration": 3, "role": "error", "content": "empty_model_response (timeout)"},
+    ]
+    await _agent_loop_manager.run_agentic_turn(
+        goal="resume me",
+        engine="chatty-engine",
+        max_iterations=5,
+        timeout_seconds=30.0,
+        prior_observations=prior,
+    )
+    kept = fake_persist.observations  # type: ignore[attr-defined]
+    assert not [o for o in kept if o.get("role") == "error"]
+    assert any(o.get("content") == "first answer" for o in kept)

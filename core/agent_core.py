@@ -1646,7 +1646,13 @@ class AgentLoopManager:
                     "agent_task_id": task_id,
                 }
 
-        observations: list[Dict[str, Any]] = list(prior_observations or [])
+        # A resumed task carries what it did, not the engine errors of the attempt that
+        # failed: they say nothing about the goal and only inflate the prompt.
+        observations: list[Dict[str, Any]] = [
+            o
+            for o in (prior_observations or [])
+            if not (isinstance(o, dict) and o.get("role") == "error")
+        ]
         final_text = ""
         stop_reason = "max_iterations"
 
@@ -1822,6 +1828,7 @@ class AgentLoopManager:
             if stop_reason == "timeout":
                 stop_reason = "max_iterations"
 
+        text_only_streak = 0  # consecutive replies with text and no action
         persisted_observations = 0
         lease_credit = [
             0.0
@@ -2656,6 +2663,19 @@ class AgentLoopManager:
                 # the text as an intermediate observation, re-inject a structural
                 # nudge, and continue the loop. The turn only ends via a user
                 # message, ``attempt_completion``, or exhausting iterations.
+                text_only_streak += 1
+                if require_explicit_completion and text_only_streak >= 2:
+                    # Told once to act and it answered in text again: it has nothing more to
+                    # do. Nudging a third time only pushes a model that is done into
+                    # inventing actions (a live run answered the same question over and over
+                    # and then ran ``uname -a``). The latest text is the answer.
+                    observations.append(
+                        {"iteration": i, "role": "assistant", "content": raw_text}
+                    )
+                    final_text = raw_text
+                    stop_reason = "model_done"
+                    break
+
                 if require_explicit_completion and i < max_iterations:
                     observations.append(
                         {"iteration": i, "role": "assistant", "content": raw_text}
@@ -2705,6 +2725,7 @@ class AgentLoopManager:
             # iteration; suppress them on the intermediate working iterations so
             # a single task produces at most one opening and one closing entry.
             prev_iteration_message_only = False
+            text_only_streak = 0
             diary_allowed_this_iteration = i == 1 or i == max_iterations
             iteration_results: list[Dict[str, Any]] = []
             for call in tool_calls:
