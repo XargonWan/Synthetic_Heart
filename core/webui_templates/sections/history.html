@@ -72,14 +72,17 @@
           <input type="text" id="history-turns-search" placeholder="Search queue and turns..." class="search-input" />
           <select id="history-queue-priority" class="filter-select" title="Queue priority">
             <option value="">All Priorities</option>
-            <option value="11">Emergency</option>
-            <option value="10">Urgent</option>
-            <option value="9">Reflection</option>
+            <option value="12">Emergency</option>
+            <option value="11">Urgent</option>
+            <option value="10">Reflection</option>
+            <option value="9">Call</option>
             <option value="8">High</option>
             <option value="7">Trainer</option>
-            <option value="6">General</option>
+            <option value="6">Elevated</option>
+            <option value="5">General</option>
             <option value="4">Ambient</option>
             <option value="3">Low</option>
+            <option value="2">Background</option>
           </select>
           <select id="history-turns-status" class="filter-select" title="Past turns status">
             <option value="">All turns</option>
@@ -887,8 +890,8 @@
         border: 1px solid var(--border);
         border-left: 4px solid var(--accent);
         border-radius: 12px;
-        padding: 1.25rem 1.5rem;
-        margin-bottom: 1.25rem;
+        padding: 0.9rem 1.5rem;
+        margin-bottom: 0.75rem;
       }
 
       .vessel-session-header {
@@ -896,10 +899,27 @@
         align-items: center;
         justify-content: space-between;
         gap: 0.75rem;
+        cursor: pointer;
+        list-style: none;
+        user-select: none;
+      }
+
+      .vessel-session-header::-webkit-details-marker { display: none; }
+
+      .vessel-session[open] > .vessel-session-header {
         border-bottom: 1px solid var(--border);
         padding-bottom: 0.75rem;
         margin-bottom: 0.75rem;
       }
+
+      .vessel-session-chevron {
+        display: inline-block;
+        width: 1em;
+        color: var(--text-soft);
+        transition: transform 0.15s ease;
+      }
+
+      .vessel-session[open] > .vessel-session-header .vessel-session-chevron { transform: rotate(90deg); }
 
       .vessel-session-title {
         display: flex;
@@ -1031,7 +1051,8 @@
       }
 
       .queue-priority-badge.prio-ambient,
-      .queue-priority-badge.prio-low {
+      .queue-priority-badge.prio-low,
+      .queue-priority-badge.prio-background {
         background: #6c757d;
       }
 

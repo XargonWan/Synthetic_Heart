@@ -125,6 +125,9 @@ class TestCardsScript:
         )
         assert drawn["liveClass"] == "tc-card tc-processing"
 
+    def test_the_card_head_shows_the_queue_priority(self, drawn: dict) -> None:
+        assert drawn["prioText"] == "General"
+
     def test_a_card_is_collapsed_until_clicked_and_stays_open_after_a_redraw(
         self, drawn: dict
     ) -> None:

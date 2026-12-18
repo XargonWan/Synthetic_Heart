@@ -59,6 +59,7 @@ const out = {};
 
 const card = T.renderCard(done);
 out.pillText = card.find((n) => n.className === 'tc-pill')[0].textContent;
+out.prioText = card.find((n) => n.className === 'tc-prio prio-general')[0].textContent;
 out.rootClass = card.className;
 out.preview = card.find((n) => n.className === 'tc-preview')[0].textContent;
 out.sectionTitles = card.find((n) => n.className === 'tc-section-title').map((n) => n.textContent);

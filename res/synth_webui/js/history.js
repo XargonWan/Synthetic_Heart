@@ -1155,7 +1155,10 @@ async function loadHistoryVessel() {
                 });
             }
             if (Array.isArray(data.sessions) && data.sessions.length > 0) {
-                content.innerHTML = data.sessions.map(session => renderVesselSession(session)).join('');
+                // Only the most recent session starts open; the earlier ones are folded.
+                const stamp = (s) => { const t = Date.parse(s && (s.last_at || s.started_at)); return Number.isFinite(t) ? t : -Infinity; };
+                const latest = data.sessions.reduce((best, s) => (stamp(s) > stamp(best) ? s : best), data.sessions[0]);
+                content.innerHTML = data.sessions.map(session => renderVesselSession(session, session === latest)).join('');
                 content.classList.add('history-populated');
                 try { content.scrollTop = 0; content.tabIndex = -1; setTimeout(() => { try { content.focus(); } catch (e) {} }, 50); } catch (e) {}
                 renderPagination('vessel', data.page, data.total_pages, data.total_count);
@@ -1316,7 +1319,7 @@ function _qaCard(task) {
     return `<button type="button" class="queue-agent-card${stalled ? ' stalled' : ''}" data-agent-task="${_qaEscape(task.id)}" title="Open this task in the Agent tab">
         ${dots}
         <span class="qa-body">
-            <span class="qa-head"><span class="qa-name">#${_qaEscape(task.id)} ${_qaEscape(task.name || 'Agent task')}</span><span class="qa-badge ${_qaEscape(phase)}">${_qaEscape(label)}</span></span>
+            <span class="qa-head"><span class="qa-name">#${_qaEscape(task.id)} ${_qaEscape(task.name || 'Agent task')}</span><span class="qa-badge ${_qaEscape(phase)}">${_qaEscape(label)}</span><span class="queue-priority-badge prio-background" title="Agent work is served after people's messages">Background</span></span>
             <span class="qa-meta" style="display:block">${origin ? _qaEscape(origin) + ' · ' : ''}${_qaEscape(meta)}</span>
             ${detail}
         </span>
@@ -1484,7 +1487,7 @@ function scopeIconUrl(scope) {
 // Render ONE embodiment session (login -> logout) as a single block containing
 // every activity of that session, so we never produce an infinite list of
 // one-event-per-block cards.
-function renderVesselSession(session) {
+function renderVesselSession(session, open) {
     const environment = String(session.environment || 'unknown');
     const envLabel = escapeHtml(environment.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()));
     const startTs = formatTimestamp(session.started_at);
@@ -1514,19 +1517,20 @@ function renderVesselSession(session) {
         : '<div class="vessel-activity-empty">No activity recorded for this session.</div>';
 
     return `
-        <div class="vessel-session">
-            <div class="vessel-session-header">
+        <details class="vessel-session"${open ? ' open' : ''}>
+            <summary class="vessel-session-header">
                 <div class="vessel-session-title">
+                    <span class="vessel-session-chevron" aria-hidden="true">▸</span>
                     ${iconHtml}
                     <span>${iconUrl ? '' : '🌀 '}${envLabel}</span>
                     <span class="history-entry-type">${activities.length} ${activities.length === 1 ? 'activity' : 'activities'}</span>
                 </div>
                 <span class="vessel-session-time">${timeRange}</span>
-            </div>
+            </summary>
             <div class="vessel-session-activities">
                 ${activitiesHtml}
             </div>
-        </div>
+        </details>
     `;
 }
 

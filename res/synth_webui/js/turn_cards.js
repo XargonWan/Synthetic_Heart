@@ -69,6 +69,10 @@
         .tc-processing .tc-pill { animation: tc-pulse 1.4s ease-in-out infinite; }
         @keyframes tc-pulse { 50% { opacity: .55; } }
         .tc-kind { padding: 1px 8px; border-radius: 8px; font-size: .72rem; border: 1px solid var(--border, rgba(255,255,255,.18)); color: var(--text-soft, #b9badc); }
+        .tc-prio { padding: 1px 8px; border-radius: 999px; font-size: .7rem; font-weight: 600; color: #fff; background: var(--accent, #4a90d9); white-space: nowrap; }
+        .tc-prio.prio-emergency, .tc-prio.prio-urgent { background: #d9534f; }
+        .tc-prio.prio-reflection, .tc-prio.prio-call, .tc-prio.prio-high { background: #e0883a; }
+        .tc-prio.prio-ambient, .tc-prio.prio-low, .tc-prio.prio-background { background: #6c757d; }
         .tc-source { font-size: .85rem; color: var(--text-soft, #b9badc); }
         .tc-preview { flex: 1 1 260px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text, #f5f5ff); }
         .tc-stats { display: flex; gap: 10px; font-size: .78rem; color: var(--text-soft, #b9badc); white-space: nowrap; }
@@ -248,6 +252,12 @@
         head.appendChild(el('span', 'tc-chevron', '▸'));
         head.appendChild(el('span', 'tc-pill', STATUS_LABELS[card.status] || card.status));
         head.appendChild(el('span', 'tc-kind', (card.kind || 'chat').replace(/_/g, ' ')));
+        if (card.priority_label) {
+            const band = String(card.priority_label).toLowerCase().replace(/[^a-z]/g, '');
+            const prio = el('span', 'tc-prio' + (band ? ' prio-' + band : ''), card.priority_label);
+            prio.title = 'Queue priority';
+            head.appendChild(prio);
+        }
         const source = [card.interface_path || card.interface, card.chat_name].filter(Boolean).join(' · ');
         if (source) head.appendChild(el('span', 'tc-source', source));
         const text = card.trigger && (card.trigger.text || card.trigger.description) || '';
