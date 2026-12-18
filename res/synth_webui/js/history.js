@@ -1265,11 +1265,15 @@ async function loadHistoryQueue(silent) {
         content.__lastRenderedHtml = null;
     }
     historyState.queue.inFlight = true;
+    let queueSig = null;
     const params = new URLSearchParams({ search: historyState.queue.search || '', priority: historyState.queue.priority || '' });
     try {
         const response = await fetch(`/api/history/queue?${params}`);
         const data = await response.json();
         historyState.queue.loaded = true;
+        // What is being worked on now: when it changes, a turn started or moved on.
+        queueSig = ((data && data.items) || []).filter((it) => it && it.status === 'processing')
+            .map((it) => `${it.enqueued_at}:${it.interface_path}`).join(',');
         const html = _queueBuildHtml(data);
         const populated = !!(data && data.success && _queueWaiting(data).length > 0);
         _queueRenderIfChanged(content, html);
@@ -1283,7 +1287,19 @@ async function loadHistoryQueue(silent) {
     }
     // The turns running now, as cards that fill in step by step.
     if (window.SynthTurnCards) {
-        window.SynthTurnCards.loadLive(document.getElementById('history-queue-live'));
+        const liveSig = await window.SynthTurnCards.loadLive(document.getElementById('history-queue-live'));
+        // A turn that started or finished since the last poll: past turns are reloaded so
+        // a turn that leaves the queue shows up there without a manual refresh. Once more
+        // shortly after, in case the finished card was not stored yet.
+        if (liveSig !== null && queueSig !== null) {
+            const sig = `${liveSig}|${queueSig}`;
+            const previous = historyState.queue.turnsSig;
+            historyState.queue.turnsSig = sig;
+            if (previous !== undefined && previous !== sig) {
+                loadHistoryTurns();
+                setTimeout(() => { if (historyState.currentSubTab === 'turns') loadHistoryTurns(); }, 1500);
+            }
+        }
     }
     // The agent tasks running now; a card opens the task in the Agent tab.
     loadQueueAgentActivity();

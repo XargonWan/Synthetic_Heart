@@ -299,8 +299,10 @@
         container.appendChild(list);
     }
 
+    // Draws the running turns and returns their ids (joined), so a caller can tell when a
+    // turn started or finished.
     async function loadLive(container) {
-        if (!container) return;
+        if (!container) return '';
         try {
             const response = await fetch('/api/turns/live');
             const data = await response.json();
@@ -319,7 +321,8 @@
                 container.querySelectorAll('.tc-json').forEach((n, i) => { if (blocks[i]) n.scrollTop = blocks[i]; });
                 if (panel) panel.scrollTop = panelTop;
             }
-        } catch (e) { container.hidden = true; }
+            return cards.map((c) => c.id).join(',');
+        } catch (e) { container.hidden = true; return null; }
     }
 
     async function loadFinished(container, state) {
