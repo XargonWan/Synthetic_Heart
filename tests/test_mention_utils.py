@@ -206,3 +206,23 @@ async def test_attention_window_never_applies_to_bot_sender(monkeypatch):
     bot = DummyBot()
     directed, reason = await is_message_for_bot(msg, bot)
     assert directed is False
+
+
+@pytest.mark.asyncio
+async def test_reply_to_extension_bot_matches_id_via_get_me():
+    """An extension proxy only has get_me(); its id is a string."""
+
+    class ProxyBot:
+        async def get_me(self):
+            return SimpleNamespace(id="9042343181", username=None)
+
+    reply_msg = DummyMessage(
+        text="original", from_user=DummyUser(username="Rekku", id="9042343181")
+    )
+    msg = DummyMessage(
+        text="sisi è a posto",
+        reply_to_message=reply_msg,
+        chat=DummyChat(type="group"),
+    )
+    directed, reason = await is_message_for_bot(msg, ProxyBot(), human_count=None)
+    assert directed is True and reason is None

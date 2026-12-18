@@ -331,7 +331,21 @@ async def is_message_for_bot(
             except Exception:
                 bot_id = None
 
-            if reply_id and bot_id and reply_id == bot_id:
+            # Extension interfaces expose their own account only through
+            # ``get_me()`` (no ``id``/``user`` attribute on the proxy).
+            if bot_id is None and hasattr(bot, "get_me"):
+                try:
+                    me = await bot.get_me()
+                    bot_id = getattr(me, "id", None)
+                except Exception:
+                    bot_id = None
+
+            # Ids may be ints (native bots) or strings (extension interfaces).
+            if (
+                reply_id is not None
+                and bot_id is not None
+                and str(reply_id) == str(bot_id)
+            ):
                 log_debug("[mention] match_reason=reply_id")
                 log_debug(
                     "[mention] ✅ Reply to bot message (ID match) - PRIORITY 2 - message is for bot"

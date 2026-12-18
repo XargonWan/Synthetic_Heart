@@ -456,7 +456,11 @@ async def should_respond_to_peer(
         if reply_to is not None:
             reply_from = getattr(reply_to, "from_user", None)
             reply_sender_id = getattr(reply_from, "id", None)
-            if bot_id is not None and reply_sender_id == bot_id:
+            if (
+                bot_id is not None
+                and reply_sender_id is not None
+                and str(reply_sender_id) == str(bot_id)
+            ):
                 log_debug(
                     "[peer_policy] mention_only: peer message is a reply to this bot → suppressing (chain break)"
                 )
