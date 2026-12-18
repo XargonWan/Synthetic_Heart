@@ -425,6 +425,7 @@ async def _migrate_goals_table() -> None:
         async with conn.cursor() as cur:
             has_legacy = await _table_exists(cur, "minecraft_goals", db_type)
             has_goals = await _table_exists(cur, "goals", db_type)
+            renamed = False
 
             # Rename only when the legacy table exists and the new one does not.
             if has_legacy and not has_goals:
@@ -439,6 +440,7 @@ async def _migrate_goals_table() -> None:
                         )
                     log_info("[migrations] Renamed `minecraft_goals` -> `goals`")
                     has_goals = True
+                    renamed = True
                 except Exception as exc:
                     log_error(
                         f"[migrations] Failed to rename `minecraft_goals`: {exc}",
@@ -468,8 +470,11 @@ async def _migrate_goals_table() -> None:
                         f"[migrations] goals column add skipped ({col_ddl}): {col_exc}"
                     )
 
-            # Backfill scope columns for rows that migrated from the Minecraft
-            # adapter. Only touches rows still on the default scope tuple.
+            # Backfill scope columns ONLY for rows that just migrated from the
+            # Minecraft adapter. Running it on every boot relabelled every
+            # personal goal (the neutral none/none/none scope) as Minecraft.
+            if not renamed:
+                return
             if not await _column_exists(cur, "goals", "scope", db_type):
                 return
             try:
