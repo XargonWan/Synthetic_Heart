@@ -221,3 +221,66 @@ async def test_clearing_failed_tasks_deletes_only_failed_ones(monkeypatch: Any) 
     response = await WebUI.clear_failed_agent_tasks(object())  # type: ignore[arg-type]
     assert _json.loads(response.body) == {"status": "cleared", "deleted": 4}
     assert statements == ["DELETE FROM agent_tasks WHERE status='failed'"]
+
+
+@pytest.mark.asyncio
+async def test_a_loop_pauses_instead_of_failing_when_the_engine_circuit_is_open(
+    monkeypatch: Any,
+) -> None:
+    """Run 685 burnt 30 steps in milliseconds against an open circuit and ended failed."""
+    from core.agent_core import _agent_loop_manager
+    from core.external_endpoints import timeout_breaker
+
+    breaker = timeout_breaker.get_breaker("dead-engine")
+    breaker.record_timeout()
+    breaker.record_timeout()
+    assert breaker.is_open and breaker.retry_in() > 0
+
+    calls: list[str] = []
+
+    async def fake_call(
+        prompt: Any, engine_name: Any, cortex_scope: str = "agent"
+    ) -> str:
+        calls.append(str(engine_name))
+        return ""
+
+    async def fake_persist(**kwargs: Any) -> int:
+        fake_persist.seen = kwargs  # type: ignore[attr-defined]
+        return 1
+
+    monkeypatch.setattr(_agent_loop_manager, "_call_engine_direct", fake_call)
+    monkeypatch.setattr(_agent_loop_manager, "_persist_agentic_turn", fake_persist)
+    try:
+        result = await _agent_loop_manager.run_agentic_turn(
+            goal="read a long document",
+            engine="dead-engine",
+            max_iterations=30,
+            timeout_seconds=30.0,
+        )
+    finally:
+        timeout_breaker._breakers.pop("dead-engine", None)
+
+    assert result["stop_reason"] == "paused_engine_unresponsive"
+    assert calls == []  # the dead engine was not asked once
+    assert any(
+        o.get("role") == "error" and "engine_unresponsive" in str(o.get("content"))
+        for o in result["observations"]
+    )
+
+
+def test_a_closed_circuit_or_no_engine_means_no_wait() -> None:
+    from core.agent_core import _engine_circuit_wait
+    from core.external_endpoints import timeout_breaker
+
+    assert _engine_circuit_wait(None) is None
+    assert _engine_circuit_wait("never-seen-engine") is None
+    breaker = timeout_breaker.get_breaker("flaky")
+    breaker.record_timeout()  # one timeout is below the threshold
+    try:
+        assert _engine_circuit_wait("flaky") is None
+        breaker.record_timeout()
+        assert _engine_circuit_wait("flaky") is not None
+        breaker.record_success()
+        assert _engine_circuit_wait("flaky") is None
+    finally:
+        timeout_breaker._breakers.pop("flaky", None)

@@ -500,6 +500,28 @@ def _build_openai_tool_manifests() -> list[dict[str, Any]]:
     return manifests
 
 
+def _engine_circuit_wait(engine: str | None) -> float | None:
+    """Seconds until a probe of ``engine`` is allowed, or ``None`` when its circuit is closed.
+
+    The endpoint bridge opens a circuit after consecutive timeouts and refuses calls until a
+    probe window (``core/external_endpoints/timeout_breaker.py``). While it is open every
+    call fails at once, so a loop that keeps iterating burns its whole step budget in
+    milliseconds and ends ``failed`` over an outage that is already over a few minutes
+    later. Read structurally from the breaker, never from error text.
+    """
+    if not engine:
+        return None
+    try:
+        from core.external_endpoints import timeout_breaker
+
+        breaker = timeout_breaker.get_breaker(str(engine))
+        if breaker.is_open and breaker.retry_in() > 0:
+            return float(breaker.retry_in())
+    except Exception:
+        return None
+    return None
+
+
 def _brief_args(args: Any) -> str:
     """The arguments of a tool call in one short line, for the activity shown in the panel."""
     if not isinstance(args, dict) or not args:
@@ -1302,7 +1324,11 @@ class AgentLoopManager:
                 "delivery_failed",
             }:
                 status = "failed"
-            elif stop_reason in ("paused_max_iterations", "paused_timeout"):
+            elif stop_reason in (
+                "paused_max_iterations",
+                "paused_timeout",
+                "paused_engine_unresponsive",
+            ):
                 # Iteration or TIME budget exhausted without an explicit
                 # completion: the goal is not finished. Park the task as
                 # ``pending`` so the user can grant more iterations via
@@ -1806,6 +1832,28 @@ class AgentLoopManager:
             elapsed = time.monotonic() - start
             if elapsed > timeout_seconds:
                 stop_reason = "timeout"
+                break
+
+            circuit_wait = _engine_circuit_wait(engine)
+            if circuit_wait is not None:
+                # The engine has stopped answering. Park the task, resumable with
+                # "Continue", instead of failing it by spinning through the steps.
+                observations.append(
+                    {
+                        "iteration": i,
+                        "role": "error",
+                        "content": (
+                            f"engine_unresponsive: '{engine}' timed out repeatedly and is not "
+                            f"being called for now (next probe in {circuit_wait:.0f}s). The "
+                            "task is paused: continue it once the engine answers again."
+                        ),
+                    }
+                )
+                log_warning(
+                    f"[agent_core] Pausing agent turn at iteration {i}: engine '{engine}' "
+                    f"is unresponsive (circuit open, probe in {circuit_wait:.0f}s)"
+                )
+                stop_reason = "paused_engine_unresponsive"
                 break
 
             remaining_budget = max(1.0, timeout_seconds - elapsed)

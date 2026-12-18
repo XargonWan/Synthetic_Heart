@@ -646,6 +646,7 @@ const _STOP_REASON = {
   max_iterations: 'The task ran out of steps before it finished.',
   paused_max_iterations: 'The task ran out of steps and was paused.',
   paused_timeout: 'The task ran out of time and was paused.',
+  paused_engine_unresponsive: 'The engine stopped answering, so the task was paused. Continue it once the engine is back.',
 };
 
 function _failureBlock(data, iterationsMeta, output){
