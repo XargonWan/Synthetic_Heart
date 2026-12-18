@@ -1810,9 +1810,7 @@ function renderChatMessage(msg) {
         <div class="chat-message">
             <div class="chat-sender">${escapeHtml(msg.sender_name || 'Unknown')}</div>
             <div class="chat-body">
-                ${replyQuoteHtml}<div class="chat-text${longClass}" title="${safeMessage}">
-                ${safeMessage}
-            </div>
+                ${replyQuoteHtml}<div class="chat-text${longClass}" title="${safeMessage}">${safeMessage}</div>
             </div>
             <div class="chat-time">${timestamp}</div>
         </div>

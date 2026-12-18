@@ -1379,8 +1379,8 @@
 
       .chat-message {
         display: flex;
-        gap: 0.5rem;
-        padding: 0.25rem 0.5rem;
+        gap: 0.6rem;
+        padding: 0.2rem 0.5rem;
         border-bottom: 1px solid var(--border);
         align-items: flex-start;
       }
@@ -1392,16 +1392,21 @@
       .chat-sender {
         font-weight: 600;
         color: var(--accent);
-        min-width: 100px;
+        flex: 0 0 8.5rem;
+        font-size: 0.88rem;
+        line-height: 1.35;
         padding: 0 0.25rem;
-        padding-top: 0.15rem;
+        padding-top: 0.1rem;
+        overflow-wrap: anywhere;
       }
 
       .chat-body {
         flex: 1;
         display: flex;
         flex-direction: column;
-        gap: 0.2rem;
+        gap: 0.1rem;
+        min-width: 0;
+        text-align: left;
       }
 
       .chat-reply-quote {
@@ -1409,11 +1414,11 @@
         border-left: 2px solid var(--accent);
         border-radius: 3px;
         padding: 0.15rem 0.5rem;
-        font-size: 0.8em;
+        font-size: 0.78em;
         opacity: 0.75;
         overflow: hidden;
         display: -webkit-box;
-        -webkit-line-clamp: 2;
+        -webkit-line-clamp: 1;
         -webkit-box-orient: vertical;
       }
 
@@ -1429,24 +1434,25 @@
 
       .chat-text {
         flex: 1;
-        line-height: 1.5;
+        line-height: 1.35;
+        font-size: 0.92rem;
         white-space: pre-wrap;
         word-break: break-word;
+        text-align: left;
         /* No visual box for short messages - keep layout clean */
         padding: 0;
         border-radius: 0;
         border: none;
         background: transparent;
-        display: inline-block;
-        vertical-align: middle;
+        display: block;
       }
 
       .chat-text--limited {
         /* Limit visible height to ~5 lines and allow internal scrolling */
-        max-height: calc(1.5em * 5);
+        max-height: calc(1.35em * 5);
         overflow-y: auto;
         overflow-x: hidden;
-        padding: 0.45rem 0.5rem;
+        padding: 0.25rem 0.5rem;
         border-radius: 6px;
         border: 1px solid transparent;
         background: rgba(255, 255, 255, 0.03);
@@ -1473,9 +1479,11 @@
       }
 
       .chat-time {
-        font-size: 0.75rem;
+        font-size: 0.72rem;
+        line-height: 1.6;
         color: var(--text-soft);
-        min-width: 80px;
+        flex: 0 0 auto;
+        white-space: nowrap;
         text-align: right;
       }
 
