@@ -3144,7 +3144,7 @@ async def build_prompt_request(
 
     _source_dict: dict = {
         "interface_path": _shown_path,
-        "message_id": message.message_id,
+        "message_id": getattr(message, "message_id", None),
         "username": get_user_display_name(getattr(message, "from_user", None)),
         "usertag": get_user_usertag(getattr(message, "from_user", None)),
         "interface": interface_name,

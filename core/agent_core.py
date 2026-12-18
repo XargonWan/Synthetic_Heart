@@ -3520,11 +3520,23 @@ class AgentLoopManager:
                 "failures); change only the voice, and keep it about as "
                 "short as the original. Reply ONLY with the message text."
             )
+            # The same shape the queue gives a merged message: the prompt builder reads
+            # these off every message, and a missing one (``message_id``, then ``date``)
+            # made the whole voiceover fail silently, so the flat agent text went to
+            # the chat as it was. Taken from the original message when there is one.
+            from datetime import datetime, timezone
+
             synth_message = SimpleNamespace(
                 interface_path=interface_path,
                 text=instruction,
                 sender_id=getattr(message, "sender_id", None),
                 chat_id=getattr(message, "chat_id", None),
+                message_id=None,
+                from_user=getattr(message, "from_user", None),
+                date=getattr(message, "date", None) or datetime.now(timezone.utc),
+                thread_id=getattr(message, "thread_id", None),
+                chat=getattr(message, "chat", None),
+                reply_to_message=None,
                 is_from_self=False,
             )
             prompt = await build_prompt_request(
@@ -3593,7 +3605,11 @@ class AgentLoopManager:
                 return ""
             return text
         except Exception as exc:
-            log_debug(f"[agent_core] persona_voiceover failed: {exc}")
+            # A warning, not a debug line: a broken voiceover is silent to the user (the flat
+            # agent text is delivered instead) and went unseen for exactly that reason.
+            log_warning(
+                f"[agent_core] persona_voiceover failed, sending the agent text: {exc!r}"
+            )
             return ""
 
     async def _compose_pause_message(

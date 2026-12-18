@@ -355,3 +355,32 @@ async def test_a_resumed_task_does_not_carry_the_engine_errors_of_the_failed_att
     kept = fake_persist.observations  # type: ignore[attr-defined]
     assert not [o for o in kept if o.get("role") == "error"]
     assert any(o.get("content") == "first answer" for o in kept)
+
+
+@pytest.mark.asyncio
+async def test_the_persona_voiceover_builds_its_prompt_from_a_synthetic_message(
+    monkeypatch: Any,
+) -> None:
+    """The real prompt builder rejected the bare message (no ``message_id``, then no ``date``)
+    and the flat agent text went to the chat. The existing voiceover tests replaced the
+    builder, so they never saw it."""
+    import core.config as config
+    from core.agent_core import AgentLoopManager
+
+    async def engine(*args: Any, **kwargs: Any) -> str:
+        return "fake-engine"
+
+    async def reply(
+        self: Any, prompt: Any, name: Any, scope: str = "agent", **kw: Any
+    ) -> str:
+        return "Ehi Jay, non riesco ad aprire quel file."
+
+    monkeypatch.setattr(config, "get_active_cortex_engine", engine)
+    monkeypatch.setattr(AgentLoopManager, "_call_engine_direct", reply)
+    voiced = await AgentLoopManager().persona_voiceover(
+        "I don't have access to your machine.",
+        goal="Adesso?",
+        context={"interface_path": "telegram/31321637"},
+        message=None,
+    )
+    assert voiced == "Ehi Jay, non riesco ad aprire quel file."
