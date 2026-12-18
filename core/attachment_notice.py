@@ -112,6 +112,11 @@ def received_note(items: list[dict[str, Any]]) -> str:
     is, or the synth never learns it came with the message and answers as if there was
     none. The Core names no action: the model picks one of those it was given that can open
     a file, and passes the path.
+
+    This note is the **fallback**, not the intended way to read a file. A plugin that reads
+    a kind of file should not be reached by editing this text or by naming it here: see
+    ``docs/plugin_platform/media_intake_design.rst`` (the Core calls the action the plugin
+    declared for that MIME type, before the turn; this note is used when none did).
     """
     lines = []
     for item in items:

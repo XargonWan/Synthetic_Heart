@@ -22,6 +22,28 @@ Escalation order
    responsible for providing a sensible placeholder text so the LLM receives
    at minimum a context hint (e.g. ``"[User sent a media message]"``).
 
+Files that no engine reads (documents, spreadsheets, archives, other formats)
+----------------------------------------------------------------------------
+Do **not** add a branch for them here, and do not import or name the plugin that
+reads them: that reader is an *extension*, it may be absent, and the Core must
+keep working without it.  How such a file gets read is decided by who has to decide
+that an action is needed (design: ``docs/plugin_platform/media_intake_design.rst``):
+
+* the **Core** decides, from the file's MIME type alone: an extension declares in
+  its manifest that it turns that type into text (``[[provides.intake]]``, *not
+  implemented yet*) and the Core calls its action before the turn, the way Iris
+  describes an image.  Never decide from the words of the message;
+* the **model** decides, in chat: the action declares a ``scope`` that the chat
+  catalog carries and typed, described fields (a plugin that mixes two songs is
+  this case: it needs the person's intent, not a file type);
+* the **agent** decides, with a loop: several dependent steps, or no extension
+  for the file.  This is also what happens today, through
+  ``core/attachment_notice.py`` and ``agent_needed``, and it is the fallback of
+  the other two.
+
+An agent adding a plugin that handles files should follow that document rather
+than adding a special case to this module or to ``core/plugin_instance.py``.
+
 Usage
 -----
 ::
