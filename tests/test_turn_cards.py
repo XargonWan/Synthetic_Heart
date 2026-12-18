@@ -610,3 +610,20 @@ class TestApi:
         )
         assert card.sections["memories"].data["recalled"] == [{"id": 1}]
         assert card.sections["emotions"].data["emotion"] == "joy"
+
+
+def test_a_detached_card_is_ended_by_its_own_turn_not_by_the_consumer() -> None:
+    """A background beat's card used to close at dispatch, before the model was asked."""
+    card = tc.begin(kind="chat", interface="grillo")
+    assert tc.detach() is card
+    tc.finish()  # the consumer's finally: nothing left to close
+    assert card.status == tc.PROCESSING
+
+    tc.finish_card(card)
+    assert card.status == tc.FAILED  # no reply arrived
+
+    card2 = tc.begin(kind="chat", interface="grillo")
+    detached = tc.detach()
+    detached.attempt('{"actions": []}', valid=True)
+    tc.finish_card(detached)
+    assert card2.status == tc.PROCESSED

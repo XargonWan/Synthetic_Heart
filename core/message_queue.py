@@ -2742,6 +2742,15 @@ async def _consumer_loop() -> None:
 
                             processing_task.add_done_callback(_bg_done_cb)
 
+                            # The consumer moves on at once; the card ends with the task.
+                            _bg_card = turn_cards.detach()
+                            processing_task.add_done_callback(
+                                lambda t, _card=_bg_card: turn_cards.finish_card(
+                                    _card,
+                                    failed=t.cancelled() or t.exception() is not None,
+                                )
+                            )
+
                             # Continue to next queued item without waiting
                             continue
 
@@ -2904,10 +2913,14 @@ async def _consumer_loop() -> None:
                                             processing_task.result()
                                         )
                                     except Exception as exc:
-                                        _note_turn_failed(f"{type(exc).__name__}: {exc}")
+                                        _note_turn_failed(
+                                            f"{type(exc).__name__}: {exc}"
+                                        )
                                         response_future.set_exception(exc)
                                 elif timed_out:
-                                    _note_turn_failed("the turn took too long and was stopped")
+                                    _note_turn_failed(
+                                        "the turn took too long and was stopped"
+                                    )
                                     response_future.set_exception(
                                         asyncio.TimeoutError(
                                             f"Message processing timed out after {timeout_seconds}s"

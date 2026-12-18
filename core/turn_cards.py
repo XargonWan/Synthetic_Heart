@@ -569,6 +569,32 @@ def finish(failed: bool = False, error: str | None = None) -> None:
         log_debug(f"[turn_cards] finish skipped: {exc}")
 
 
+def detach() -> TurnCard | None:
+    """Take the current card away from the consumer, which will not wait for the turn.
+
+    A background turn (a Grillo beat) runs in a task the consumer does not await, so the
+    consumer's own ``finish`` would close its card before the model was ever asked and
+    show every beat as failed. The caller ends the card later with ``finish_card``.
+    """
+    card = _current.get()
+    if card is not None:
+        _current.set(None)
+    return card
+
+
+def finish_card(
+    card: TurnCard | None, failed: bool = False, error: str | None = None
+) -> None:
+    """End a card taken with ``detach``, once its turn is really over."""
+    if card is None:
+        return
+    token = _current.set(card)
+    try:
+        finish(failed=failed, error=error)
+    finally:
+        _current.reset(token)
+
+
 async def _save(data: dict[str, Any]) -> None:
     try:
         await _store.save(data)
