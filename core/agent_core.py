@@ -3514,11 +3514,13 @@ class AgentLoopManager:
                 + " — it does the mechanical work, you do the talking. It "
                 "produced this result to report to the user:\n\n"
                 f"{final_text.strip()}\n\n"
-                "Deliver this result to the user now, in YOUR own voice — "
-                "same language and tone as this conversation. Keep every "
-                "fact and outcome intact (paths, names, numbers, successes, "
-                "failures); change only the voice, and keep it about as "
-                "short as the original. Reply ONLY with the message text."
+                "Deliver this result to the user now, in YOUR own voice, as you would "
+                "say it in this very conversation: same language, same tone, in the "
+                "first person, as if you did the work yourself. Keep the facts and "
+                "outcomes true (numbers, successes, failures) but do not recite file "
+                "paths, tool names or internal steps unless the person needs them, and "
+                "do not write a report: it can be shorter and more natural than the "
+                "original. Reply ONLY with the message text."
             )
             # The same shape the queue gives a merged message: the prompt builder reads
             # these off every message, and a missing one (``message_id``, then ``date``)
@@ -3544,8 +3546,14 @@ class AgentLoopManager:
                 {"interface_path": interface_path} if interface_path else {},
                 interface_name,
             )
-            payload = (prompt.get("input") or {}).get("payload") or {}
-            persona_system = str(payload.get("system") or "")
+            # The prompt an ordinary chat reply on this interface would get, as it is: the
+            # persona sits in ``instructions`` and the conversation, memories and emotions
+            # in ``context``. (The first version read ``input.payload.system``, a key the
+            # chat prompt does not have, and sent the model an empty persona and no
+            # conversation: the result was polite, neutral and not the person talking.)
+            # Not ``agent_mode``: that would render the agent's own message pair.
+            if not isinstance(prompt, dict) or not prompt.get("instructions"):
+                return ""
 
             # Route through the Base Cortex (the persona chat engine), prose
             # only — no thinking, no native tools. Same bounded/detachable
@@ -3555,26 +3563,11 @@ class AgentLoopManager:
             base_engine = await get_active_cortex_engine()
             if not base_engine:
                 return ""
-            voice_prompt: Dict[str, Any] = {
-                "input": {
-                    "payload": {
-                        "text": instruction,
-                        "system": persona_system,
-                    }
-                },
-                "system_message": {
-                    "type": "agent_turn",
-                    "engine": base_engine,
-                    "goal": goal,
-                },
-                "agent_mode": True,
-                "observation_history": [],
-            }
-            if context:
-                voice_prompt["context"] = context
+            voice_prompt: Dict[str, Any] = dict(prompt)
+            voice_prompt.pop("agent_mode", None)
             text = await _call_with_hard_timeout(
                 self._call_engine_direct(voice_prompt, base_engine, native_tools=False),
-                timeout=30.0,
+                timeout=45.0,
             )
             if not isinstance(text, str):
                 return ""

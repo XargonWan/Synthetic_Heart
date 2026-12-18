@@ -370,9 +370,12 @@ async def test_the_persona_voiceover_builds_its_prompt_from_a_synthetic_message(
     async def engine(*args: Any, **kwargs: Any) -> str:
         return "fake-engine"
 
+    seen: dict[str, Any] = {}
+
     async def reply(
         self: Any, prompt: Any, name: Any, scope: str = "agent", **kw: Any
     ) -> str:
+        seen["prompt"] = prompt
         return "Ehi Jay, non riesco ad aprire quel file."
 
     monkeypatch.setattr(config, "get_active_cortex_engine", engine)
@@ -384,3 +387,9 @@ async def test_the_persona_voiceover_builds_its_prompt_from_a_synthetic_message(
         message=None,
     )
     assert voiced == "Ehi Jay, non riesco ad aprire quel file."
+    # What the engine gets is the prompt an ordinary chat reply gets: the persona in
+    # ``instructions`` and the report to voice as the text, not an agent message pair.
+    sent = seen["prompt"]
+    assert sent.get("instructions")
+    assert not sent.get("agent_mode")
+    assert "I don't have access to your machine." in sent["input"]["payload"]["text"]
