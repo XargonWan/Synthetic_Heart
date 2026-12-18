@@ -2,6 +2,10 @@
       <img src="docs/res/synth_banner.png" alt="Synthetic Heart Logo" width="700" />
 </div>
 
+<p align="center">
+  <a href="https://synthetic-heart.github.io/"><strong>Official Website</strong></a> · <a href="https://synthetic-heart.readthedocs.io/en/latest/">Documentation</a>
+</p>
+
 ![Docker Pulls](https://img.shields.io/docker/pulls/xargonwan/synthetic_heart)
 | Branch    | Build Status                                                                                                                                         | Docs Status                                                                                                                                      |
 |-----------|------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------|
