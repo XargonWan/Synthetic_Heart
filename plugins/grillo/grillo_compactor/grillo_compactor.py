@@ -10,6 +10,7 @@ compacted memory back into `memories` with tags/feeling suggested by the LLM.
 from __future__ import annotations
 
 import asyncio
+import math
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Optional, List
@@ -762,7 +763,9 @@ class GrilloCompactorPlugin:
         delta = (
             target_local.astimezone(timezone.utc) - datetime.now(timezone.utc)
         ).total_seconds()
-        return max(0, int(delta))
+        # ceil, not int(): a wake-up truncated to the second lands a fraction
+        # early, the due time is still ahead, and the beat would fire again in a loop.
+        return max(0, math.ceil(delta))
 
     # ------------------------------------------------------------------ day-unit level-1 pass
     #
