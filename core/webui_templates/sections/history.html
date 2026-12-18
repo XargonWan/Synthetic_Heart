@@ -273,7 +273,7 @@
             <div class="bio-controls">
                 <input type="text" id="bio-search" placeholder="Search people..." />
                 <label><input type="checkbox" id="bio-hide-system" checked="checked" /> Hide API and anonymous sessions</label>
-                <button type="button" id="bio-refresh" class="pill">Refresh</button>
+                <button type="button" id="bio-refresh" class="agent-btn">Refresh</button>
             </div>
         </header>
         <div id="bio-status" class="bio-status" role="status"></div>
@@ -286,26 +286,50 @@
     </div>
         <style>
         .bio-wrapper { padding: 0.4rem 0; display: flex; flex-direction: column; gap: 0.8rem; height: 100%; overflow: hidden; }
-        .bio-header h3 { margin: 0 0 0.3rem 0; }
-        .bio-hint { color: var(--text-soft); margin: 0 0 0.6rem 0; max-width: 70ch; }
-        .bio-controls { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
-        .bio-controls input[type="text"] { padding: 0.4rem 0.8rem; border-radius: 6px; border: 1px solid var(--border); background: rgba(12, 12, 20, 0.58); color: inherit; min-width: 220px; }
-        .bio-status { min-height: 1.2rem; color: var(--text-soft); }
-        .bio-columns { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(280px, 1.4fr); gap: 1rem; flex: 1; min-height: 0; }
-        .bio-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
-        .bio-list li { padding: 0.6rem 0.8rem; border-bottom: 1px solid var(--border); cursor: pointer; }
-        .bio-list li:hover, .bio-list li.selected { background: var(--accent-soft); }
-        .bio-name { font-weight: 600; }
-        .bio-id { color: var(--text-soft); font-size: 0.8rem; word-break: break-all; }
-        .bio-badge { display: inline-block; margin-left: 0.4rem; padding: 0 0.4rem; border-radius: 999px; border: 1px solid var(--border-strong); font-size: 0.7rem; color: var(--text-soft); }
+        .bio-header h3 { margin: 0 0 0.2rem 0; font-size: 1.15rem; }
+        .bio-hint { color: var(--text-soft); margin: 0 0 0.7rem 0; max-width: 80ch; font-size: 0.85rem; line-height: 1.45; }
+        .bio-controls { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; }
+        .bio-controls input[type="text"] { padding: 0.45rem 1rem; border-radius: 999px; border: 1px solid var(--border); background: rgba(12, 12, 20, 0.58); color: inherit; min-width: 240px; font: inherit; font-size: 0.88rem; }
+        .bio-controls input[type="text"]:focus { outline: none; border-color: var(--accent); }
+        .bio-controls label { font-size: 0.85rem; color: var(--text-soft); display: inline-flex; align-items: center; gap: 0.4rem; }
+        .bio-status { min-height: 1.1rem; color: var(--text-soft); font-size: 0.8rem; }
+        .bio-columns { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 1rem; flex: 1; min-height: 0; }
+        .bio-list { list-style: none; margin: 0; padding: 0.3rem; overflow-y: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-bg); }
+        .bio-list li { display: flex; gap: 0.65rem; align-items: center; padding: 0.5rem 0.6rem; border-radius: 10px; cursor: pointer; transition: background 0.12s ease; }
+        .bio-list li:hover { background: rgba(255, 255, 255, 0.06); }
+        .bio-list li.selected { background: var(--accent-soft); }
+        .bio-avatar { flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 0.95rem; color: var(--accent-contrast, #07070c); background: var(--accent); }
+        .bio-avatar.muted { background: rgba(255, 255, 255, 0.16); color: var(--text, #f5f5ff); }
+        .bio-avatar.lg { width: 56px; height: 56px; font-size: 1.4rem; }
+        .bio-row-text { min-width: 0; flex: 1 1 auto; }
+        .bio-name { font-weight: 600; font-size: 0.92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .bio-id { color: var(--text-soft); font-size: 0.74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .bio-badge { display: inline-block; margin-left: 0.4rem; padding: 0 0.45rem; border-radius: 999px; border: 1px solid var(--border-strong); font-size: 0.68rem; font-weight: 500; color: var(--text-soft); vertical-align: middle; }
         .bio-badge.private { border-color: var(--accent); color: var(--accent); }
-        .bio-detail { border: 1px solid var(--border); border-radius: 8px; padding: 0.8rem 1rem; overflow-y: auto; background: var(--panel-bg); }
-        .bio-detail h3 { margin-top: 0; }
-        .bio-detail dt { color: var(--text-soft); font-size: 0.8rem; margin-top: 0.6rem; }
-        .bio-detail dd { margin: 0; white-space: pre-wrap; word-break: break-word; }
-        .bio-actions { display: flex; gap: 0.6rem; margin-top: 1rem; flex-wrap: wrap; }
-        .bio-actions button.danger { border-color: #e66; color: #e66; }
-        .bio-empty { color: var(--text-soft); }
+
+        .bio-detail { border: 1px solid var(--border); border-radius: 12px; padding: 1.1rem 1.3rem; overflow-y: auto; background: var(--panel-bg); display: flex; flex-direction: column; gap: 0.9rem; min-width: 0; }
+        .bio-profile-head { display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap; }
+        .bio-profile-head .bio-title { min-width: 0; flex: 1 1 14rem; }
+        .bio-profile-head h3 { margin: 0; font-size: 1.3rem; }
+        .bio-profile-head .bio-sub { color: var(--text-soft); font-size: 0.8rem; word-break: break-all; margin-top: 2px; }
+        .bio-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+        .bio-section { border: 1px solid var(--border); border-radius: 10px; padding: 0.7rem 0.9rem; background: rgba(255, 255, 255, 0.02); }
+        .bio-section h4 { margin: 0 0 0.45rem 0; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-soft); font-weight: 600; }
+        .bio-text { white-space: pre-wrap; word-break: break-word; line-height: 1.5; font-size: 0.9rem; }
+        .bio-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+        .bio-chip { padding: 0.2rem 0.7rem; border-radius: 999px; font-size: 0.82rem; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--border); }
+        .bio-chip.like { background: rgba(83, 194, 112, 0.14); border-color: rgba(83, 194, 112, 0.4); }
+        .bio-chip.dislike { background: rgba(239, 83, 80, 0.14); border-color: rgba(239, 83, 80, 0.4); }
+        .bio-feelings { display: grid; gap: 0.45rem; }
+        .bio-feeling { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) 2.2rem; gap: 0.6rem; align-items: center; font-size: 0.85rem; }
+        .bio-meter { height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+        .bio-meter > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+        .bio-feeling .bio-num { color: var(--text-soft); text-align: right; font-variant-numeric: tabular-nums; }
+        .bio-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.3rem 0.9rem; margin: 0; font-size: 0.86rem; }
+        .bio-kv dt { color: var(--text-soft); }
+        .bio-kv dd { margin: 0; word-break: break-word; white-space: pre-wrap; }
+        .bio-list-plain { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.25rem; font-size: 0.88rem; }
+        .bio-empty { color: var(--text-soft); margin: auto; text-align: center; }
         @media (max-width: 760px) { .bio-columns { grid-template-columns: 1fr; } }
     </style>
         <script>
@@ -352,29 +376,97 @@
             });
         }
 
+        function nameOf(p) {
+            return p.display_name || p.user_name || (p.known_as && p.known_as[0]) || 'Unnamed';
+        }
+
+        function avatar(p, large) {
+            const name = nameOf(p).trim();
+            const letter = (Array.from(name)[0] || '?').toUpperCase();
+            return el('span', 'bio-avatar' + (large ? ' lg' : '') + (p.kind === 'person' ? '' : ' muted'), letter);
+        }
+
         function renderList() {
             listEl.replaceChildren();
             const shown = visiblePeople();
             shown.forEach(function (p) {
                 const item = el('li', p.id === selectedId ? 'selected' : '');
-                const name = el('div', 'bio-name', p.display_name || p.user_name || (p.known_as && p.known_as[0]) || 'Unnamed');
+                item.appendChild(avatar(p, false));
+                const text = el('div', 'bio-row-text');
+                const name = el('div', 'bio-name', nameOf(p));
                 if (p.privacy === 'private') name.appendChild(el('span', 'bio-badge private', 'private'));
                 if (p.kind !== 'person') name.appendChild(el('span', 'bio-badge', p.kind));
-                item.appendChild(name);
-                item.appendChild(el('div', 'bio-id', p.id));
-                if (p.information_preview) item.appendChild(el('div', 'bio-id', p.information_preview));
+                text.appendChild(name);
+                text.appendChild(el('div', 'bio-id', p.information_preview || p.id));
+                item.appendChild(text);
                 item.addEventListener('click', function () { selectPerson(p.id); });
                 listEl.appendChild(item);
             });
             say(shown.length + ' of ' + people.length + ' profiles shown');
         }
 
-        function field(dl, label, value) {
-            if (value === undefined || value === null || value === '' ||
-                (Array.isArray(value) && !value.length)) return;
-            dl.appendChild(el('dt', '', label));
-            const text = (typeof value === 'object') ? JSON.stringify(value, null, 1) : String(value);
-            dl.appendChild(el('dd', '', text));
+        function isEmpty(value) {
+            return value === undefined || value === null || value === '' ||
+                (Array.isArray(value) && !value.length) ||
+                (typeof value === 'object' && !Array.isArray(value) && !Object.keys(value).length);
+        }
+
+        // Any JSON value as readable DOM: text, a list, or "key  value" rows.
+        function renderValue(value, depth) {
+            if (value === null || value === undefined) return el('span', '', '');
+            if (Array.isArray(value)) {
+                const ul = el('ul', 'bio-list-plain');
+                value.forEach(function (v) {
+                    const li = el('li');
+                    li.appendChild(renderValue(v, (depth || 0) + 1));
+                    ul.appendChild(li);
+                });
+                return ul;
+            }
+            if (typeof value === 'object') {
+                if ((depth || 0) > 3) return el('span', '', JSON.stringify(value));
+                const dl = el('dl', 'bio-kv');
+                Object.keys(value).forEach(function (k) {
+                    if (isEmpty(value[k])) return;
+                    dl.appendChild(el('dt', '', k.replace(/_/g, ' ')));
+                    const dd = el('dd');
+                    dd.appendChild(renderValue(value[k], (depth || 0) + 1));
+                    dl.appendChild(dd);
+                });
+                return dl;
+            }
+            return el('span', '', String(value));
+        }
+
+        function section(title, body) {
+            const box = el('section', 'bio-section');
+            box.appendChild(el('h4', '', title));
+            box.appendChild(body);
+            return box;
+        }
+
+        function chips(items, kind) {
+            const row = el('div', 'bio-chips');
+            items.forEach(function (t) { row.appendChild(el('span', 'bio-chip' + (kind ? ' ' + kind : ''), String(t))); });
+            return row;
+        }
+
+        function feelingsView(items) {
+            const box = el('div', 'bio-feelings');
+            items.forEach(function (f) {
+                const label = (f && typeof f === 'object') ? (f.type || f.name || f.emotion || '') : String(f);
+                const raw = (f && typeof f === 'object') ? Number(f.intensity) : NaN;
+                const row = el('div', 'bio-feeling');
+                row.appendChild(el('span', '', String(label).replace(/_/g, ' ')));
+                const meter = el('div', 'bio-meter');
+                const fill = el('span');
+                fill.style.width = (Number.isFinite(raw) ? Math.max(0, Math.min(10, raw)) * 10 : 0) + '%';
+                meter.appendChild(fill);
+                row.appendChild(meter);
+                row.appendChild(el('span', 'bio-num', Number.isFinite(raw) ? String(raw) : ''));
+                box.appendChild(row);
+            });
+            return box;
         }
 
         async function selectPerson(id) {
@@ -390,24 +482,19 @@
 
         function renderDetail(p) {
             detailEl.replaceChildren();
-            detailEl.appendChild(el('h3', '', p.display_name || p.user_name || 'Unnamed'));
-            const dl = el('dl');
-            field(dl, 'Id', p.id);
-            field(dl, 'Kind', p.kind);
-            field(dl, 'Also known as', (p.known_as || []).join(', '));
-            field(dl, 'Information', p.information);
-            field(dl, 'Likes', (p.likes || []).join(', '));
-            field(dl, 'Dislikes', (p.not_likes || []).join(', '));
-            field(dl, 'Past events', p.past_events);
-            field(dl, 'Feelings', p.feelings);
-            field(dl, 'Contacts', p.contacts);
-            field(dl, 'Privacy', p.privacy);
-            field(dl, 'Last seen', p.last_accessed);
-            field(dl, 'Last updated', p.last_update);
-            detailEl.appendChild(dl);
+
+            const head = el('div', 'bio-profile-head');
+            head.appendChild(avatar(p, true));
+            const title = el('div', 'bio-title');
+            const h = el('h3', '', nameOf(p));
+            if (p.privacy === 'private') h.appendChild(el('span', 'bio-badge private', 'private'));
+            if (p.kind && p.kind !== 'person') h.appendChild(el('span', 'bio-badge', p.kind));
+            title.appendChild(h);
+            title.appendChild(el('div', 'bio-sub', p.id));
+            head.appendChild(title);
 
             const actions = el('div', 'bio-actions');
-            const toggle = el('button', '', p.privacy === 'private' ? 'Make shareable' : 'Make private');
+            const toggle = el('button', 'agent-btn neutral', p.privacy === 'private' ? 'Make shareable' : 'Make private');
             toggle.type = 'button';
             toggle.addEventListener('click', async function () {
                 try {
@@ -420,11 +507,10 @@
                     await selectPerson(p.id);
                 } catch (e) { say('Could not change privacy: ' + e.message, true); }
             });
-            const del = el('button', 'danger', 'Delete profile');
+            const del = el('button', 'agent-btn danger', 'Delete profile');
             del.type = 'button';
             del.addEventListener('click', async function () {
-                const label = p.display_name || p.user_name || p.id;
-                if (!window.confirm('Forget ' + label + '? Their profile is deleted. Conversations that mention them are not changed.')) return;
+                if (!window.confirm('Forget ' + nameOf(p) + '? Their profile is deleted. Conversations that mention them are not changed.')) return;
                 try {
                     const result = await api('/api/bio/' + encodeURIComponent(p.id), { method: 'DELETE' });
                     selectedId = null;
@@ -435,7 +521,28 @@
             });
             actions.appendChild(toggle);
             actions.appendChild(del);
-            detailEl.appendChild(actions);
+            head.appendChild(actions);
+            detailEl.appendChild(head);
+
+            if (!isEmpty(p.information)) detailEl.appendChild(section('About', el('div', 'bio-text', p.information)));
+            if (!isEmpty(p.known_as)) detailEl.appendChild(section('Also known as', chips(p.known_as)));
+            if (!isEmpty(p.likes)) detailEl.appendChild(section('Likes', chips(p.likes, 'like')));
+            if (!isEmpty(p.not_likes)) detailEl.appendChild(section('Dislikes', chips(p.not_likes, 'dislike')));
+            if (!isEmpty(p.feelings)) {
+                detailEl.appendChild(section('Feelings towards them',
+                    Array.isArray(p.feelings) ? feelingsView(p.feelings) : renderValue(p.feelings, 0)));
+            }
+            if (!isEmpty(p.past_events)) detailEl.appendChild(section('Past events', renderValue(p.past_events, 0)));
+            if (!isEmpty(p.contacts)) detailEl.appendChild(section('Contacts', renderValue(p.contacts, 0)));
+            if (!isEmpty(p.social_accounts)) detailEl.appendChild(section('Social accounts', renderValue(p.social_accounts, 0)));
+
+            const meta = {};
+            if (p.privacy) meta.privacy = p.privacy;
+            if (p.last_accessed) meta['last seen'] = p.last_accessed;
+            if (p.last_update) meta['last updated'] = p.last_update;
+            if (p.created_at) meta.created = p.created_at;
+            if (p.update_count) meta.updates = p.update_count;
+            detailEl.appendChild(section('Record', renderValue(meta, 0)));
         }
 
         async function load() {
