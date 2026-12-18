@@ -703,6 +703,7 @@ async def handle_incoming_message(
             )
         # A file no engine can take inline is still a media the synth was sent: say so.
         _announce_unopened_attachments(message)
+        _route_unopened_attachments(message, context_memory_or_prompt)
         if attachments:
             log_info(
                 f"[plugin_instance] Message contains {len(attachments)} attachments from user {user_id}"
@@ -2334,6 +2335,22 @@ def _stage_unopened_attachments(message: Any) -> list[dict[str, Any]]:
     return staged
 
 
+def _route_unopened_attachments(message: Any, context: Any) -> None:
+    """Send a turn that carries an announced file to the Agent Lane, with its path.
+
+    The actions that open a document are agent-scoped (they have external effects), so the
+    chat catalog does not carry them; only the Agent Lane can act on the note. Structural
+    (a file was announced), never the message text.
+    """
+    paths = getattr(message, "unopened_attachment_paths", None)
+    if not paths or not isinstance(context, dict):
+        return
+    context["agent_needed"] = True
+    known = context.get("attachment_paths")
+    known = list(known) if isinstance(known, list) else []
+    context["attachment_paths"] = known + [p for p in paths if p not in known]
+
+
 def _announce_unopened_attachments(message: Any) -> int:
     """Tell the current turn about the files it cannot be shown. Returns how many."""
     from core import attachment_notice
@@ -2344,6 +2361,7 @@ def _announce_unopened_attachments(message: Any) -> int:
     note = attachment_notice.received_note(staged)
     original = getattr(message, "text", "") or ""
     setattr(message, "text", f"{original}\n\n{note}" if original else note)
+    setattr(message, "unopened_attachment_paths", [item["path"] for item in staged])
     log_info(
         f"[plugin_instance] Announced {len(staged)} file(s) the engines cannot read"
     )

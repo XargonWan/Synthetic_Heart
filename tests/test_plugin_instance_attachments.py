@@ -98,7 +98,7 @@ def test_a_file_no_engine_can_read_is_announced_with_where_it_is(tmp_path, monke
     # a short name the model can copy back without a slip, with the extension kept
     assert copy.suffix == ".odt" and len(copy.name) <= 14 and "Volume" not in copy.name
     assert "document_" not in msg.text  # the Core names no plugin's action
-    assert "copy it, do not retype it" in msg.text and "sub-agent" in msg.text
+    assert "copy it, do not retype it" in msg.text and "sub-agent" not in msg.text
 
 
 def test_nothing_is_announced_when_every_attachment_is_readable(tmp_path, monkeypatch):
@@ -116,3 +116,30 @@ def test_nothing_is_announced_when_every_attachment_is_readable(tmp_path, monkey
     )
     assert _announce_unopened_attachments(msg) == 0 and msg.text == "read"
     assert _announce_unopened_attachments(SimpleNamespace(text="hi")) == 0
+
+
+def test_an_announced_file_sends_the_turn_to_the_agent_lane_with_its_path() -> None:
+    from core.plugin_instance import _route_unopened_attachments
+
+    msg = SimpleNamespace(
+        text="look", unopened_attachment_paths=["/app/attachments/att1.odt"]
+    )
+    context: dict = {"attachment_paths": ["/app/attachments/other.pdf"]}
+    _route_unopened_attachments(msg, context)
+    assert context["agent_needed"] is True
+    assert context["attachment_paths"] == [
+        "/app/attachments/other.pdf",
+        "/app/attachments/att1.odt",
+    ]
+    _route_unopened_attachments(msg, context)  # idempotent
+    assert context["attachment_paths"].count("/app/attachments/att1.odt") == 1
+
+
+def test_a_turn_without_an_announced_file_is_not_routed() -> None:
+    from core.plugin_instance import _route_unopened_attachments
+
+    context: dict = {}
+    _route_unopened_attachments(SimpleNamespace(text="hi"), context)
+    _route_unopened_attachments(SimpleNamespace(unopened_attachment_paths=[]), context)
+    _route_unopened_attachments(SimpleNamespace(unopened_attachment_paths=["/x"]), None)
+    assert context == {}
