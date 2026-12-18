@@ -1344,6 +1344,7 @@ class ExternalCortexEngine(AIPluginBase):
             prompt_extra_kwargs = self._tool_api_kwargs(messages)
             msg_list = self._build_messages(messages)
             msg_list = self._clamp_messages_to_char_budget(msg_list)
+        msg_list = self._shield_json_object_content(msg_list)
 
         # The turn's card keeps the whole prompt, as it goes out to the model.
         try:
@@ -1620,6 +1621,32 @@ class ExternalCortexEngine(AIPluginBase):
                     out.append(part)
             return out
         return content
+
+    @staticmethod
+    def _shield_json_object_content(
+        messages: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Keep a JSON-object message from being swallowed by the endpoint.
+
+        Zen LLM Engine parses a string ``content`` that is a JSON object and keeps
+        only its ``content``/``text``/``parts`` keys, so a user turn such as the
+        debrief's ``json.dumps({...})`` reached Gemini as an empty message and the
+        model answered that no data was provided. A one-line label makes the body
+        plain text for every endpoint. Detection is structural (does it parse as
+        a JSON object or array), never by wording.
+        """
+        out: list[dict[str, Any]] = []
+        for message in messages:
+            content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, str) and content.lstrip()[:1] in ("{", "["):
+                try:
+                    parsed = json.loads(content)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, (dict, list)):
+                    message = {**message, "content": "INPUT (JSON):\n" + content}
+            out.append(message)
+        return out
 
     def _clamp_messages_to_char_budget(
         self, messages: list[dict[str, Any]]

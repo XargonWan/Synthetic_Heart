@@ -114,3 +114,23 @@ async def test_non_empty_response_no_retry() -> None:
 
     assert result == "fine"
     assert adapter.chat_completion.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_json_object_message_is_labelled_so_the_engine_keeps_it() -> None:
+    """Zen drops a message whose content is a bare JSON object; a label saves it."""
+    adapter = _RecordingAdapter([_make_chat_response(content="ok")])
+    bridge = _make_bridge(adapter)
+
+    await bridge.generate_response(
+        [
+            {"role": "system", "content": "Analyse the record."},
+            {"role": "user", "content": '{"assistant_response": "hi"}'},
+            {"role": "user", "content": "plain text stays as it is"},
+        ]
+    )
+
+    sent = adapter.calls[0]
+    assert sent[0]["content"] == "Analyse the record."
+    assert sent[1]["content"] == 'INPUT (JSON):\n{"assistant_response": "hi"}'
+    assert sent[2]["content"] == "plain text stays as it is"
