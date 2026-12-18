@@ -39,10 +39,6 @@
               <span class="icon">🤖</span>
               <span>Agent</span>
             </button>
-            <button class="sub-nav-btn" data-subtab="queue" role="tab" aria-selected="false">
-              <span class="icon">📥</span>
-              <span>Queue</span>
-            </button>
             <button class="sub-nav-btn" data-subtab="people" role="tab" aria-selected="false">
               <span class="icon">👥</span>
               <span>People</span>
@@ -70,17 +66,38 @@
         <div id="history-diary-pagination" class="pagination-controls"></div>
       </div>
 
-      <!-- Turns Sub-Tab -->
+      <!-- Turns Sub-Tab: the queue (waiting + running now) on top, past turns below -->
       <div class="sub-tab-panel" id="subtab-turns" data-subtab="turns">
         <div class="section-controls">
-          <input type="text" id="history-turns-search" placeholder="Search turns..." class="search-input" />
-          <select id="history-turns-status" class="filter-select">
+          <input type="text" id="history-turns-search" placeholder="Search queue and turns..." class="search-input" />
+          <select id="history-queue-priority" class="filter-select" title="Queue priority">
+            <option value="">All Priorities</option>
+            <option value="11">Emergency</option>
+            <option value="10">Urgent</option>
+            <option value="9">Reflection</option>
+            <option value="8">High</option>
+            <option value="7">Trainer</option>
+            <option value="6">General</option>
+            <option value="4">Ambient</option>
+            <option value="3">Low</option>
+          </select>
+          <select id="history-turns-status" class="filter-select" title="Past turns status">
             <option value="">All turns</option>
             <option value="processed">Done</option>
             <option value="failed">Error</option>
           </select>
-          <button type="button" id="history-turns-refresh" class="pill filter-refresh-btn" title="Reload turns">🔄</button>
+          <button type="button" id="history-turns-refresh" class="pill filter-refresh-btn" title="Reload queue and turns">🔄</button>
         </div>
+        <div class="turns-section-label">Queue</div>
+        <div id="history-queue-agent" class="history-queue-agent" hidden></div>
+        <div id="history-queue-live" class="history-queue-live" hidden></div>
+        <div id="history-queue-content" class="history-container">
+          <div class="loading-state">
+            <div class="loading-spinner"></div>
+            <p>Loading queue...</p>
+          </div>
+        </div>
+        <div class="turns-section-label">Past turns</div>
         <div id="history-turns-content" class="history-container">
           <div class="loading-state">
             <div class="loading-spinner"></div>
@@ -234,33 +251,6 @@
               <textarea id="agent-msg-input" class="agent-msg-input" rows="1" placeholder="Message the agent… (Enter to send, Shift+Enter for newline)"></textarea>
               <button type="button" id="agent-send-btn" class="agent-send-btn" title="Send" aria-label="Send">↑</button>
             </form>
-          </div>
-        </div>
-      </div>
-
-      <!-- Queue Sub-Tab -->
-      <div class="sub-tab-panel" id="subtab-queue" data-subtab="queue">
-        <div class="section-controls">
-          <input type="text" id="history-queue-search" placeholder="Search queue..." class="search-input" />
-          <select id="history-queue-priority" class="filter-select">
-            <option value="">All Priorities</option>
-            <option value="11">Emergency</option>
-            <option value="10">Urgent</option>
-            <option value="9">Reflection</option>
-            <option value="8">High</option>
-            <option value="7">Trainer</option>
-            <option value="6">General</option>
-            <option value="4">Ambient</option>
-            <option value="3">Low</option>
-          </select>
-          <button type="button" id="history-queue-refresh" class="pill filter-refresh-btn" title="Reload queue">🔄</button>
-        </div>
-        <div id="history-queue-agent" class="history-queue-agent" hidden></div>
-        <div id="history-queue-live" class="history-queue-live" hidden></div>
-        <div id="history-queue-content" class="history-container">
-          <div class="loading-state">
-            <div class="loading-spinner"></div>
-            <p>Loading queue...</p>
           </div>
         </div>
       </div>
@@ -729,14 +719,19 @@
         display: none;
       }
 
+      /* Turns: the queue on top, past turns below, told apart by a faint label only. */
+      .turns-section-label { padding: 0.9rem 1rem 0.35rem 1rem; font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-soft); opacity: 0.55; }
+      #subtab-turns .history-container .empty-state { padding: 0.6rem 1rem; }
+      #subtab-turns .history-container .empty-state .icon { display: none; }
+
       /* Queue: "Running now" (live cards, which can be expanded and are tall) sits above the
          list, so the whole panel scrolls, with the filters kept in view. Before, only the
          list scrolled and an expanded card could not be reached with the mouse wheel. */
-      #subtab-queue { overflow-y: auto; }
-      #subtab-queue .section-controls { position: sticky; top: 0; z-index: 5; background: var(--bg); }
-      #subtab-queue .history-queue-live { flex: none; padding: 0 1rem; }
+      #subtab-turns { overflow-y: auto; }
+      #subtab-turns .section-controls { position: sticky; top: 0; z-index: 5; background: var(--bg); }
+      #subtab-turns .history-queue-live { flex: none; padding: 0 1rem; }
       /* Agent tasks running now: each card opens the task in the Agent tab. */
-      #subtab-queue .history-queue-agent { flex: none; padding: 0 1rem 0.6rem 1rem; }
+      #subtab-turns .history-queue-agent { flex: none; padding: 0 1rem 0.6rem 1rem; }
       .queue-agent-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; color: var(--text-soft); margin: 0.2rem 0 0.4rem 0; }
       .queue-agent-card {
         display: flex; align-items: flex-start; gap: 0.7rem; width: 100%; text-align: left;
@@ -756,7 +751,7 @@
       .queue-agent-card .qa-badge.tool { background: rgba(83, 194, 112, 0.25); }
       .queue-agent-card .qa-badge.waiting { background: rgba(255, 193, 7, 0.25); }
       .queue-agent-card .qa-badge.stalled { background: rgba(239, 83, 80, 0.28); color: #ef8f8d; }
-      #subtab-queue .history-container { flex: none; overflow: visible; min-height: 0; }
+      #subtab-turns .history-container { flex: none; overflow: visible; min-height: 0; }
 
       /* Visual highlight when content is populated to aid debugging */
       .history-container.history-populated {

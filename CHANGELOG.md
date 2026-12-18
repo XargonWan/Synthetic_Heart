@@ -1,3 +1,9 @@
+### refactor(webui): Turns and Queue are one tab
+
+The Activity sub-tabs Turns and Queue had the same scope (what the Synth is handling now and what it handled). Queue is gone as a tab: **Turns** shows the queue on top (agent tasks running, turns running, what waits) and the past turns below, told apart only by a faint small label. One search box drives both; the priority filter applies to the queue and the status filter to past turns. The queue still refreshes every 3 s while the tab is open; past turns reload on open, on search/filter and on the refresh button.
+
+**Location.** `core/webui_templates/sections/history.html`, `res/synth_webui/js/history.js`, `tests/test_turn_cards_ui.py`. Element ids are unchanged except `history-queue-search` (removed) and the panel id `subtab-queue` (now `subtab-turns`).
+
 ### fix(persona): the identity block says that Synthetic Heart the project is the persona's own home
 
 **Symptom.** Jay shared the Synth website link; Rekku answered about "the Synthetic Heart site" as a third party's project and said she would go and visit it (live on the .42 server, 2026-12-17).

@@ -60,13 +60,13 @@ class TestTemplates:
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 class TestQueueView:
-    def test_the_queue_panel_scrolls_as_a_whole(self, client: TestClient) -> None:
+    def test_the_turns_panel_scrolls_as_a_whole(self, client: TestClient) -> None:
         # "Running now" sits above the list; an expanded card made the panel taller than its
         # window and nothing scrolled it, because only the list below had a scrollbar.
         html = client.get("/templates/history.html").text
-        assert "#subtab-queue { overflow-y: auto; }" in html
+        assert "#subtab-turns { overflow-y: auto; }" in html
         assert (
-            "#subtab-queue .history-container { flex: none; overflow: visible;" in html
+            "#subtab-turns .history-container { flex: none; overflow: visible;" in html
         )
 
     def test_the_item_being_processed_is_not_listed_twice(self) -> None:

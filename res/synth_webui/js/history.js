@@ -117,13 +117,12 @@ function initializeHistoryTab() {
 
     // Queue controls (read-only snapshot, live auto-refreshing — see repo memory
     // webui-agent-tab-polling: diff-aware, selection-safe render, no blind innerHTML).
-    document.getElementById('history-queue-search')?.addEventListener('input', SynthUtils.debounce(() => { historyState.queue.search = document.getElementById('history-queue-search').value; loadHistoryQueue(); }, 400));
     document.getElementById('history-queue-priority')?.addEventListener('change', () => { historyState.queue.priority = document.getElementById('history-queue-priority').value; loadHistoryQueue(); });
     document.getElementById('history-queue-refresh')?.addEventListener('click', () => { loadHistoryQueue(); });
 
-    document.getElementById('history-turns-search')?.addEventListener('input', SynthUtils.debounce(() => { historyState.turns.search = document.getElementById('history-turns-search').value; loadHistoryTurns(); }, 400));
+    document.getElementById('history-turns-search')?.addEventListener('input', SynthUtils.debounce(() => { historyState.turns.search = historyState.queue.search = document.getElementById('history-turns-search').value; loadHistoryTurns(); loadHistoryQueue(); }, 400));
     document.getElementById('history-turns-status')?.addEventListener('change', () => { historyState.turns.status = document.getElementById('history-turns-status').value; loadHistoryTurns(); });
-    document.getElementById('history-turns-refresh')?.addEventListener('click', () => { loadHistoryTurns(); });
+    document.getElementById('history-turns-refresh')?.addEventListener('click', () => { loadHistoryTurns(); loadHistoryQueue(); });
 
     // Calendar controls
     document.getElementById('calendar-prev')?.addEventListener('click', () => shiftCalendarMonth(-1));
@@ -689,17 +688,16 @@ function openInterfacePathPicker(onSelect) {
 }
 
 function loadHistoryData(subtab) {
-    // Leaving the Queue tab: stop its auto-refresh loop so it never polls in
+    // Leaving the Turns tab: stop the queue auto-refresh loop so it never polls in
     // the background while another sub-tab is shown.
-    if (subtab !== 'queue') stopQueueAutoRefresh();
+    if (subtab !== 'turns') stopQueueAutoRefresh();
     if (subtab === 'diary') return loadHistoryDiary();
-    if (subtab === 'turns') return loadHistoryTurns();
+    if (subtab === 'turns') { loadHistoryQueue(); return loadHistoryTurns(); }
     if (subtab === 'calendar') return loadHistoryCalendar();
     if (subtab === 'dreams') return loadHistoryDreams();
     if (subtab === 'growth') return loadHistoryGrowth();
     if (subtab === 'chat') return loadHistoryChat();
     if (subtab === 'vessel') return loadHistoryVessel();
-    if (subtab === 'queue') return loadHistoryQueue();
     if (subtab === 'goals') return loadHistoryGoals();
     if (subtab === 'agent') {
         try { if (window.SynthWebUI && typeof window.SynthWebUI.initAgentTab === 'function') window.SynthWebUI.initAgentTab(); } catch (e) { /* ignore */ }
@@ -1375,7 +1373,7 @@ async function loadQueueAgentActivity() {
 function startQueueAutoRefresh() {
     if (historyState.queue.pollTimer) return;
     historyState.queue.pollTimer = setInterval(() => {
-        if (historyState.currentSubTab !== 'queue') { stopQueueAutoRefresh(); return; }
+        if (historyState.currentSubTab !== 'turns') { stopQueueAutoRefresh(); return; }
         if (document.hidden) return; // don't poll a backgrounded tab
         loadHistoryQueue(true);
     }, historyState.queue.pollMs);
