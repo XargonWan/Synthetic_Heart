@@ -1421,6 +1421,21 @@
         overflow-wrap: anywhere;
       }
 
+      .chat-path {
+        display: block;
+        font-weight: 400;
+        font-size: 0.7rem;
+        color: var(--text-soft);
+        opacity: 0.7;
+        cursor: copy;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .chat-path:hover { opacity: 1; color: var(--accent); }
+      .chat-path.copied { opacity: 1; color: var(--accent); }
+
       .chat-body {
         flex: 1;
         display: flex;

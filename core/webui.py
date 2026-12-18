@@ -10116,6 +10116,27 @@ class SynthWebUIInterface:
                             }
                         )
 
+            # Pretty name of each chat (the stored multi-level labels), so the UI can
+            # show it next to the raw path. Best effort: the path itself is the fallback.
+            interface_labels: dict[str, str] = {}
+            try:
+                from core.interface_paths import list_interface_paths
+
+                for known in await list_interface_paths():
+                    known_path = known.get("interface_path")
+                    known_display = known.get("display")
+                    if known_path and known_display and known_display != known_path:
+                        interface_labels[str(known_path)] = str(known_display)
+            except Exception as label_exc:
+                log_debug(
+                    f"{LOG_PREFIX} chat history: no interface labels: {label_exc}"
+                )
+            for message in messages:
+                message["interface_display"] = interface_labels.get(
+                    str(message.get("interface_path") or ""),
+                    message.get("interface_path"),
+                )
+
             # Lazy load interface_paths only when needed (not on every request)
             interface_paths = []
             if page == 1 and not interface_path:  # Only on first load without filter
@@ -10136,6 +10157,7 @@ class SynthWebUIInterface:
                     "success": True,
                     "messages": messages,
                     "interface_paths": interface_paths,
+                    "interface_labels": interface_labels,
                     "page": page,
                     "per_page": per_page,
                     "total_count": total_count,

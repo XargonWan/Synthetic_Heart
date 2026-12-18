@@ -1072,7 +1072,7 @@ async function loadHistoryChat() {
             const defaultOpt = interfaceSelect.options && interfaceSelect.options[0] ? interfaceSelect.options[0] : null;
             interfaceSelect.innerHTML = '';
             if (defaultOpt) interfaceSelect.appendChild(defaultOpt);
-            data.interface_paths.forEach(path => { const option = document.createElement('option'); option.value = path; option.textContent = path; interfaceSelect.appendChild(option); });
+            data.interface_paths.forEach(path => { const option = document.createElement('option'); option.value = path; const pretty = data.interface_labels && data.interface_labels[path]; option.textContent = pretty ? `${pretty} (${path})` : path; interfaceSelect.appendChild(option); });
         }
         if (data && data.success && Array.isArray(data.messages) && data.messages.length > 0) {
             content.innerHTML = data.messages.map(msg => renderChatMessage(msg)).join('');
@@ -1810,9 +1810,14 @@ function renderChatMessage(msg) {
         const replyText = escapeHtml(replyTo.text || '');
         replyQuoteHtml = `<div class="chat-reply-quote"><span class="chat-reply-sender">${replySender}</span><span class="chat-reply-text">${replyText}</span></div>`;
     }
+    const chatPath = String(msg.interface_path || '');
+    const chatLabel = String(msg.interface_display || chatPath);
+    const chatPathHtml = chatPath
+        ? `<span class="chat-path" data-label="${escapeHtml(chatLabel)}" data-path="${escapeHtml(chatPath)}" title="${escapeHtml(chatPath)} (click to copy)" onclick="window.SynthWebUI.copyInterfacePath(this)">${escapeHtml(chatLabel)}</span>`
+        : '';
     return `
         <div class="chat-message">
-            <div class="chat-sender">${escapeHtml(msg.sender_name || 'Unknown')}</div>
+            <div class="chat-sender">${escapeHtml(msg.sender_name || 'Unknown')}${chatPathHtml}</div>
             <div class="chat-body">
                 ${replyQuoteHtml}<div class="chat-text${longClass}" title="${safeMessage}">${safeMessage}</div>
             </div>
@@ -1844,6 +1849,28 @@ window.changePage = changePage;
 // call these, so they must be reachable on the global scope.
 window.deleteGoal = deleteGoal;
 window.clearAbandonedGoals = clearAbandonedGoals;
+
+// Copy a chat's numeric interface path (kept in data-path) to the clipboard and say so in place.
+function copyInterfacePath(el) {
+    const path = el && el.dataset ? el.dataset.path : '';
+    if (!path) return;
+    const done = () => {
+        el.textContent = 'copied';
+        el.classList.add('copied');
+        setTimeout(() => { el.textContent = el.dataset.label || path; el.classList.remove('copied'); }, 900);
+    };
+    const fallback = () => {
+        const area = document.createElement('textarea');
+        area.value = path; area.style.position = 'fixed'; area.style.opacity = '0';
+        document.body.appendChild(area); area.select();
+        try { document.execCommand('copy'); done(); } catch (e) { console.error('copy failed', e); }
+        area.remove();
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(path).then(done, fallback);
+    else fallback();
+}
+window.SynthWebUI = window.SynthWebUI || {};
+window.SynthWebUI.copyInterfacePath = copyInterfacePath;
 
 function debounce(func, wait) { let timeout; return function executedFunction(...args) { const later = () => { clearTimeout(timeout); func(...args); }; clearTimeout(timeout); timeout = setTimeout(later, wait); }; }
 
