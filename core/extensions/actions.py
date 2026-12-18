@@ -492,7 +492,7 @@ class RemoteActionPlugin:
             if media is None:
                 return f"{field}: files cannot be passed to the extension now"
             try:
-                got = await media.stage_outbound(self.extension_id, [str(value)])
+                got = await media.stage_input(self.extension_id, [str(value)])
             except Exception:  # noqa: BLE001 - a full disk or a gone directory
                 return f"{field}: the file could not be copied for the extension"
             staged.append(got)

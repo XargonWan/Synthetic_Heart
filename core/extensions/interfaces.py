@@ -262,6 +262,8 @@ class RemoteInterface:
     def get_supported_actions(self) -> dict[str, Any]:
         from core.message_registry import get_send_message_schema
 
+        from core.extensions.actions import _json_schema
+
         supported: dict[str, Any] = {
             "send_message": get_send_message_schema([self.spec.id])
         }
@@ -269,6 +271,9 @@ class RemoteInterface:
             fields = definition.get("fields", {})
             supported[name] = {
                 "description": str(definition.get("description", "")),
+                # With the declared types, as for an action plugin (core/extensions/actions.py).
+                "schema": _json_schema(fields),
+                "brief": str(definition.get("description", "")),
                 "required_fields": [
                     f for f, d in fields.items() if not d.get("optional")
                 ],

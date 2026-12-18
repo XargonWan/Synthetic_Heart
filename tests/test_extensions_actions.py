@@ -653,6 +653,9 @@ class StagingMedia:
         self.refuse, self.staged = refuse, []
 
     async def stage_outbound(self, extension_id: str, paths: list[str]) -> FakeStaged:
+        return await self.stage_input(extension_id, paths)
+
+    async def stage_input(self, extension_id: str, paths: list[str]) -> FakeStaged:
         path = paths[0]
         if path in self.refuse:
             got = FakeStaged([], [(path, "outside the allowed folders")])

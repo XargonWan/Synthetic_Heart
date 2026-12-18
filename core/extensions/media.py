@@ -377,9 +377,22 @@ class MediaBridge:
     # ------------------------------------------------------------ outbound
 
     def _stage(
-        self, extension_id: str, raw_paths: Sequence[str], trusted: bool = False
+        self,
+        extension_id: str,
+        raw_paths: Sequence[str],
+        trusted: bool = False,
+        as_input: bool = False,
     ) -> StagedMedia:
         limits = self.limits
+        # A file handed to an action to be read (in parts, by the action) is not an
+        # attachment going to a chat: the per-file and per-message caps of a chat
+        # delivery do not apply to it, only the media storage quota does.
+        max_file_bytes = (
+            limits.inbound_quota_bytes if as_input else limits.max_file_bytes
+        )
+        max_total_bytes = (
+            limits.inbound_quota_bytes if as_input else limits.max_total_bytes
+        )
         staged = StagedMedia(directory=None)
         sources: list[tuple[Path, str]] = []
         for raw in list(raw_paths)[: max(limits.max_files, 0)]:
@@ -417,10 +430,10 @@ class MediaBridge:
                 os.chown(directory, uid, uid)
             for index, (source, raw) in enumerate(sources):
                 size = source.stat().st_size
-                if size > limits.max_file_bytes:
+                if size > max_file_bytes:
                     staged.rejected.append((raw[:200], "file too large"))
                     continue
-                if total + size > limits.max_total_bytes:
+                if total + size > max_total_bytes:
                     staged.rejected.append(
                         (raw[:200], "attachments too large in total")
                     )
@@ -465,6 +478,19 @@ class MediaBridge:
         :meth:`StagedMedia.cleanup` when the delivery has returned.
         """
         return await asyncio.to_thread(self._stage, extension_id, list(raw_paths))
+
+    async def stage_input(
+        self, extension_id: str, raw_paths: Sequence[str]
+    ) -> StagedMedia:
+        """Copy the files the model names as the **input** of an action.
+
+        Same sandbox rule as :meth:`stage_outbound` (the model chose the path), but the
+        size limit is the media storage quota, not the cap of a chat attachment: a long
+        document is read by the action in parts, so it must reach it whole.
+        """
+        return await asyncio.to_thread(
+            self._stage, extension_id, list(raw_paths), False, True
+        )
 
     async def stage_core_files(
         self, extension_id: str, raw_paths: Sequence[str]

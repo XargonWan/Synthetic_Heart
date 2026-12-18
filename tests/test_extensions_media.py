@@ -492,6 +492,49 @@ class TestStageOutbound:
             extra.cleanup()
 
     @pytest.mark.asyncio
+    async def test_an_action_input_is_not_held_to_the_chat_attachment_cap(
+        self, tmp_path: Path
+    ) -> None:
+        """A document read in parts by an action must reach it whole; only the storage quota
+        bounds it, while a chat attachment keeps its own, smaller cap."""
+        r = Rig(
+            tmp_path,
+            MediaLimits(
+                max_file_bytes=100,
+                max_total_bytes=150,
+                inbound_quota_bytes=1000,
+            ),
+        )
+        long_doc = r.sandbox_file("book.odt", b"x" * 400)
+        as_chat = await r.bridge.stage_outbound(EXT, [str(long_doc)])
+        try:
+            assert as_chat.items == []
+            assert dict(as_chat.rejected)[str(long_doc)] == "file too large"
+        finally:
+            as_chat.cleanup()
+        as_input = await r.bridge.stage_input(EXT, [str(long_doc)])
+        try:
+            assert [i["name"] for i in as_input.items] == ["book.odt"]
+            assert Path(as_input.items[0]["path"]).read_bytes() == b"x" * 400
+        finally:
+            as_input.cleanup()
+        huge = r.sandbox_file("huge.odt", b"x" * 1001)
+        refused = await r.bridge.stage_input(EXT, [str(huge)])
+        try:
+            assert dict(refused.rejected)[str(huge)] == "file too large"
+        finally:
+            refused.cleanup()
+
+    @pytest.mark.asyncio
+    async def test_an_action_input_keeps_the_sandbox_rule(self, tmp_path: Path) -> None:
+        r = Rig(tmp_path, MediaLimits(inbound_quota_bytes=1000))
+        staged = await r.bridge.stage_input(EXT, ["/etc/passwd"])
+        try:
+            assert staged.items == [] and staged.rejected
+        finally:
+            staged.cleanup()
+
+    @pytest.mark.asyncio
     async def test_copies_belong_to_the_extensions_user(
         self, rig: Rig, monkeypatch: pytest.MonkeyPatch
     ) -> None:
