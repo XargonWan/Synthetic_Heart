@@ -355,3 +355,17 @@ async def test_a_resumed_task_does_not_carry_the_engine_errors_of_the_failed_att
     kept = fake_persist.observations  # type: ignore[attr-defined]
     assert not [o for o in kept if o.get("role") == "error"]
     assert any(o.get("content") == "first answer" for o in kept)
+
+
+def test_the_agent_prompt_tells_a_chat_model_that_the_tools_reach_the_users_files() -> (
+    None
+):
+    """A web chat model answered "I cannot open files" with the tool catalogue in front of it."""
+    prompt = AgentLoopManager._build_agent_prompt(
+        "Read /app/attachments/att60163d.odt", [], "zen-like-engine", None
+    )
+    system = prompt["input"]["payload"]["system"]
+    assert "RUN ON THE USER'S MACHINE" in system
+    assert "never answer that you have no access" in system
+    # and the fallback: concrete steps instead of a bare refusal
+    assert "concrete steps" in system

@@ -3838,6 +3838,18 @@ class AgentLoopManager:
             '{"tool_calls": [{"function": {"name": "agent_read_file", '
             '"arguments": {"path": "C:/x.pdf"}}}]}\n'
             "You may list several entries inside one tool_calls array.\n"
+            "THE TOOLS RUN ON THE USER'S MACHINE: the tool calls you emit are "
+            "executed by the runtime, not by you, and their results come back "
+            "in PRIOR OBSERVATIONS. The files, paths and attachments named in "
+            "the task live on that machine: this chat window does not show "
+            "them to you, but the tools do. So never answer that you have no "
+            "access to files or tools: call the matching tool with the exact "
+            "path, then read the result. If no tool can do what is needed, or "
+            "a tool fails, do not stop at a refusal: say what you could not do "
+            "and why, and give the person concrete steps to check or do it "
+            "themselves (where the file should be, what to verify, which "
+            "commands to try), the way an expert helps someone whose computer "
+            "he cannot see.\n"
             "VOICE/AUDIO REPLIES: to answer with your spoken voice, call "
             "send_message with send_as_voice=true and put the full spoken reply "
             "in 'text'.\n"
