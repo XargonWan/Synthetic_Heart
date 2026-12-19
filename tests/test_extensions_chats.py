@@ -3,6 +3,7 @@ into the settings the manifest marks ``chat = true``."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -331,25 +332,54 @@ async def test_the_core_port_sends_through_the_models_own_send_message(
 
 
 @pytest.mark.asyncio
-async def test_the_core_port_anchors_a_turn_to_the_real_recipient(
+async def test_the_core_port_queues_a_turn_anchored_to_the_real_recipient(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import core.auto_response as ar
     import core.core_initializer as ci
+    from core import message_queue
 
     iface = object()
     monkeypatch.setattr(ci, "INTERFACE_REGISTRY", {"telegram_bot": iface})
     got: dict[str, Any] = {}
+    calls: list[Any] = []
 
-    async def fake(**kw: Any) -> bool:
+    async def fake(bot: Any, message: Any, **kw: Any) -> None:
+        calls.append(bot)
         got.update(kw)
-        return True
+        got["message"] = message
 
-    monkeypatch.setattr(ar, "request_llm_delivery", fake)
+    monkeypatch.setattr(message_queue, "enqueue_low_priority", fake)
     port = CoreChats()
     assert await port.turn("telegram_bot/31321637", "weather?", {"a": 1}, "dev/w")
-    assert got["interface"] is iface
+    assert calls == [iface]
+    assert got["interface_id"] == "telegram_bot"
+    assert got["priority"] == message_queue.PRIORITY_LOW
     assert got["message"].interface_path == "telegram_bot/31321637"
     assert got["message"].chat_id == 31321637  # not -1: the bulletin reaches the person
-    assert "telegram_bot/31321637" in got["context"]["input"]["text"]
+    assert "telegram_bot/31321637" in got["message"].text
+    memory = got["context_memory"]
+    assert memory["allowed_action_types"] == ["send_message"]
+    assert memory["extension"] == {"id": "dev/w", "context": {"a": 1}}
     assert not await port.turn("matrix/!x", "weather?", {}, "dev/w")  # not running
+
+
+@pytest.mark.asyncio
+async def test_a_queued_turn_returns_without_running_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The gateway gives chats.turn seconds, a model turn takes minutes: the port only
+    # queues, so the call returns at once and the Core's consumer does the rest.
+    import core.core_initializer as ci
+    from core import message_queue
+
+    monkeypatch.setattr(ci, "INTERFACE_REGISTRY", {"telegram_bot": object()})
+    queued: list[Any] = []
+
+    async def fake(bot: Any, message: Any, **kw: Any) -> None:
+        queued.append(message)
+
+    monkeypatch.setattr(message_queue, "enqueue_low_priority", fake)
+    assert await asyncio.wait_for(
+        CoreChats().turn("telegram_bot/7", "w", {}, "dev/w"), 1
+    )
+    assert len(queued) == 1

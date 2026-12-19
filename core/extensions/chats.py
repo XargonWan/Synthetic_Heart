@@ -216,7 +216,6 @@ class CoreChats:
         from datetime import datetime, timezone
         from types import SimpleNamespace
 
-        from core.auto_response import request_llm_delivery
         from core.core_initializer import INTERFACE_REGISTRY
 
         name = path.split("/", 1)[0]
@@ -228,12 +227,16 @@ class CoreChats:
             chat_id: Any = int(chat_part)
         except ValueError:
             chat_id = chat_part
+        hint = (
+            f"Send it as a message on interface_path '{path}': emit a send_message action "
+            "addressed to that interface_path. "
+        )
         # The turn is anchored to the real recipient: without it the delivery would go to
         # ``<interface>/-1``.
         message = SimpleNamespace(
             chat_id=chat_id,
-            message_id=0,
-            text=text,
+            message_id=f"ext_chat_turn_{reason}_{time.monotonic_ns()}",
+            text=hint + text,
             interface_path=path,
             date=datetime.now(timezone.utc),
             from_user=SimpleNamespace(
@@ -241,19 +244,23 @@ class CoreChats:
             ),
             chat=SimpleNamespace(id=chat_id, type="private"),
         )
-        hint = (
-            f"Send it as a message on interface_path '{path}': emit a send_message action "
-            "addressed to that interface_path. "
+        # Queue it like any other background turn (a web-search second pass, a reminder):
+        # the Core's consumer runs it when it is its turn and yields to people. Running
+        # the model here would hold the gateway call for the whole turn (minutes), and it
+        # is cancelled at the call's timeout, so nothing was ever delivered.
+        from core import message_queue
+
+        await message_queue.enqueue_low_priority(
+            interface,
+            message,
+            context_memory={
+                "skip_history": True,
+                "beat_type": "extension_delivery",
+                "allowed_action_types": ["send_message"],
+                "extension": {"id": reason, "context": context},
+            },
+            interface_id=name,
+            original_message=None,
+            priority=message_queue.PRIORITY_LOW,
         )
-        prompt = hint + text
-        return bool(
-            await request_llm_delivery(
-                message=message,
-                interface=interface,
-                context={
-                    "input": {"type": "event_reminder", "text": prompt},
-                    "extension": {"id": reason, "context": context},
-                },
-                reason=f"extension:{reason}",
-            )
-        )
+        return True

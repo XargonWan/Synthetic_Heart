@@ -25,8 +25,10 @@ from __future__ import annotations
 # - ``web_search_result``: a completed background web search delivered as a
 #   second turn on the originating interface; Synth reports the findings to the
 #   user, so it must be allowed to emit ``message_*`` actions.
+# - ``extension_delivery``: a turn an extension asked for (``chats.turn``) whose
+#   answer goes to the chat its operator named; the model must send it.
 OUTBOUND_BEAT_TYPES: frozenset[str] = frozenset(
-    {"observer", "scheduled_reminder", "web_search_result"}
+    {"observer", "scheduled_reminder", "web_search_result", "extension_delivery"}
 )
 
 
