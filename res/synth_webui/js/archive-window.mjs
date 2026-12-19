@@ -62,7 +62,7 @@ export function createArchiveModal() {
                 <div class="archive-title">Archives</div>
                 <div class="archive-controls">
                     <button id="archive-refresh" class="pill secondary">Refresh</button>
-                    <button id="archive-close" class="pill ghost" title="Close" style="margin-left:6px;font-weight:700;">✕</button>
+                    <button id="archive-close" class="pill ghost" title="Close" style="margin-left:6px;">✕</button>
                 </div>
             </div>
             <div class="archive-list" id="archive-list" style="flex:1 1 auto;overflow:auto;padding:12px;">
@@ -71,8 +71,8 @@ export function createArchiveModal() {
             <div class="archive-footer" style="padding:12px;border-top:1px solid var(--border);display:flex;gap:8px;align-items:center;justify-content:space-between;">
                 <div>
                     <button id="archive-edit" class="pill secondary" type="button">Edit</button>
-                    <button id="archive-delete-btn" class="pill secondary" type="button" style="display:none">Delete</button>
-                    <button id="archive-restore-btn" class="pill" type="button" style="display:none">Restore</button>
+                    <button id="archive-delete-btn" class="pill secondary" type="button" style="display:none;">Delete</button>
+                    <button id="archive-restore-btn" class="pill" type="button" style="display:none;">Restore</button>
                 </div>
                 <div id="archive-pagination" style="display:flex;gap:8px;align-items:center;">
                 </div>

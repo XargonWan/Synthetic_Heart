@@ -372,3 +372,22 @@ def test_the_dream_module_reads_the_envelope_only():
     ).read_text(encoding="utf-8")
     assert "ai_diary d ON g.diary_entry_id" not in source
     assert "or diary_content" not in source
+
+
+def test_a_wake_up_a_fraction_before_the_due_time_still_waits(monkeypatch):
+    """Truncating to whole seconds fired the dream ~16 times in the last second."""
+    import plugins.grillo.grillo_dream as mod
+
+    class _FrozenDatetime(datetime):
+        @classmethod
+        def utcnow(cls):
+            return datetime(2026, 12, 18, 3, 59, 59, 600000)
+
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 18, 3, 59, 59, 600000, tzinfo=tz)
+
+    monkeypatch.setattr(mod, "datetime", _FrozenDatetime)
+    monkeypatch.setattr(mod, "get_local_timezone", lambda: timezone.utc)
+
+    assert GrilloDreamPlugin()._seconds_until_next_run("04:00") == 1

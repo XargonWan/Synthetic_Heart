@@ -4,9 +4,6 @@ from pathlib import Path
 
 
 def test_mobile_auto_restore_comment_present():
-    legacy_tpl = Path("core/webui_templates/synth_webui_index.html").read_text(
-        encoding="utf-8"
-    )
     shell_tpl = Path("core/webui_templates/synth_webui_shell.html").read_text(
         encoding="utf-8"
     )
@@ -18,9 +15,6 @@ def test_mobile_auto_restore_comment_present():
     chat_window_js = Path("res/synth_webui/js/chat-window.mjs").read_text(
         encoding="utf-8"
     )
-
-    # Legacy index remains present, but runtime behavior moved into shell + modular JS.
-    assert "runtime uses synth_webui_shell.html + modular JS" in legacy_tpl
 
     # Chat restore button and home-stage layout live in current shell/home templates.
     assert ".chat-toggle-btn" in shell_tpl

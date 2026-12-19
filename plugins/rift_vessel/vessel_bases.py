@@ -16,9 +16,9 @@ scope tuple. There is **no catalogue** of predefined bases — Synth decides wha
 counts as a base.
 
 Every base carries a three-level structural **scope** identical to the goal
-store: ``scope`` / ``game`` / ``world``. Minecraft bases are pinned
-``scope="vessel"`` / ``game="minecraft"`` / ``world=<server slug>`` by the
-Minecraft shim (:mod:`plugins.rift_vessel.minecraft.bases`).
+store: ``scope`` / ``game`` / ``world``. A world's bases are pinned
+``scope="vessel"`` / ``game=<connector>`` / ``world=<server slug>`` by the extension API
+(:mod:`core.extensions.vessel_records`).
 
 Design notes
 ------------
@@ -414,11 +414,16 @@ async def update_base(
     kind: str | None = None,
     note: str | None = None,
     status: str | None = None,
+    scope: Any = None,
+    game: Any = None,
+    world: Any = None,
 ) -> Dict[str, Any]:
     """Update an existing base by id (fail-safe).
 
     Any argument left ``None`` is untouched; ``status`` may be set to
-    ``abandoned`` to retire a base without deleting it. Returns a status dict.
+    ``abandoned`` to retire a base without deleting it. With ``scope`` the base must
+    belong to that ``scope / game / world`` tuple (the call updates nothing otherwise).
+    Returns a status dict.
     """
     await init_base_table()
     try:
@@ -445,11 +450,15 @@ async def update_base(
         sets.append("status = %s")
         params.append(status)
     params.append(bid)
+    where = "id = %s"
+    if scope is not None:
+        where += " AND scope = %s AND game = %s AND world = %s"
+        params.extend((_coerce_scope(scope), _coerce_scope(game), _coerce_scope(world)))
     try:
         async with get_conn_ctx() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
-                    f"UPDATE vessel_bases SET {', '.join(sets)} WHERE id = %s",
+                    f"UPDATE vessel_bases SET {', '.join(sets)} WHERE {where}",
                     tuple(params),
                 )
                 updated = getattr(cur, "rowcount", 0) or 0
@@ -460,8 +469,11 @@ async def update_base(
         return {"status": "error", "message": str(exc)}
 
 
-async def delete_base(base_id: int) -> Dict[str, Any]:
-    """Delete a single base by id (fail-safe)."""
+async def delete_base(
+    base_id: int, scope: Any = None, game: Any = None, world: Any = None
+) -> Dict[str, Any]:
+    """Delete a single base by id (fail-safe). With ``scope`` only a base of that
+    ``scope / game / world`` tuple is deleted."""
     await init_base_table()
     try:
         bid = int(base_id)
@@ -470,7 +482,19 @@ async def delete_base(base_id: int) -> Dict[str, Any]:
     try:
         async with get_conn_ctx() as conn:
             async with conn.cursor() as cur:
-                await cur.execute("DELETE FROM vessel_bases WHERE id = %s", (bid,))
+                if scope is None:
+                    await cur.execute("DELETE FROM vessel_bases WHERE id = %s", (bid,))
+                else:
+                    await cur.execute(
+                        "DELETE FROM vessel_bases WHERE id = %s "
+                        "AND scope = %s AND game = %s AND world = %s",
+                        (
+                            bid,
+                            _coerce_scope(scope),
+                            _coerce_scope(game),
+                            _coerce_scope(world),
+                        ),
+                    )
                 deleted = getattr(cur, "rowcount", 0) or 0
                 await conn.commit()
         log_info(f"{LOG_PREFIX} deleted base id={bid}")

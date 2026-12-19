@@ -172,7 +172,7 @@
 
             // Initialize Chat window module (separate file) and attach header tools
             try {
-                import('./chat-window.mjs?v=20260323-expression-fix').then(async (mod) => {
+                import('./chat-window.mjs?v=20261212-chat-height').then(async (mod) => {
                     try {
                         if (mod && typeof mod.createChatWindow === 'function') {
                             // Ensure the Home section (and #chat mount) is available before creating the window
@@ -328,7 +328,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
         const logSearchInput = document.getElementById('log-search');
         const chatPanel = document.getElementById('chat');
         const chatToggleBtn = document.getElementById('chat-toggle');
-        const componentsCortexSummary = document.getElementById('components-cortex-summary');
         const componentsCortexList = document.getElementById('components-cortex-list');
         const componentsInterfacesList = document.getElementById('components-interfaces-list');
         const componentsPluginsList = document.getElementById('components-plugins-list');
@@ -1093,6 +1092,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                 }
                             } catch (e) { /* ignore */ }
                             try { saveState(opts.id); } catch (e) { /* ignore */ }
+                            try { if (typeof opts.onrestored === 'function') opts.onrestored(); } catch (e) { /* ignore */ }
                         }, 0);
                     },
                     onmove: function() {
@@ -1260,7 +1260,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         return window.SynthWindowManager.ensureChatWindow();
                     }
                     // Fallback: lazy-create the chat window via module
-                    try { import('./chat-window.mjs?v=20260323-expression-fix').then((mod) => { try { if (mod && typeof mod.createChatWindow === 'function') mod.createChatWindow(); } catch (e) {} }).catch(() => {}); } catch (e) {}
+                    try { import('./chat-window.mjs?v=20261212-chat-height').then((mod) => { try { if (mod && typeof mod.createChatWindow === 'function') mod.createChatWindow(); } catch (e) {} }).catch(() => {}); } catch (e) {}
                     return null;
                 } catch (e) { return null; }
             }
@@ -1313,6 +1313,216 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
         // function is intentionally minimal: engines or other modules can
         // override `window.refreshConfig` with a richer implementation when
         // available.
+        async function renderAccentControl(card, container, accentItem, onChanged) {
+            if (!card || !container || !accentItem) return;
+            card.style.display = 'block';
+            container.innerHTML = '';
+            const current = (typeof accentItem.value === 'string' && accentItem.value) ? accentItem.value : (accentItem.default || '#6bfefe');
+            const isEditable = !(accentItem.readonly || accentItem.env_override);
+            let previewVal = null;
+            const isValidHex = (val) => /^#([0-9a-f]{3}){1,2}$/i.test(String(val || ''));
+
+            const presets = (window.__SYNTH_CONFIG && window.__SYNTH_CONFIG.WEBUI_ACCENT_PRESETS) || ['#6bfefe','#ff6bd6','#18c98c','#ffd166','#ff9ecb'];
+            const presetsWrap = document.createElement('div');
+            presetsWrap.className = 'accent-presets';
+
+            const colorInput = document.createElement('input');
+            colorInput.type = 'color';
+            colorInput.value = current;
+            colorInput.className = 'accent-color-input';
+            colorInput.disabled = !isEditable;
+            colorInput.addEventListener('input', (ev) => {
+                previewVal = ev.target.value;
+                try { const c = previewVal; document.documentElement.style.setProperty('--accent', c); const [r,g,b2] = _hexToRgb(c); document.documentElement.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b2}, 0.16)`); document.documentElement.style.setProperty('--accent-r', String(r)); document.documentElement.style.setProperty('--accent-g', String(g)); document.documentElement.style.setProperty('--accent-b', String(b2)); document.documentElement.style.setProperty('--accent-contrast', pickAccentContrastFromHex(c)); document.documentElement.style.setProperty('--accent-dark', pickAccentDarkFromHex(c)); } catch (e) {}
+                setActivePreset(previewVal);
+            });
+
+            // Custom blob: last swatch of the row. Shows the current custom
+            // color when one is set, otherwise a rainbow badge; clicking it
+            // opens the native hex color wheel.
+            const customBtn = document.createElement('button');
+            customBtn.type = 'button';
+            customBtn.className = 'accent-preset-custom';
+            customBtn.title = 'Custom color';
+            customBtn.disabled = !isEditable;
+            const paintCustom = (val) => {
+                const valid = isValidHex(val);
+                const needle = String(val || '').toLowerCase();
+                const isCustom = valid && !presets.some((p) => String(p || '').toLowerCase() === needle);
+                customBtn.classList.toggle('is-active', isCustom);
+                customBtn.style.background = isCustom ? val : '';
+                customBtn.textContent = isCustom ? '' : '+';
+                customBtn.setAttribute('aria-label', isCustom ? `Custom color ${val}` : 'Pick a custom accent color');
+            };
+            customBtn.addEventListener('click', () => {
+                if (!colorInput.disabled) colorInput.click();
+            });
+
+            // Tether the hidden color input to the blob: the wrapper is
+            // position:relative and the input covers the blob exactly, so
+            // the native hex picker opens anchored at the blob instead of
+            // the bottom of the screen.
+            const customWrap = document.createElement('span');
+            customWrap.className = 'accent-preset-custom-wrap';
+            colorInput.title = 'Custom color';
+            customWrap.appendChild(customBtn);
+            customWrap.appendChild(colorInput);
+
+            const setActivePreset = (val) => {
+                const needle = String(val || '').toLowerCase();
+                presetsWrap.querySelectorAll('button[data-color]').forEach((btn) => {
+                    const btnColor = String(btn.getAttribute('data-color') || '').toLowerCase();
+                    btn.classList.toggle('is-active', !!needle && btnColor === needle);
+                });
+                paintCustom(val);
+            };
+
+            presets.forEach((c) => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.style.background = c;
+                b.title = c;
+                b.setAttribute('data-color', c);
+                b.addEventListener('click', () => {
+                    previewVal = c;
+                    try { document.documentElement.style.setProperty('--accent', c); const [r,g,b2] = _hexToRgb(c); document.documentElement.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b2}, 0.16)`); document.documentElement.style.setProperty('--accent-r', String(r)); document.documentElement.style.setProperty('--accent-g', String(g)); document.documentElement.style.setProperty('--accent-b', String(b2)); document.documentElement.style.setProperty('--accent-contrast', pickAccentContrastFromHex(c)); document.documentElement.style.setProperty('--accent-dark', pickAccentDarkFromHex(c)); } catch (e) {}
+                    setActivePreset(c);
+                });
+                presetsWrap.appendChild(b);
+            });
+            presetsWrap.appendChild(customWrap);
+
+            setActivePreset(current);
+
+            const applyBtn = document.createElement('button');
+            applyBtn.type = 'button';
+            applyBtn.className = 'pill pill-accent';
+            applyBtn.textContent = 'Apply';
+            applyBtn.disabled = !isEditable;
+            applyBtn.addEventListener('click', async () => {
+                const val = previewVal || colorInput.value;
+                try {
+                    const payload = { key: accentItem.key, value: val };
+                    const res = await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+                    if (res.ok) {
+                        setActivePreset(val);
+                        if (typeof onChanged === 'function') await onChanged();
+                    } else {
+                        const txt = await res.text();
+                        window.showToast && window.showToast('Save failed: ' + txt, true);
+                    }
+                } catch (e) {
+                    window.showToast && window.showToast('Save failed', true);
+                }
+            });
+
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'pill';
+            cancelBtn.textContent = 'Cancel';
+            cancelBtn.disabled = !isEditable;
+            cancelBtn.addEventListener('click', () => {
+                previewVal = null;
+                colorInput.value = current;
+                try { const c = current; document.documentElement.style.setProperty('--accent', c); const [r,g,b2] = _hexToRgb(c); document.documentElement.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b2}, 0.16)`); document.documentElement.style.setProperty('--accent-r', String(r)); document.documentElement.style.setProperty('--accent-g', String(g)); document.documentElement.style.setProperty('--accent-b', String(b2)); document.documentElement.style.setProperty('--accent-contrast', pickAccentContrastFromHex(c)); document.documentElement.style.setProperty('--accent-dark', pickAccentDarkFromHex(c)); } catch (e) {}
+                setActivePreset(current);
+            });
+
+            const resetBtn = document.createElement('button');
+            resetBtn.type = 'button';
+        resetBtn.className = 'pill';
+            resetBtn.textContent = 'Reset';
+            resetBtn.disabled = !isEditable;
+            resetBtn.addEventListener('click', async () => {
+                const def = accentItem.default || '#6bfefe';
+                previewVal = def;
+                colorInput.value = def;
+                setActivePreset(def);
+                try { const payload = { key: accentItem.key, value: def }; const res = await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); if (res.ok && typeof onChanged === 'function') await onChanged(); } catch (e) { window.showToast && window.showToast('Save failed', true); }
+            });
+
+            const actions = document.createElement('div');
+            actions.className = 'accent-actions';
+            actions.appendChild(applyBtn);
+            actions.appendChild(cancelBtn);
+            actions.appendChild(resetBtn);
+
+            container.appendChild(presetsWrap);
+            container.appendChild(actions);
+        }
+
+        // Persona tab: the synth's name, its avatar (profile picture) and the WebUI accent colour.
+        // They are configuration variables like any other, but they describe the persona, so they
+        // are drawn here and left out of the Settings list (``refreshConfig``).
+        async function mountPersonaCards() {
+            const nameCard = document.getElementById('persona-name-card');
+            const avatarCard = document.getElementById('persona-avatar-card');
+            const accentCard = document.getElementById('persona-appearance-card');
+            if (!nameCard && !avatarCard && !accentCard) return;
+            let items = [];
+            try {
+                const res = await fetch((window.__getApiBase ? window.__getApiBase() : '') + '/api/config');
+                if (res.ok) {
+                    const payload = await res.json();
+                    items = Array.isArray(payload.items) ? payload.items : [];
+                }
+            } catch (e) { /* the cards stay hidden */ }
+
+            const nameItem = items.find((it) => it && it.key === 'SYNTH_NAME');
+            const nameInput = document.getElementById('persona-name-input');
+            const nameSave = document.getElementById('persona-name-save');
+            if (nameCard && nameInput && nameSave) {
+                nameCard.style.display = nameItem ? '' : 'none';
+                if (nameItem) {
+                    nameInput.value = String(nameItem.value || '');
+                    const editable = !(nameItem.readonly || nameItem.env_override);
+                    nameInput.disabled = !editable;
+                    nameSave.disabled = !editable;
+                    if (!nameSave.dataset.bound) {
+                        nameSave.dataset.bound = '1';
+                        nameSave.addEventListener('click', async () => {
+                            const value = nameInput.value.trim();
+                            if (!value) { window.showToast && window.showToast('The name cannot be empty', true); return; }
+                            try {
+                                const res = await fetch((window.__getApiBase ? window.__getApiBase() : '') + '/api/config', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ key: 'SYNTH_NAME', value }),
+                                });
+                                if (res.ok) {
+                                    window.showToast && window.showToast('Name saved');
+                                } else {
+                                    window.showToast && window.showToast('Save failed: ' + (await res.text()), true);
+                                }
+                            } catch (e) {
+                                window.showToast && window.showToast('Save failed', true);
+                            }
+                        });
+                    }
+                }
+            }
+
+            const avatarItem = items.find((it) => it && it.ui_type === 'avatar');
+            const avatarHost = document.getElementById('persona-avatar-host');
+            if (avatarCard && avatarHost) {
+                avatarCard.style.display = avatarItem ? '' : 'none';
+                if (avatarItem && !avatarHost.firstElementChild && typeof window.createSynthAvatarEditor === 'function') {
+                    avatarHost.appendChild(window.createSynthAvatarEditor());
+                }
+            }
+
+            const accentContainer = document.getElementById('persona-appearance-input');
+            const accentItem = items.find((it) => it && it.key === 'WEBUI_ACCENT_COLOR');
+            if (accentCard && accentContainer) {
+                if (accentItem) {
+                    await renderAccentControl(accentCard, accentContainer, accentItem, mountPersonaCards);
+                } else {
+                    accentCard.style.display = 'none';
+                }
+            }
+        }
+        window.mountPersonaCards = mountPersonaCards;
+
         async function refreshConfig() {
             try {
                 const configGeneralListEl = document.getElementById('config-general-list');
@@ -1478,7 +1688,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                             const uploadBtn = document.createElement('button');
                             uploadBtn.type = 'button';
-                            uploadBtn.className = 'btn-ghost';
+                            uploadBtn.className = 'pill';
                             uploadBtn.textContent = 'Upload';
                             uploadBtn.disabled = !isEditable;
                             uploadBtn.addEventListener('click', async () => {
@@ -1538,7 +1748,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                             const addBtn = document.createElement('button');
                             addBtn.type = 'button';
-                            addBtn.className = 'btn-ghost';
+                            addBtn.className = 'pill';
                             addBtn.textContent = '+ Add peer SyntH';
                             addBtn.disabled = !isEditable;
 
@@ -1570,7 +1780,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                                     const removeBtn = document.createElement('button');
                                     removeBtn.type = 'button';
-                                    removeBtn.className = 'btn-ghost';
+                                    removeBtn.className = 'pill';
                                     removeBtn.textContent = 'Remove';
                                     removeBtn.disabled = !isEditable;
 
@@ -1715,7 +1925,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             const applyBtn = document.createElement('button');
                             applyBtn.type = 'button';
                             applyBtn.textContent = 'Apply';
-                            applyBtn.className = 'apply';
+                            applyBtn.className = 'pill pill-accent';
                             applyBtn.disabled = !isEditable;
                             applyBtn.addEventListener('click', async () => {
                                 const val = previewValue || colorInput.value;
@@ -1726,7 +1936,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             const cancelBtn = document.createElement('button');
                             cancelBtn.type = 'button';
                             cancelBtn.textContent = 'Cancel';
-                            cancelBtn.className = 'cancel';
+                            cancelBtn.className = 'pill';
                             cancelBtn.disabled = !isEditable;
                             cancelBtn.addEventListener('click', () => {
                                 // revert preview to authoritative value
@@ -1747,6 +1957,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                             const reset = document.createElement('button');
                             reset.type = 'button';
+                            reset.className = 'pill';
                             reset.textContent = 'Reset';
                             reset.disabled = !isEditable;
                             reset.addEventListener('click', async () => {
@@ -1900,7 +2111,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                             const addBtn = document.createElement('button');
                             addBtn.type = 'button';
-                            addBtn.className = 'btn-ghost';
+                            addBtn.className = 'pill';
                             addBtn.textContent = '+ Add action';
                             addBtn.disabled = !isEditable || !options.length;
 
@@ -1933,7 +2144,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                                     const removeBtn = document.createElement('button');
                                     removeBtn.type = 'button';
-                                    removeBtn.className = 'btn-ghost';
+                                    removeBtn.className = 'pill';
                                     removeBtn.textContent = 'Remove';
                                     removeBtn.disabled = !isEditable;
 
@@ -1995,7 +2206,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                             const addBtn = document.createElement('button');
                             addBtn.type = 'button';
-                            addBtn.className = 'btn-ghost';
+                            addBtn.className = 'pill';
                             addBtn.textContent = '+ Add trainer';
                             addBtn.disabled = !isEditable || !interfaceOptions.length;
 
@@ -2053,7 +2264,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                                     const removeBtn = document.createElement('button');
                                     removeBtn.type = 'button';
-                                    removeBtn.className = 'btn-ghost';
+                                    removeBtn.className = 'pill';
                                     removeBtn.textContent = 'Remove';
                                     removeBtn.disabled = !isEditable;
 
@@ -2418,15 +2629,11 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                     });
                 };
 
-                const accentItem = items.find(it => (it.key && it.key === 'WEBUI_ACCENT_COLOR') || (it.label && /accent\s*color/i.test(it.label)));
-                const accentCard = document.getElementById('config-accent-card');
-                const accentContainer = document.getElementById('config-accent-input-container');
-                const themeCard = document.getElementById('config-theme-card');
-                const themeContainer = document.getElementById('config-theme-input-container');
-                const omitAccent = !!accentItem && ((accentCard && accentContainer) || (themeCard && themeContainer));
-
-                const general = items.filter((item) => !item.advanced && (!omitAccent || item.key !== 'WEBUI_ACCENT_COLOR'));
-                const advanced = items.filter((item) => item.advanced && (!omitAccent || item.key !== 'WEBUI_ACCENT_COLOR'));
+                // Drawn by the Persona tab instead (``mountPersonaCards``).
+                const inPersonaTab = (item) =>
+                    item.key === 'WEBUI_ACCENT_COLOR' || item.key === 'SYNTH_NAME' || item.ui_type === 'avatar';
+                const general = items.filter((item) => !item.advanced && !inPersonaTab(item));
+                const advanced = items.filter((item) => item.advanced && !inPersonaTab(item));
 
                 const settingsHelper = window.SynthSettings;
                 if (settingsHelper && typeof settingsHelper.bindConfigSearch === 'function') {
@@ -2453,155 +2660,8 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                 }
 
 
-                // --- Render a prominent Accent control at the top of Settings (Appearance card)
-                try {
-                    const renderAccentControl = async (card, container) => {
-                        if (!card || !container || !accentItem) return;
-                        card.style.display = 'block';
-                        container.innerHTML = '';
-                        const current = (typeof accentItem.value === 'string' && accentItem.value) ? accentItem.value : (accentItem.default || '#6bfefe');
-                        const isEditable = !(accentItem.readonly || accentItem.env_override);
-                        let previewVal = null;
-                        const isValidHex = (val) => /^#([0-9a-f]{3}){1,2}$/i.test(String(val || ''));
-
-                        const presets = (window.__SYNTH_CONFIG && window.__SYNTH_CONFIG.WEBUI_ACCENT_PRESETS) || ['#6bfefe','#ff6bd6','#18c98c','#ffd166','#ff9ecb'];
-                        const presetsWrap = document.createElement('div');
-                        presetsWrap.className = 'accent-presets';
-
-                        const colorInput = document.createElement('input');
-                        colorInput.type = 'color';
-                        colorInput.value = current;
-                        colorInput.className = 'accent-color-input';
-                        colorInput.disabled = !isEditable;
-                        colorInput.addEventListener('input', (ev) => {
-                            previewVal = ev.target.value;
-                            try { const c = previewVal; document.documentElement.style.setProperty('--accent', c); const [r,g,b2] = _hexToRgb(c); document.documentElement.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b2}, 0.16)`); document.documentElement.style.setProperty('--accent-r', String(r)); document.documentElement.style.setProperty('--accent-g', String(g)); document.documentElement.style.setProperty('--accent-b', String(b2)); document.documentElement.style.setProperty('--accent-contrast', pickAccentContrastFromHex(c)); document.documentElement.style.setProperty('--accent-dark', pickAccentDarkFromHex(c)); } catch (e) {}
-                            setActivePreset(previewVal);
-                        });
-
-                        // Custom blob: last swatch of the row. Shows the current custom
-                        // color when one is set, otherwise a rainbow badge; clicking it
-                        // opens the native hex color wheel.
-                        const customBtn = document.createElement('button');
-                        customBtn.type = 'button';
-                        customBtn.className = 'accent-preset-custom';
-                        customBtn.title = 'Custom color';
-                        customBtn.disabled = !isEditable;
-                        const paintCustom = (val) => {
-                            const valid = isValidHex(val);
-                            const needle = String(val || '').toLowerCase();
-                            const isCustom = valid && !presets.some((p) => String(p || '').toLowerCase() === needle);
-                            customBtn.classList.toggle('is-active', isCustom);
-                            customBtn.style.background = isCustom ? val : '';
-                            customBtn.textContent = isCustom ? '' : '+';
-                            customBtn.setAttribute('aria-label', isCustom ? `Custom color ${val}` : 'Pick a custom accent color');
-                        };
-                        customBtn.addEventListener('click', () => {
-                            if (!colorInput.disabled) colorInput.click();
-                        });
-
-                        // Tether the hidden color input to the blob: the wrapper is
-                        // position:relative and the input covers the blob exactly, so
-                        // the native hex picker opens anchored at the blob instead of
-                        // the bottom of the screen.
-                        const customWrap = document.createElement('span');
-                        customWrap.className = 'accent-preset-custom-wrap';
-                        colorInput.title = 'Custom color';
-                        customWrap.appendChild(customBtn);
-                        customWrap.appendChild(colorInput);
-
-                        const setActivePreset = (val) => {
-                            const needle = String(val || '').toLowerCase();
-                            presetsWrap.querySelectorAll('button[data-color]').forEach((btn) => {
-                                const btnColor = String(btn.getAttribute('data-color') || '').toLowerCase();
-                                btn.classList.toggle('is-active', !!needle && btnColor === needle);
-                            });
-                            paintCustom(val);
-                        };
-
-                        presets.forEach((c) => {
-                            const b = document.createElement('button');
-                            b.type = 'button';
-                            b.style.background = c;
-                            b.title = c;
-                            b.setAttribute('data-color', c);
-                            b.addEventListener('click', () => {
-                                previewVal = c;
-                                try { document.documentElement.style.setProperty('--accent', c); const [r,g,b2] = _hexToRgb(c); document.documentElement.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b2}, 0.16)`); document.documentElement.style.setProperty('--accent-r', String(r)); document.documentElement.style.setProperty('--accent-g', String(g)); document.documentElement.style.setProperty('--accent-b', String(b2)); document.documentElement.style.setProperty('--accent-contrast', pickAccentContrastFromHex(c)); document.documentElement.style.setProperty('--accent-dark', pickAccentDarkFromHex(c)); } catch (e) {}
-                                setActivePreset(c);
-                            });
-                            presetsWrap.appendChild(b);
-                        });
-                        presetsWrap.appendChild(customWrap);
-
-                        setActivePreset(current);
-
-                        const applyBtn = document.createElement('button');
-                        applyBtn.type = 'button';
-                        applyBtn.className = 'apply';
-                        applyBtn.textContent = 'Apply';
-                        applyBtn.disabled = !isEditable;
-                        applyBtn.addEventListener('click', async () => {
-                            const val = previewVal || colorInput.value;
-                            try {
-                                const payload = { key: accentItem.key, value: val };
-                                const res = await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-                                if (res.ok) {
-                                    setActivePreset(val);
-                                    await refreshConfig();
-                                } else {
-                                    const txt = await res.text();
-                                    window.showToast && window.showToast('Save failed: ' + txt, true);
-                                }
-                            } catch (e) {
-                                window.showToast && window.showToast('Save failed', true);
-                            }
-                        });
-
-                        const cancelBtn = document.createElement('button');
-                        cancelBtn.type = 'button';
-                        cancelBtn.className = 'cancel';
-                        cancelBtn.textContent = 'Cancel';
-                        cancelBtn.disabled = !isEditable;
-                        cancelBtn.addEventListener('click', () => {
-                            previewVal = null;
-                            colorInput.value = current;
-                            try { const c = current; document.documentElement.style.setProperty('--accent', c); const [r,g,b2] = _hexToRgb(c); document.documentElement.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b2}, 0.16)`); document.documentElement.style.setProperty('--accent-r', String(r)); document.documentElement.style.setProperty('--accent-g', String(g)); document.documentElement.style.setProperty('--accent-b', String(b2)); document.documentElement.style.setProperty('--accent-contrast', pickAccentContrastFromHex(c)); document.documentElement.style.setProperty('--accent-dark', pickAccentDarkFromHex(c)); } catch (e) {}
-                            setActivePreset(current);
-                        });
-
-                        const resetBtn = document.createElement('button');
-                        resetBtn.type = 'button';
-                        resetBtn.textContent = 'Reset';
-                        resetBtn.disabled = !isEditable;
-                        resetBtn.addEventListener('click', async () => {
-                            const def = accentItem.default || '#6bfefe';
-                            previewVal = def;
-                            colorInput.value = def;
-                            setActivePreset(def);
-                            try { const payload = { key: accentItem.key, value: def }; const res = await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); if (res.ok) await refreshConfig(); } catch (e) { window.showToast && window.showToast('Save failed', true); }
-                        });
-
-                        const actions = document.createElement('div');
-                        actions.className = 'accent-actions';
-                        actions.appendChild(applyBtn);
-                        actions.appendChild(cancelBtn);
-                        actions.appendChild(resetBtn);
-
-                        container.appendChild(presetsWrap);
-                        container.appendChild(actions);
-                    };
-
-                    if (accentItem) {
-                        await renderAccentControl(accentCard, accentContainer);
-                        await renderAccentControl(themeCard, themeContainer);
-                    } else {
-                        if (accentCard) accentCard.style.display = 'none';
-                        if (themeCard) themeCard.style.display = 'none';
-                    }
-                } catch (e) {
-                    console.error('[synth_webui] Failed to render theme preview', e);
-                }
+                // The accent colour, the synth's name and the avatar live in the Persona tab
+                // (``mountPersonaCards``), not in this list.
             } catch (e) {
                 console.error('[synth_webui] Failed to load configuration', e);
                 const configGeneralListEl = document.getElementById('config-general-list');
@@ -2930,9 +2990,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
             if (appliedModel) {
                 const modelSearch = document.getElementById('cortex-model-search');
-                const modelLabel = document.getElementById('cortex-engine-model');
                 if (modelSearch) modelSearch.value = appliedModel;
-                if (modelLabel) modelLabel.textContent = `model: ${appliedModel}`;
             }
         }
 
@@ -3071,7 +3129,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
         async function loadComponentsSummary() {
                 try {
-                    const componentsCortexSummaryEl = document.getElementById('components-cortex-summary');
                     const componentsCortexListEl = document.getElementById('components-cortex-list');
                     const componentsInterfacesListEl = document.getElementById('components-interfaces-list');
                     // Classic vertical plugins list (legacy) OR the new two-column banner list.
@@ -3081,7 +3138,9 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                     const componentsAurisListEl = document.getElementById('components-auris-list');
                     const componentsLiveListEl = document.getElementById('components-live-list');
                     const componentsIrisListEl = document.getElementById('components-iris-list');
-                    if (!componentsCortexListEl && !componentsInterfacesListEl && !componentsPluginsListEl && !pluginsBannerListEl && !componentsVoxListEl && !componentsAurisListEl && !componentsLiveListEl && !componentsIrisListEl) return;
+                    // The Engines tab has no list containers any more: its selectors are what this fills.
+                    const engineSelectsEl = document.getElementById('cortex-engine-select');
+                    if (!engineSelectsEl && !componentsCortexListEl && !componentsInterfacesListEl && !componentsPluginsListEl && !pluginsBannerListEl && !componentsVoxListEl && !componentsAurisListEl && !componentsLiveListEl && !componentsIrisListEl) return;
                     const [res, cfgRes] = await Promise.all([
                         fetch('/api/components'),
                         fetch('/api/config').catch(() => null),
@@ -3129,21 +3188,12 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                     }
                     data = await res.json();
 
-                    // Cortex summary
-                    if (componentsCortexSummaryEl && data.cortex) {
-                        componentsCortexSummaryEl.textContent = `Active engine: ${data.cortex.active_engine || '—'} (cortex: ${data.cortex.active_kind || '—'})`;
-                    }
-
                     const cortexKindSelect = document.getElementById('cortex-kind-select');
                     const engineSelect = document.getElementById('cortex-engine-select');
-                    const engineModelLabel = document.getElementById('cortex-engine-model');
-                    const engineLabel = document.getElementById('cortex-engine-label');
-                    const engineLoginStateLabel = document.getElementById('cortex-engine-login-state');
                     const engineLoginBtn = document.getElementById('cortex-login-btn');
                     const engineLoginWarning = document.getElementById('cortex-login-warning');
                     const engineLoginWarningSelkies = document.getElementById('cortex-login-warning-selkies');
                     const engineLoginWarningUrl = document.getElementById('cortex-login-warning-url');
-                    const devToggle = document.getElementById('dev-components-toggle');
 
                     const getEngineByName = (name) => {
                         const engines = (data.cortex && Array.isArray(data.cortex.engines)) ? data.cortex.engines : [];
@@ -3208,12 +3258,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             });
                         }
 
-                        // Update info field with active engine for this cortex
                         const active = engines.find(e => e.active) || engines.find(e => e.name === (data.cortex && data.cortex.active_engine)) || engines[0] || null;
-                        if (engineModelLabel) engineModelLabel.textContent = `model: ${active ? (active.current_model || active.display_name || active.name || '—') : '—'}`;
-                        if (engineLabel) engineLabel.textContent = active ? (active.label || active.description || '') : '';
-                        const loginState = active ? (active.login_state || (active.logged_in ? 'logged' : 'unlogged')) : '—';
-                        if (engineLoginStateLabel) engineLoginStateLabel.textContent = `state: ${loginState}`;
 
                         // --- Searchable model picker for engines with supported_models ---
                         const modelPicker = document.getElementById('cortex-model-picker');
@@ -3257,7 +3302,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                             }).then((res) => {
                                                 if (!res.ok) throw new Error('HTTP ' + res.status);
                                                 if (_engineCfgActive) _engineCfgActive.current_model = m;
-                                                if (engineModelLabel) engineModelLabel.textContent = `model: ${m}`;
                                                 if (window.showToast) window.showToast('Saved', false);
                                             }).catch((err) => {
                                                 console.error('[synth_webui] Failed to set model', err);
@@ -3300,7 +3344,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                                 }).then((res) => {
                                                     if (!res.ok) throw new Error('HTTP ' + res.status);
                                                     if (_engineCfgActive) _engineCfgActive.current_model = val;
-                                                    if (engineModelLabel) engineModelLabel.textContent = `model: ${val}`;
                                                     if (window.showToast) window.showToast('Saved', false);
                                                 }).catch((err) => {
                                                     console.error('[synth_webui] Failed to set model', err);
@@ -3376,15 +3419,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             cortexKindSelect.addEventListener('change', () => {
                                 const kind = cortexKindSelect.value;
                                 renderForCortex(kind);
-                                // Also update the detailed cards shown under the selector
-                                try {
-                                    if (componentsCortexListEl) {
-                                        const byCortex = (data.cortex && data.cortex.by_cortex) || {};
-                                        let kindEngines = byCortex[kind] || [];
-                                        if (kind === 'llm_provider') kindEngines = kindEngines.filter(e => e.is_external);
-                                        renderDetailsList(kindEngines, componentsCortexListEl);
-                                    }
-                                } catch (e) { console.debug('[synth_webui] renderForCortex: failed to re-render cards', e); }
                             });
                             cortexKindSelect.dataset.bound = '1';
                         }
@@ -3394,15 +3428,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                     const initialKind = (data.cortex && data.cortex.active_kind) || (data.cortex && data.cortex.available_kinds && data.cortex.available_kinds[0]) || 'llm_provider';
                     renderForCortex(initialKind);
 
-                    // Also make sure the initial cards reflect the selected cortex kind
-                    try {
-                        const byCortex = (data.cortex && data.cortex.by_cortex) || {};
-                        if (componentsCortexListEl) {
-                            let initEngines = byCortex[initialKind] || [];
-                            if (initialKind === 'llm_provider') initEngines = initEngines.filter(e => e.is_external);
-                            renderDetailsList(initEngines, componentsCortexListEl);
-                        }
-                    } catch (e) { console.debug('[synth_webui] init: failed to render initial cortex cards', e); }
                     // Bind engineSelect change to switch engine
                         if (engineSelect && !engineSelect.dataset.bound) {
                         engineSelect.addEventListener('change', async () => {
@@ -3454,31 +3479,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             });
                             engineLoginBtn.dataset.bound = '1';
                         }
-
-                    if (devToggle) {
-                        devToggle.checked = !!data.dev_components_enabled;
-                        if (!devToggle.dataset.bound) {
-                            devToggle.addEventListener('change', async () => {
-                                try {
-                                    const res = await fetch('/api/components/dev/toggle', {
-                                        method: 'POST',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({ enabled: devToggle.checked })
-                                    });
-                                    const resp = await res.json();
-                                    if (!res.ok) throw new Error(resp.detail || 'Request failed');
-                                    if (resp.message) {
-                                        alert(resp.message);
-                                    }
-                                } catch (e) {
-                                    console.error('[synth_webui] Failed to toggle dev components', e);
-                                    alert('Failed to toggle dev components.');
-                                    devToggle.checked = !devToggle.checked;
-                                }
-                            });
-                            devToggle.dataset.bound = '1';
-                        }
-                    }
 
                     // Shared config-row builder used by both the classic details list and
                     // the two-column plugins detail pane. `item` supplies optional context
@@ -3579,11 +3579,12 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             bar.style.cssText = 'display:flex; align-items:center; gap:8px;';
                             const saveBtn = document.createElement('button');
                             saveBtn.type = 'button';
+                            saveBtn.className = 'pill pill-accent';
                             saveBtn.textContent = 'Save';
                             saveBtn.disabled = true;
                             const reloadBtn = document.createElement('button');
                             reloadBtn.type = 'button';
-                            reloadBtn.className = 'btn-ghost';
+                            reloadBtn.className = 'pill';
                             reloadBtn.textContent = 'Reload';
                             const status = document.createElement('span');
                             status.className = 'meta';
@@ -3784,7 +3785,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             clearBtn.textContent = 'Clear';
                             clearBtn.disabled = !editable || !val;
                             clearBtn.type = 'button';
-                            clearBtn.className = 'btn-ghost';
+                            clearBtn.className = 'pill';
                             clearBtn.addEventListener('click', async () => {
                                 try {
                                     clearBtn.disabled = true;
@@ -4158,9 +4159,13 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         const flushPara = () => {
                             if (paraBuf.length) { out.push('<p>' + inline(paraBuf.join(' ')) + '</p>'); paraBuf = []; }
                         };
+                        // Each item is {ordered, text}: "1. step" makes a numbered list, "- item"
+                        // a bulleted one, each on its own line. An indented line under an item
+                        // continues it.
                         const flushList = () => {
                             if (listBuf.length) {
-                                out.push('<ul>' + listBuf.map(li => '<li>' + inline(li) + '</li>').join('') + '</ul>');
+                                const tag = listBuf[0].ordered ? 'ol' : 'ul';
+                                out.push(`<${tag}>` + listBuf.map(li => '<li>' + inline(li.text) + '</li>').join('') + `</${tag}>`);
                                 listBuf = [];
                             }
                         };
@@ -4210,8 +4215,18 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             }
                             const h = line.match(/^(#{1,6})\s+(.*)$/);
                             if (h) { flushPara(); flushList(); flushTable(); const lvl = h[1].length; out.push(`<h${lvl}>${inline(h[2])}</h${lvl}>`); continue; }
-                            const li = line.match(/^\s*[-*]\s+(.*)$/);
-                            if (li) { flushPara(); flushTable(); listBuf.push(li[1]); continue; }
+                            const li = line.match(/^\s*([-*]|\d+[.)])\s+(.*)$/);
+                            if (li) {
+                                flushPara(); flushTable();
+                                const ordered = /\d/.test(li[1]);
+                                if (listBuf.length && listBuf[0].ordered !== ordered) flushList();
+                                listBuf.push({ ordered, text: li[2] });
+                                continue;
+                            }
+                            if (listBuf.length && /^\s{2,}\S/.test(line)) {
+                                listBuf[listBuf.length - 1].text += ' ' + line.trim();
+                                continue;
+                            }
                             if (line.trim() === '') { flushPara(); flushList(); flushTable(); continue; }
                             flushList();
                             paraBuf.push(line.trim());
@@ -4230,7 +4245,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                     // Human-readable descriptions shown in the detail pane when a
                     // category header is selected. Keys must match plugin category names.
                     const CATEGORY_DESCRIPTIONS = {
-                        'Core': 'Core plugins provide the essential building blocks of SyntH: the message chain, action parsing, validation, memory, emotions and other subsystems the rest of the system depends on. These are usually required and cannot be disabled.',
+                        'Core': 'Core components provide the essential building blocks of SyntH: the message chain, action parsing, validation, memory, emotions and other subsystems the rest of the system depends on. These are usually required and cannot be disabled.',
                         'Interfaces': 'Interfaces connect SyntH to the outside world (Telegram, Discord, Matrix, the OpenAI-compatible API and more). They forward incoming messages into the single message chain and deliver outgoing responses back to each platform.',
                         'Grillo': 'G.R.I.L.L.O. (Generator for Reflective Inner Loop & Logical Observation) is SyntH\u2019s autonomous "inner life". Instead of only reacting to messages, it periodically generates "beats" \u2014 self-reflection, memory consolidation, curiosity, dreams and relationship check-ins \u2014 giving the persona unprompted moments to think, remember and act on its own. The name nods to Pinocchio\u2019s talking cricket ("grillo parlante").',
                         'Vessels': 'Vessels are embodiment and presence plugins \u2014 avatars, voice and the ways SyntH inhabits a body or space. They handle how the persona is seen and heard rather than what it thinks.',
@@ -4247,7 +4262,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         if (typeof onBack === 'function') {
                             const backBtn = document.createElement('button');
                             backBtn.type = 'button';
-                            backBtn.className = 'plugin-detail-back';
+                            backBtn.className = 'pill plugin-detail-back';
                             const arrow = document.createElement('span');
                             arrow.className = 'plugin-detail-back-arrow';
                             arrow.textContent = '\u2190';
@@ -4257,18 +4272,53 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             pane.appendChild(backBtn);
                         }
 
-                        const title = document.createElement('div');
-                        title.className = 'plugin-detail-title';
+                        // Who it is: icon, name, where it comes from and the state it is in.
+                        const hero = document.createElement('div');
+                        hero.className = 'ext-hero';
                         const img = document.createElement('img');
+                        img.className = 'ext-hero-icon';
                         img.src = item.icon_url || `/api/plugins/${encodeURIComponent(item.name)}/icon`;
                         img.alt = '';
                         img.onerror = () => { img.onerror = null; img.src = LOGO_FALLBACK; };
-                        title.appendChild(img);
+                        hero.appendChild(img);
+                        const heroInfo = document.createElement('div');
+                        heroInfo.className = 'ext-hero-info';
                         const h = document.createElement('h3');
-                        h.style.margin = '0';
+                        h.className = 'ext-title';
                         h.textContent = item.display_name || item.name || 'Plugin';
-                        title.appendChild(h);
-                        pane.appendChild(title);
+                        heroInfo.appendChild(h);
+                        const idLine = document.createElement('div');
+                        idLine.className = 'ext-id';
+                        idLine.textContent = item.extension_id || item.name || '';
+                        heroInfo.appendChild(idLine);
+                        if (Array.isArray(item.authors) && item.authors.length) {
+                            const by = document.createElement('div');
+                            by.className = 'ext-by';
+                            by.textContent = 'By ' + item.authors.join(' and ');
+                            heroInfo.appendChild(by);
+                        }
+                        const badges = document.createElement('div');
+                        badges.className = 'ext-badges';
+                        const addBadge = (text, kind, dot) => {
+                            const b = document.createElement('span');
+                            b.className = 'ext-badge' + (kind ? ' ' + kind : '');
+                            if (dot) { const d = document.createElement('span'); d.className = 'dot'; b.appendChild(d); }
+                            b.appendChild(document.createTextNode(text));
+                            badges.appendChild(b);
+                        };
+                        if (!item.is_mcp) {
+                            const stateBadge = { green: ['Running', 'ok'], red: ['Failed', 'err'], orange: ['Warning', 'warn'] }[item.led] || ['Off', 'muted'];
+                            // An extension says where it is in starting (Booting, Restarting, Not started...).
+                            const stateText = item.enabled !== false && item.state_text ? item.state_text : stateBadge[0];
+                            addBadge(item.enabled === false ? 'Off' : stateText, item.enabled === false ? 'muted' : stateBadge[1], true);
+                        }
+                        if (item.version) addBadge('v' + item.version, 'accent');
+                        addBadge(item.extension_id ? 'Extension' : (item.is_mcp ? 'MCP server' : 'Core component'), 'muted');
+                        if (item.category) addBadge(item.category, 'muted');
+                        if (Array.isArray(item.ungranted) && item.ungranted.length) addBadge('Permissions waiting', 'warn');
+                        heroInfo.appendChild(badges);
+                        hero.appendChild(heroInfo);
+                        pane.appendChild(hero);
 
                         if (item.is_mcp) {
                             const note = document.createElement('div');
@@ -4285,7 +4335,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         const descText = item.description || '';
                         if (descText) {
                             const desc = document.createElement('div');
-                            desc.className = 'plugin-detail-desc';
+                            desc.className = 'ext-desc';
                             desc.textContent = descText;
                             pane.appendChild(desc);
                         }
@@ -4299,7 +4349,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                         if (item.error) {
                             const err = document.createElement('div');
-                            err.className = 'component-error';
+                            err.className = 'ext-alert';
                             err.textContent = item.error;
                             pane.appendChild(err);
                         }
@@ -4309,8 +4359,27 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         try {
                             const detailHook = (window.synthInterfaceDetailHooks || {})[item.name];
                             if (typeof detailHook === 'function') detailHook(item, pane);
+                            // Setup panels drawn for extensions (data, not code).
+                            if (typeof window.synthExtensionPanels === 'function') window.synthExtensionPanels(item, pane);
                         } catch (hookErr) {
                             console.warn('Detail hook failed for', item.name, hookErr);
+                        }
+
+                        // Extension-backed components show what they may do, one switch each.
+                        if (item.extension_id && window.SynthExtensionUpdates
+                            && typeof window.SynthExtensionUpdates.permissionsPanel === 'function') {
+                            pane.appendChild(window.SynthExtensionUpdates.permissionsPanel(
+                                item.extension_id, item.display_name || item.name));
+                        }
+
+                        // Extension-backed components can be removed from their own pane.
+                        if (item.extension_id && window.SynthExtensionUpdates
+                            && typeof window.SynthExtensionUpdates.uninstallButton === 'function') {
+                            const actionBar = document.createElement('div');
+                            actionBar.className = 'ext-actions';
+                            actionBar.appendChild(window.SynthExtensionUpdates.uninstallButton(
+                                item.extension_id, item.display_name || item.name));
+                            pane.appendChild(actionBar);
                         }
 
                         // Optional metadata-driven "Run Now" button.
@@ -4360,9 +4429,16 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         // Long guides are collapsed to their first block (preview) with a
                         // "▶ More" toggle (styled like the Advanced section) that expands
                         // the rest inline. Short guides render in full with no toggle.
+                        let guideBox = null;
                         if (item.guide) {
                             const guideWrap = document.createElement('div');
-                            guideWrap.className = 'plugin-detail-guide';
+                            guideWrap.className = 'plugin-detail-guide ext-section';
+                            const guideTitle = document.createElement('div');
+                            guideTitle.className = 'ext-section-title';
+                            guideTitle.textContent = 'Guide';
+                            guideWrap.appendChild(guideTitle);
+                            const guideBody = document.createElement('div');
+                            guideWrap.appendChild(guideBody);
 
                             const GUIDE_COLLAPSE_THRESHOLD = 600; // chars of raw markdown
                             const fullMd = String(item.guide || '');
@@ -4391,7 +4467,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                 if (rest) {
                                     const previewEl = document.createElement('div');
                                     previewEl.innerHTML = renderGuideMarkdown(preview);
-                                    guideWrap.appendChild(previewEl);
+                                    guideBody.appendChild(previewEl);
 
                                     const restEl = document.createElement('div');
                                     restEl.style.display = 'none';
@@ -4413,15 +4489,15 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                         moreIcon.style.transform = open ? '' : 'rotate(90deg)';
                                         moreLabel.textContent = open ? 'More' : 'Less';
                                     });
-                                    guideWrap.appendChild(moreHeader);
-                                    guideWrap.appendChild(restEl);
+                                    guideBody.appendChild(moreHeader);
+                                    guideBody.appendChild(restEl);
                                 } else {
-                                    guideWrap.innerHTML = renderGuideMarkdown(fullMd);
+                                    guideBody.innerHTML = renderGuideMarkdown(fullMd);
                                 }
                             } else {
-                                guideWrap.innerHTML = renderGuideMarkdown(fullMd);
+                                guideBody.innerHTML = renderGuideMarkdown(fullMd);
                             }
-                            pane.appendChild(guideWrap);
+                            guideBox = guideWrap; // shown last, below the settings and the actions
                         }
 
                         // Exposed variables (basic + Advanced collapsible), reusing the
@@ -4452,13 +4528,13 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         });
                         if (cfgItems.length) {
                             const section = document.createElement('div');
-                            section.className = 'plugin-vars-section';
+                            section.className = 'plugin-vars-section ext-section';
                             const normalCfg = cfgItems.filter(ci => !ci.advanced);
                             const advancedCfg = cfgItems.filter(ci => ci.advanced);
 
                             if (normalCfg.length) {
                                 const hh = document.createElement('div');
-                                hh.style.cssText = 'font-size:0.8rem; font-weight:600; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); margin-bottom:8px;';
+                                hh.className = 'ext-section-title';
                                 hh.textContent = 'Settings';
                                 section.appendChild(hh);
                                 normalCfg.forEach(ci => section.appendChild(makeCfgRow(ci, item)));
@@ -4497,27 +4573,29 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         const hasDebriefHook = item.has_debrief === true;
                         if (regActions.length || hasReconHook || hasDebriefHook) {
                             const actSection = document.createElement('div');
-                            actSection.className = 'plugin-actions-section';
-                            actSection.style.cssText = 'margin-top:14px; padding-top:12px; border-top:1px solid var(--border, #444);';
+                            actSection.className = 'plugin-actions-section ext-section';
 
                             const secTitle = document.createElement('div');
-                            secTitle.style.cssText = 'font-size:0.8rem; font-weight:600; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); margin-bottom:10px;';
+                            secTitle.className = 'ext-section-title';
                             secTitle.textContent = 'Registered actions';
                             actSection.appendChild(secTitle);
 
-                            const makeSubGroup = (label, names) => {
+                            const makeSubGroup = (label, names, tagClass = '') => {
                                 const grp = document.createElement('div');
-                                grp.style.cssText = 'margin-bottom:10px;';
+                                grp.className = 'ext-tag-group';
                                 const gl = document.createElement('div');
-                                gl.style.cssText = 'font-size:0.72rem; font-weight:600; color:var(--muted); margin-bottom:4px;';
+                                gl.className = 'ext-tag-group-label';
                                 gl.textContent = label;
                                 grp.appendChild(gl);
+                                const tags = document.createElement('div');
+                                tags.className = 'ext-tags';
                                 names.forEach((n) => {
-                                    const code = document.createElement('code');
-                                    code.textContent = n;
-                                    code.style.cssText = 'display:block; font-size:0.82rem; padding:2px 0;';
-                                    grp.appendChild(code);
+                                    const tag = document.createElement('span');
+                                    tag.className = 'ext-tag' + (tagClass ? ' ' + tagClass : '');
+                                    tag.textContent = n;
+                                    tags.appendChild(tag);
                                 });
+                                grp.appendChild(tags);
                                 return grp;
                             };
 
@@ -4534,7 +4612,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             // their tools remotely and are not re-wrapped as synth_*.
                             if (!item.is_mcp && actionNames.length) {
                                 const mcpNames = actionNames.map(n => `synth_${n}`);
-                                actSection.appendChild(makeSubGroup('MCP tools', mcpNames));
+                                actSection.appendChild(makeSubGroup('MCP tools', mcpNames, 'ext-tag-soft'));
                             }
 
                             // Recon / debrief hooks — not actions from
@@ -4545,11 +4623,12 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             if (hasReconHook) hookNames.push('recon (brief)');
                             if (hasDebriefHook) hookNames.push('debrief');
                             if (hookNames.length) {
-                                actSection.appendChild(makeSubGroup('Hooks', hookNames));
+                                actSection.appendChild(makeSubGroup('Hooks', hookNames, 'ext-tag-soft'));
                             }
 
                             pane.appendChild(actSection);
                         }
+                        if (guideBox) pane.appendChild(guideBox);
                     };
 
                     // Renders a category "detail" (title + description) into the detail
@@ -4560,7 +4639,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         if (typeof onBack === 'function') {
                             const backBtn = document.createElement('button');
                             backBtn.type = 'button';
-                            backBtn.className = 'plugin-detail-back';
+                            backBtn.className = 'pill plugin-detail-back';
                             const arrow = document.createElement('span');
                             arrow.className = 'plugin-detail-back-arrow';
                             arrow.textContent = '\u2190';
@@ -4762,6 +4841,20 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                     controls.appendChild(runBtn);
                                 }
 
+                                // Update: for a plugin that is an extension with a newer
+                                // version in a repository (hidden until there is one).
+                                if (item.extension_id && window.SynthExtensionUpdates) {
+                                    controls.appendChild(window.SynthExtensionUpdates.button(item.extension_id));
+                                }
+
+                                // Permissions the extension declares and nobody granted: the
+                                // same kind of marker as the update arrow, to act on it.
+                                if (item.extension_id && window.SynthExtensionUpdates
+                                    && typeof window.SynthExtensionUpdates.grantButton === 'function') {
+                                    controls.appendChild(window.SynthExtensionUpdates.grantButton(
+                                        item.extension_id, item.ungranted));
+                                }
+
                                 // Toggle: hidden for MCP servers and for plugins that
                                 // cannot be disabled (core). POSTs to /api/components/toggle.
                                 if (!item.is_mcp && item.disable_allowed !== false) {
@@ -4780,15 +4873,47 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                         cb.disabled = true;
                                         const desired = cb.checked;
                                         try {
-                                            const resp = await fetch('/api/components/toggle', {
-                                                method: 'POST',
-                                                headers: { 'Content-Type': 'application/json' },
-                                                body: JSON.stringify({ name: item.name, enabled: desired })
-                                            });
+                                            // An extension is switched on and off through the Store, which
+                                            // starts or stops its process; anything else through the components.
+                                            const post = (withRequirements) => (item.extension_id
+                                                ? fetch('/api/extensions/store/' + (desired ? 'enable' : 'disable'), {
+                                                    method: 'POST',
+                                                    headers: { 'Content-Type': 'application/json' },
+                                                    body: JSON.stringify({ id: item.extension_id })
+                                                })
+                                                : fetch('/api/components/toggle', {
+                                                    method: 'POST',
+                                                    headers: { 'Content-Type': 'application/json' },
+                                                    body: JSON.stringify({ name: item.name, enabled: desired, with_requirements: withRequirements })
+                                                }));
+                                            let resp = await post(false);
+                                            if (resp.status === 409) {
+                                                // The plugin needs another one that is off (or another needs
+                                                // this one): ask inside Synth, then switch both on, or say why not.
+                                                let body = {};
+                                                try { body = await resp.json(); } catch (e) { /* ignore */ }
+                                                if (body.error === 'requires_plugins' && window.SynthDialog) {
+                                                    const yes = await window.SynthDialog.confirm({
+                                                        title: (item.display_name || item.name) + ' needs ' + (body.requires || []).join(', '),
+                                                        message: body.message || '',
+                                                        confirmLabel: 'Switch both on'
+                                                    });
+                                                    if (!yes) throw new Error('cancelled');
+                                                    resp = await post(true);
+                                                } else {
+                                                    throw new Error(body.message || body.error || 'Not allowed');
+                                                }
+                                            }
                                             if (!resp.ok) {
                                                 let detail = 'HTTP ' + resp.status;
                                                 try { const b = await resp.json(); detail = b.detail || detail; } catch (e) { /* ignore */ }
                                                 throw new Error(detail);
+                                            }
+                                            if (item.extension_id) {
+                                                // The Store answers 200 with ``ok: false`` and the reason.
+                                                let b = {};
+                                                try { b = await resp.json(); } catch (e) { /* ignore */ }
+                                                if (b.ok === false) throw new Error(b.error || 'Not allowed');
                                             }
                                             if (window.showToast) window.showToast((desired ? 'Enabled ' : 'Disabled ') + (item.display_name || item.name));
                                             await loadComponentsSummary();
@@ -4825,12 +4950,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         if (firstBanner && firstItem) selectPlugin(firstItem, firstBanner, false);
                     };
 
-                    // Render engine list for the selected cortex kind
-                    const toRenderKind = initialKind || 'llm_provider';
-                    const byCortex = (data.cortex && data.cortex.by_cortex) || {};
-                    let toRenderEngines = byCortex[toRenderKind] || [];
-                    if (toRenderKind === 'llm_provider') toRenderEngines = toRenderEngines.filter(e => e.is_external);
-                    if (componentsCortexListEl) renderDetailsList(toRenderEngines, componentsCortexListEl);
                     // Interfaces are now rendered inside the plugins two-column grid
                     // (grouped under the "Interfaces" category), so there is no
                     // separate Interfaces card to populate here.
@@ -4966,11 +5085,8 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                     }
 
                     // ── Audio registry selectors (Vox / Auris / Live) ──────────────
-                    const setupRegistrySelect = (selectId, infoId, labelId, descId, engines, configKey) => {
+                    const setupRegistrySelect = (selectId, engines, configKey) => {
                         const sel = document.getElementById(selectId);
-                        const info = document.getElementById(infoId);
-                        const lbl = document.getElementById(labelId);
-                        const desc = document.getElementById(descId);
                         if (!sel) return;
                         if (!engines || !engines.length) {
                             sel.style.display = 'none';
@@ -4984,18 +5100,8 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             if (eng.active) opt.selected = true;
                             sel.appendChild(opt);
                         });
-                        const updateInfo = () => {
-                            const current = engines.find(e => e.name === sel.value) || engines[0] || null;
-                            if (current && info) {
-                                info.style.display = '';
-                                if (lbl) lbl.textContent = current.display_name || current.name || '—';
-                                if (desc) desc.textContent = current.description || current.label || '—';
-                            }
-                        };
-                        updateInfo();
                         if (!sel.dataset.bound) {
                             sel.addEventListener('change', async () => {
-                                updateInfo();
                                 if (!configKey) return;
                                 try {
                                     const r = await fetch('/api/config', {
@@ -5015,10 +5121,21 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         }
                     };
 
-                    setupRegistrySelect('vox-engine-select',  'vox-engine-info',  'vox-engine-label',  'vox-engine-description',  data.vox  || [], 'ACTIVE_VOX_ENGINE');
-                    setupRegistrySelect('auris-engine-select','auris-engine-info','auris-engine-label','auris-engine-description', data.auris || [], 'ACTIVE_AURIS_ENGINE');
-                    setupRegistrySelect('iris-engine-select', 'iris-engine-info', 'iris-engine-label', 'iris-engine-description',  data.iris || [], 'ACTIVE_IRIS_ENGINE');
-                    setupRegistrySelect('live-engine-select', 'live-engine-info', 'live-engine-label', 'live-engine-description',  data.live || [], 'LIVE_CORTEX');  // persist selected live engine via LIVE_CORTEX config
+                    setupRegistrySelect('vox-engine-select', data.vox  || [], 'ACTIVE_VOX_ENGINE');
+                    setupRegistrySelect('auris-engine-select', data.auris || [], 'ACTIVE_AURIS_ENGINE');
+                    setupRegistrySelect('iris-engine-select', data.iris || [], 'ACTIVE_IRIS_ENGINE');
+                    // Live is contributed by an extension: its section (and its scope tick) exist only
+                    // while one has registered an engine.
+                    {
+                        const liveAvailable = typeof data.live_available === 'boolean'
+                            ? data.live_available
+                            : (data.live || []).some((e) => e && e.name !== 'disabled');
+                        const liveSection = document.getElementById('live-section');
+                        if (liveSection) liveSection.style.display = liveAvailable ? '' : 'none';
+                        const liveScope = document.getElementById('engine-config-scope-live-wrap');
+                        if (liveScope) liveScope.style.display = liveAvailable ? 'flex' : 'none';
+                    }
+                    setupRegistrySelect('live-engine-select', data.live || [], 'LIVE_CORTEX');  // persist selected live engine via LIVE_CORTEX config
 
                     // ── Per-model metadata helpers (capability filter + language flags) ──
                     // Deterministic language-code → flag emoji map. Codes coming from
@@ -5088,11 +5205,13 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                     // The selector offers a model that declares vision, or one whose
                     // image probe passed. A model with neither (a speech or embedding
-                    // model, one that cannot answer a photo) is not listed.
+                    // model, one that cannot answer a photo) is not listed, and neither is
+                    // one whose probe showed it does not see (a declared skill is a claim).
                     const irisListed = (meta) => {
                         if (!meta) return false;
                         const caps = meta.capabilities || {};
                         const probe = meta.vision_probe || {};
+                        if (probe.blind) return false; // answered without reading the picture: it does not see
                         return !!caps.vision || !!probe.ok;
                     };
 
@@ -5151,7 +5270,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                 const res = await fetch(`/api/external-endpoints/${id}/vision-probe-models`, { method: 'POST' });
                                 const out = await res.json();
                                 if (!res.ok) throw new Error(out.detail || res.statusText);
-                                window.showToast && window.showToast(`Image probe: ${out.passed} of ${out.probed} models answered`);
+                                window.showToast && window.showToast(`Image probe: ${out.passed} of ${out.probed} models read the test picture`);
                                 if (typeof window.loadEnginesSummary === 'function') {
                                     await window.loadEnginesSummary();
                                 } else if (window.SynthWebUI && window.SynthWebUI.loadEnginesSummary) {
@@ -5210,6 +5329,43 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             irisPromptWrap.style.display = '';
                         }
                         irisPrompt.value = data.iris_default_prompt || '';
+                        // "Advanced": folded away like a plugin's Advanced settings.
+                        const irisAdvToggle = document.getElementById('iris-prompt-advanced-toggle');
+                        const irisAdvBody = document.getElementById('iris-prompt-advanced-body');
+                        const irisAdvIcon = document.getElementById('iris-prompt-advanced-icon');
+                        if (irisAdvToggle && irisAdvBody && !irisAdvToggle.dataset.bound) {
+                            irisAdvToggle.dataset.bound = '1';
+                            irisAdvToggle.addEventListener('click', () => {
+                                const open = irisAdvBody.style.display !== 'none';
+                                irisAdvBody.style.display = open ? 'none' : '';
+                                if (irisAdvIcon) irisAdvIcon.style.transform = open ? '' : 'rotate(90deg)';
+                            });
+                        }
+                        const saveIrisPrompt = async (value, okMessage) => {
+                            try {
+                                const r = await fetch('/api/config', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ key: 'IRIS_DEFAULT_PROMPT', value }),
+                                });
+                                if (!r.ok) throw new Error('HTTP ' + r.status);
+                                setIrisPromptStatus(okMessage, true);
+                                window.showToast && window.showToast('Iris vision prompt saved', false);
+                            } catch (e) {
+                                console.error('[synth_webui] Failed to set IRIS_DEFAULT_PROMPT', e);
+                                setIrisPromptStatus('Save failed: ' + e.message, false);
+                            }
+                        };
+                        const irisPromptReset = document.getElementById('iris-default-prompt-reset');
+                        if (irisPromptReset && !irisPromptReset.dataset.bound) {
+                            irisPromptReset.dataset.bound = '1';
+                            irisPromptReset.addEventListener('click', () => {
+                                const factory = data.iris_default_prompt_factory || '';
+                                if (!factory) return;
+                                irisPrompt.value = factory;
+                                saveIrisPrompt(factory, 'Reset to the default text.');
+                            });
+                        }
                         if (irisPromptSave && !irisPromptSave.dataset.bound) {
                             irisPromptSave.dataset.bound = '1';
                             irisPromptSave.addEventListener('click', async () => {
@@ -5408,295 +5564,10 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         liveThinkingBudget.dataset.bound = '1';
                     }
 
-                    // ── Kitten TTS speaker selector ───────────────────────────
-                    const kittenSpeakerSelect = document.getElementById('kitten-speaker-select');
-                    const kittenModelSelect = document.getElementById('kitten-model-select');
-                    const kittenPlayBtn = document.getElementById('kitten-play-btn');
-                    let kittenSpeakerList = [];
-                    let kittenModelList = [];
-
-                    function populateKittenModels(currentValue) {
-                        if (!kittenModelSelect) return;
-                        kittenModelSelect.innerHTML = '';
-                        if (!kittenModelList.length) {
-                            const opt = document.createElement('option');
-                            opt.value = '';
-                            opt.textContent = 'No downloaded models';
-                            opt.disabled = true;
-                            opt.selected = true;
-                            kittenModelSelect.appendChild(opt);
-                            return;
-                        }
-                        let matched = false;
-                        kittenModelList.forEach(m => {
-                            const opt = document.createElement('option');
-                            opt.value = m.model_id;
-                            opt.textContent = m.display_name || m.model_id;
-                            if (String(currentValue) === m.model_id) {
-                                opt.selected = true;
-                                matched = true;
-                            }
-                            kittenModelSelect.appendChild(opt);
-                        });
-                        if (!matched && kittenModelSelect.options.length) {
-                            kittenModelSelect.selectedIndex = 0;
-                        }
-                    }
-
-                    async function loadKittenModels() {
-                        try {
-                            const r = await fetch('/api/models?plugin_id=vox_kitten');
-                            if (r.ok) {
-                                const data = await r.json();
-                                const models = Array.isArray(data.models) ? data.models : [];
-                                kittenModelList = models.filter(m => m.downloaded === true);
-                            } else {
-                                kittenModelList = [];
-                            }
-                        } catch (e) {
-                            console.error('[synth_webui] failed to load kitten models', e);
-                            kittenModelList = [];
-                        }
-                    }
-
-                    function populateKittenSpeakers(currentValue) {
-                        if (!kittenSpeakerSelect) return;
-                        kittenSpeakerSelect.innerHTML = '';
-                        kittenSpeakerList.forEach(s => {
-                            const opt = document.createElement('option');
-                            opt.value = s.code;
-                            opt.textContent = s.name || s.code;
-                            if (String(currentValue) === s.code) opt.selected = true;
-                            kittenSpeakerSelect.appendChild(opt);
-                        });
-                    }
-
-                    async function loadKittenSpeakers() {
-                        try {
-                            const r = await fetch('/api/vox/speakers?engine=kitten');
-                            if (r.ok) {
-                                kittenSpeakerList = await r.json();
-                            } else {
-                                kittenSpeakerList = [];
-                            }
-                        } catch (e) {
-                            console.error('[synth_webui] failed to load kitten speakers', e);
-                            kittenSpeakerList = [];
-                        }
-                    }
-                    async function updateKittenControlsVisibility() {
-                        if (!kittenSpeakerSelect) return;
-                        const voxSel = document.getElementById('vox-engine-select');
-                        if (voxSel && voxSel.value === 'kitten') {
-                            // ensure we have the speaker + model lists before populating
-                            await loadKittenSpeakers();
-                            await loadKittenModels();
-                            if (kittenModelSelect) kittenModelSelect.style.display = '';
-                            kittenSpeakerSelect.style.display = '';
-                            kittenPlayBtn.style.display = '';
-                            try {
-                                const r = await fetch('/api/config');
-                                if (r.ok) {
-                                    const cfg = await r.json();
-                                    const items = Array.isArray(cfg.items) ? cfg.items : [];
-                                    const voiceItem = items.find(i => i.key === 'KITTEN_VOICE');
-                                    populateKittenSpeakers(voiceItem && voiceItem.value ? voiceItem.value : 'en_1');
-                                    const modelItem = items.find(i => i.key === 'KITTEN_MODEL');
-                                    populateKittenModels(modelItem && modelItem.value ? modelItem.value : 'builtin');
-                                } else {
-                                    populateKittenSpeakers('en_1');
-                                    populateKittenModels('builtin');
-                                }
-                            } catch (e) {
-                                populateKittenSpeakers('en_1');
-                                populateKittenModels('builtin');
-                            }
-                        } else {
-                            if (kittenModelSelect) kittenModelSelect.style.display = 'none';
-                            kittenSpeakerSelect.style.display = 'none';
-                            if (kittenPlayBtn) kittenPlayBtn.style.display = 'none';
-                        }
-                    }
-                    if (kittenSpeakerSelect && !kittenSpeakerSelect.dataset.bound) {
-                        kittenSpeakerSelect.addEventListener('change', async () => {
-                            const speaker = kittenSpeakerSelect.value;
-                            try {
-                                await fetch('/api/config', {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ key: 'KITTEN_VOICE', value: speaker })
-                                });
-                                window.showToast && window.showToast('Kitten speaker set to ' + speaker);
-                            } catch (e) {
-                                console.error('[synth_webui] Failed to set KITTEN_VOICE', e);
-                                window.showToast && window.showToast('Failed to save speaker', true);
-                            }
-                        });
-                        kittenSpeakerSelect.dataset.bound = '1';
-                    }
-                    if (kittenModelSelect && !kittenModelSelect.dataset.bound) {
-                        kittenModelSelect.addEventListener('change', async () => {
-                            const model = kittenModelSelect.value;
-                            if (!model) return;
-                            try {
-                                await fetch('/api/config', {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ key: 'KITTEN_MODEL', value: model })
-                                });
-                                window.showToast && window.showToast('Kitten model set to ' + model);
-                            } catch (e) {
-                                console.error('[synth_webui] Failed to set KITTEN_MODEL', e);
-                                window.showToast && window.showToast('Failed to save model', true);
-                            }
-                        });
-                        kittenModelSelect.dataset.bound = '1';
-                    }
-                    if (kittenPlayBtn && !kittenPlayBtn.dataset.bound) {
-                        kittenPlayBtn.addEventListener('click', () => {
-                            const code = kittenSpeakerSelect.value;
-                            const audio = new Audio(`/api/vox/sample?engine=kitten&speaker=${code}`);
-                            audio.play();
-                        });
-                        kittenPlayBtn.dataset.bound = '1';
-                    }
-                    // Expose a refresh hook so the Manage-Models modal can rebuild the
-                    // downloaded-model combo after a download/delete without a page reload.
-                    window.refreshKittenModelSelect = updateKittenControlsVisibility;
-                    // show kitten controls now + wire engine change event
-                    updateKittenControlsVisibility();
                     const voxEngineSel = document.getElementById('vox-engine-select');
-                    if (voxEngineSel) {
-                        voxEngineSel.addEventListener('change', updateKittenControlsVisibility);
-                    }
-
-                    // ── Vosk active-model selector (local Auris engine) ──
-                    // Mirrors the Kitten model picker: lists only downloaded Vosk
-                    // models and persists the choice into the VOSK_MODEL config key.
-                    const aurisVoskModelSelect = document.getElementById('auris-vosk-model-select');
-                    let aurisVoskModelList = [];
-
-                    function populateAurisModels(currentValue) {
-                        if (!aurisVoskModelSelect) return;
-                        aurisVoskModelSelect.innerHTML = '';
-                        if (!aurisVoskModelList.length) {
-                            const opt = document.createElement('option');
-                            opt.value = '';
-                            opt.textContent = 'No models available';
-                            opt.disabled = true;
-                            opt.selected = true;
-                            aurisVoskModelSelect.appendChild(opt);
-                            return;
-                        }
-                        let matched = false;
-                        aurisVoskModelList.forEach(m => {
-                            const opt = document.createElement('option');
-                            opt.value = m.model_id;
-                            let label = m.display_name || m.model_id;
-                            if (m.downloaded === true) {
-                                // nothing extra — ready to use
-                            } else if (m.downloading) {
-                                label += ' (downloading…)';
-                            } else {
-                                label += ' (not downloaded — select to download)';
-                            }
-                            opt.textContent = label;
-                            opt.dataset.downloaded = m.downloaded === true ? '1' : '0';
-                            if (String(currentValue) === m.model_id) {
-                                opt.selected = true;
-                                matched = true;
-                            }
-                            aurisVoskModelSelect.appendChild(opt);
-                        });
-                        if (!matched && aurisVoskModelSelect.options.length) {
-                            aurisVoskModelSelect.selectedIndex = 0;
-                        }
-                    }
-
-                    async function loadAurisModels() {
-                        try {
-                            const r = await fetch('/api/models?plugin_id=auris_vosk');
-                            if (r.ok) {
-                                const data = await r.json();
-                                // List ALL catalog models (downloaded or not) so the user
-                                // picks the MODEL directly — not a language.  Non-downloaded
-                                // models are selectable and trigger a download on change.
-                                const models = Array.isArray(data.models) ? data.models : [];
-                                aurisVoskModelList = models;
-                            } else {
-                                aurisVoskModelList = [];
-                            }
-                        } catch (e) {
-                            console.error('[synth_webui] failed to load auris vosk models', e);
-                            aurisVoskModelList = [];
-                        }
-                    }
-
-                    async function updateAurisModelVisibility() {
-                        if (!aurisVoskModelSelect) return;
-                        const aurisSel = document.getElementById('auris-engine-select');
-                        if (aurisSel && aurisSel.value === 'vosk') {
-                            await loadAurisModels();
-                            aurisVoskModelSelect.style.display = '';
-                            try {
-                                const r = await fetch('/api/config');
-                                if (r.ok) {
-                                    const cfg = await r.json();
-                                    const items = Array.isArray(cfg.items) ? cfg.items : [];
-                                    const modelItem = items.find(i => i.key === 'VOSK_MODEL');
-                                    populateAurisModels(modelItem && modelItem.value ? modelItem.value : '');
-                                } else {
-                                    populateAurisModels('');
-                                }
-                            } catch (e) {
-                                populateAurisModels('');
-                            }
-                        } else {
-                            aurisVoskModelSelect.style.display = 'none';
-                        }
-                    }
-                    if (aurisVoskModelSelect && !aurisVoskModelSelect.dataset.bound) {
-                        aurisVoskModelSelect.addEventListener('change', async () => {
-                            const model = aurisVoskModelSelect.value;
-                            const opt = aurisVoskModelSelect.options[aurisVoskModelSelect.selectedIndex];
-                            const alreadyDownloaded = opt && opt.dataset.downloaded === '1';
-                            try {
-                                await fetch('/api/config', {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ key: 'VOSK_MODEL', value: model })
-                                });
-                                if (alreadyDownloaded) {
-                                    window.showToast && window.showToast('Vosk model set to ' + (model || '(default)'));
-                                } else {
-                                    window.showToast && window.showToast('Vosk model set to ' + (model || '(default)') + ' — starting download…');
-                                    await fetch('/api/models/' + encodeURIComponent(model) + '/download', { method: 'POST' });
-                                    // Refresh the combo so the option flips to "downloaded"
-                                    // once the download finishes (poll via the Manage-Models hook).
-                                    if (typeof window.refreshAurisModelSelect === 'function') {
-                                        window.refreshAurisModelSelect();
-                                    }
-                                }
-                            } catch (e) {
-                                console.error('[synth_webui] Failed to set VOSK_MODEL', e);
-                                window.showToast && window.showToast('Failed to save model', true);
-                            }
-                        });
-                        aurisVoskModelSelect.dataset.bound = '1';
-                    }
-                    // Expose a refresh hook so the Manage-Models modal can rebuild the
-                    // downloaded-model combo after a download/delete without a page reload.
-                    window.refreshAurisModelSelect = updateAurisModelVisibility;
-                    // show auris controls now + wire engine change event
-                    updateAurisModelVisibility();
-                    const aurisEngineSel = document.getElementById('auris-engine-select');
-                    if (aurisEngineSel) {
-                        aurisEngineSel.addEventListener('change', updateAurisModelVisibility);
-                    }
 
                     // ── Generic Vox voice selector (any engine exposing speakers) ──
-                    // Engines other than Kitten (which has its own dedicated picker
-                    // above) get a generic voice dropdown + preview here whenever
+                    // Every engine gets a generic voice dropdown + preview here whenever
                     // /api/vox/speakers returns entries for the active engine. The
                     // choice is persisted into the <ENGINE>_VOICE config key when the
                     // key exists (registered dynamically for external endpoints that
@@ -5757,14 +5628,13 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                     async function updateVoxVoiceVisibility() {
                         if (!voxVoiceSelect) return;
                         const engine = voxEngineSel ? voxEngineSel.value : '';
-                        // Kitten has its own dedicated speaker picker; hide the generic
-                        // one for it and when no engine / a disabled engine is active.
-                        if (!engine || engine === 'kitten' || engine === 'disabled') {
+                        // Hide the picker when no engine / a disabled engine is active.
+                        if (!engine || engine === 'disabled') {
                             voxVoiceSelect.style.display = 'none';
                             if (voxVoicePlayBtn) voxVoicePlayBtn.style.display = 'none';
                             // Drop any voices loaded for a previous (external) engine so
-                            // they can never leak into the hidden selector when Kitten or
-                            // a disabled engine is active again.
+                            // they can never leak into the hidden selector when a
+                            // disabled engine is active again.
                             voxVoiceList = [];
                             return;
                         }
@@ -5903,7 +5773,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                     async function updateVoxManageVoicesVisibility() {
                         if (!voxManageVoicesBtn) return;
                         const engine = voxEngineSel ? voxEngineSel.value : '';
-                        if (!engine || engine === 'kitten' || engine === 'disabled') {
+                        if (!engine || engine === 'disabled') {
                             voxManageVoicesBtn.style.display = 'none';
                             return;
                         }
@@ -6039,8 +5909,8 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                 `<div><span style="font-weight:600;">${code}</span>` +
                                 `<span class="meta" style="margin-left:8px;">${engine}${model}${voice}</span></div>` +
                                 `<div style="display:flex; gap:8px;">` +
-                                `<button class="pill secondary vox-lo-edit" style="padding:4px 10px; font-weight:600;">Edit</button>` +
-                                `<button class="pill danger vox-lo-remove" style="padding:4px 10px; font-weight:600;">Remove</button>` +
+                                `<button class="pill secondary vox-lo-edit sm">Edit</button>` +
+                                `<button class="pill danger vox-lo-remove sm">Remove</button>` +
                                 `</div></div>`;
                             row.querySelector('.vox-lo-edit').addEventListener('click', () => openVoxLangOverrideEditor(code));
                             row.querySelector('.vox-lo-remove').addEventListener('click', () => deleteVoxLangOverride(code));
@@ -6106,7 +5976,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                     async function populateVoxLangOverrideVoices(engine) {
                         if (!voxLangOverrideVoice) return;
                         voxLangOverrideVoice.innerHTML = '<option value="">(default)</option>';
-                        if (!engine || engine === 'disabled' || engine === 'kitten') return;
+                        if (!engine || engine === 'disabled') return;
                         try {
                             const r = await fetch(`/api/vox/speakers?engine=${encodeURIComponent(engine)}`);
                             const list = r.ok ? await r.json() : [];
@@ -6229,14 +6099,17 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                     loadVoxLanguageOverrides();
 
                     // ── Ordered fallback engines per route (Vox / Auris / Iris / Cortex) ──
-                    // Each route keeps an ordered JSON list of engine names under
-                    // <ROUTE>_FALLBACK_ENGINES; the backend tries them in turn when
-                    // the active engine is unavailable.
-                    function setupFallbackEngineList({ configKey, engineSelectId, listId, addBtnId }) {
+                    // Each route keeps an ordered JSON list under <ROUTE>_FALLBACK_ENGINES;
+                    // the backend tries the entries in turn when the active engine is
+                    // unavailable. An entry is an engine name, or {engine, model} when a
+                    // model is chosen for it. The engines offered are the ones the route's
+                    // own selector offers (so only those with that capability), and the
+                    // models are the ones that engine lists.
+                    function setupFallbackEngineList({ configKey, engineSelectId, listId, addBtnId, modelsFor }) {
                         const listEl = document.getElementById(listId);
                         const addBtn = document.getElementById(addBtnId);
                         if (!listEl) return;
-                        let engines = [];
+                        let engines = []; // [{ engine, model }]
 
                         const engineOptions = () => {
                             const src = document.getElementById(engineSelectId);
@@ -6250,7 +6123,10 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                 const r = await fetch('/api/config', {
                                     method: 'POST',
                                     headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ key: configKey, value: JSON.stringify(engines) })
+                                    body: JSON.stringify({
+                                        key: configKey,
+                                        value: JSON.stringify(engines.map(e => (e.model ? { engine: e.engine, model: e.model } : e.engine))),
+                                    })
                                 });
                                 if (!r.ok) throw new Error('HTTP ' + r.status);
                             } catch (e) {
@@ -6266,7 +6142,8 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             }
                             listEl.innerHTML = '';
                             const options = engineOptions();
-                            engines.forEach((name, idx) => {
+                            engines.forEach((entry, idx) => {
+                                const name = entry.engine;
                                 const row = document.createElement('div');
                                 row.style.cssText = 'display:flex; gap:8px; align-items:center; margin-bottom:6px;';
                                 const order = document.createElement('span');
@@ -6287,17 +6164,48 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                     sel.appendChild(opt);
                                 }
                                 sel.value = name;
+                                const modelSel = document.createElement('select');
+                                modelSel.style.minWidth = '200px';
+                                modelSel.title = 'Model this engine runs with';
+                                const fillModels = () => {
+                                    modelSel.innerHTML = '';
+                                    const dflt = document.createElement('option');
+                                    dflt.value = '';
+                                    dflt.textContent = '(default model)';
+                                    modelSel.appendChild(dflt);
+                                    const models = (typeof modelsFor === 'function' ? modelsFor(sel.value) : []) || [];
+                                    models.forEach(m => {
+                                        const opt = document.createElement('option');
+                                        opt.value = m;
+                                        opt.textContent = m;
+                                        modelSel.appendChild(opt);
+                                    });
+                                    if (entry.model && !models.includes(entry.model)) {
+                                        const opt = document.createElement('option');
+                                        opt.value = entry.model;
+                                        opt.textContent = entry.model + ' (not listed)';
+                                        modelSel.appendChild(opt);
+                                    }
+                                    modelSel.value = entry.model || '';
+                                };
+                                fillModels();
                                 sel.addEventListener('change', async () => {
-                                    engines[idx] = sel.value;
+                                    engines[idx] = { engine: sel.value, model: '' };
+                                    entry.model = '';
+                                    fillModels();
+                                    await save();
+                                });
+                                modelSel.addEventListener('change', async () => {
+                                    engines[idx] = { engine: sel.value, model: modelSel.value };
+                                    entry.model = modelSel.value;
                                     await save();
                                 });
                                 const mkBtn = (label, title, onClick, disabled) => {
                                     const b = document.createElement('button');
                                     b.type = 'button';
-                                    b.className = 'pill secondary';
+                                    b.className = 'pill sm';
                                     b.title = title;
                                     b.textContent = label;
-                                    b.style.cssText = 'padding:4px 10px; font-weight:600;';
                                     b.disabled = !!disabled;
                                     b.addEventListener('click', onClick);
                                     return b;
@@ -6311,6 +6219,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                 row.append(
                                     order,
                                     sel,
+                                    modelSel,
                                     mkBtn('↑', 'Try earlier', () => move(-1), idx === 0),
                                     mkBtn('↓', 'Try later', () => move(1), idx === engines.length - 1),
                                     mkBtn('✕', 'Remove', async () => {
@@ -6330,7 +6239,11 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                 const items = Array.isArray(cfg.items) ? cfg.items : [];
                                 const item = items.find(i => i.key === configKey);
                                 const parsed = (item && item.value) ? JSON.parse(item.value) : [];
-                                engines = Array.isArray(parsed) ? parsed.map(String) : [];
+                                engines = Array.isArray(parsed)
+                                    ? parsed.map(item => (item && typeof item === 'object')
+                                        ? { engine: String(item.engine || ''), model: String(item.model || '') }
+                                        : { engine: String(item), model: '' }).filter(e => e.engine)
+                                    : [];
                             } catch (e) {
                                 console.error('[synth_webui] failed to load ' + configKey, e);
                                 engines = [];
@@ -6340,14 +6253,14 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                         if (addBtn && !addBtn.dataset.bound) {
                             addBtn.addEventListener('click', async () => {
-                                const used = new Set(engines);
+                                const used = new Set(engines.map(e => e.engine));
                                 const active = (document.getElementById(engineSelectId) || {}).value;
                                 const next = engineOptions().find(o => !used.has(o.value) && o.value !== active);
                                 if (!next) {
                                     window.showToast && window.showToast('No other engine available to add', true);
                                     return;
                                 }
-                                engines.push(next.value);
+                                engines.push({ engine: next.value, model: '' });
                                 render();
                                 await save();
                             });
@@ -6355,22 +6268,19 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         }
                         load();
                     }
+                    // The models an engine offers, per route (from the same payload that fills the
+                    // route's engine selector, so an engine without the capability never shows).
+                    const modelsOfEngine = (list) => (name) => {
+                        const found = (list || []).find(e => e && e.name === name);
+                        return (found && (found.available_models || found.supported_models)) || [];
+                    };
+                    const cortexScopeModels = ((((data.cortex || {}).scopes || [])[0]) || {}).models || {};
                     [
-                        { configKey: 'VOX_FALLBACK_ENGINES', engineSelectId: 'vox-engine-select', listId: 'vox-fallback-list', addBtnId: 'vox-add-fallback-btn' },
-                        { configKey: 'AURIS_FALLBACK_ENGINES', engineSelectId: 'auris-engine-select', listId: 'auris-fallback-list', addBtnId: 'auris-add-fallback-btn' },
-                        { configKey: 'IRIS_FALLBACK_ENGINES', engineSelectId: 'iris-engine-select', listId: 'iris-fallback-list', addBtnId: 'iris-add-fallback-btn' },
-                        { configKey: 'CORTEX_FALLBACK_ENGINES', engineSelectId: 'cortex-engine-select', listId: 'cortex-fallback-list', addBtnId: 'cortex-add-fallback-btn' },
+                        { configKey: 'VOX_FALLBACK_ENGINES', engineSelectId: 'vox-engine-select', listId: 'vox-fallback-list', addBtnId: 'vox-add-fallback-btn', modelsFor: modelsOfEngine(data.vox) },
+                        { configKey: 'AURIS_FALLBACK_ENGINES', engineSelectId: 'auris-engine-select', listId: 'auris-fallback-list', addBtnId: 'auris-add-fallback-btn', modelsFor: modelsOfEngine(data.auris) },
+                        { configKey: 'IRIS_FALLBACK_ENGINES', engineSelectId: 'iris-engine-select', listId: 'iris-fallback-list', addBtnId: 'iris-add-fallback-btn', modelsFor: modelsOfEngine(data.iris) },
+                        { configKey: 'CORTEX_FALLBACK_ENGINES', engineSelectId: 'cortex-engine-select', listId: 'cortex-fallback-list', addBtnId: 'cortex-add-fallback-btn', modelsFor: (name) => cortexScopeModels[name] || [] },
                     ].forEach(setupFallbackEngineList);
-
-                    // ── Vosk model selector (replaces the old language selector) ──
-                    // The user now picks the MODEL directly via #auris-vosk-model-select
-                    // (see the block above).  VOSK_MODEL wins over VOSK_LANGUAGE in the
-                    // engine, so the language selector is intentionally removed.
-
-                    if (componentsVoxListEl)   renderDetailsList(data.vox   || [], componentsVoxListEl);
-                    if (componentsAurisListEl) renderDetailsList(data.auris || [], componentsAurisListEl);
-                    if (componentsLiveListEl)  renderDetailsList(data.live  || [], componentsLiveListEl);
-                    if (componentsIrisListEl)   renderDetailsList(data.iris  || [], componentsIrisListEl);
 
                     // Render cortex scope selectors (Grillo / Trainer / Agent / Rift Vessel)
                     try {
@@ -6806,7 +6716,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                 } catch (e) { /* ignore */ }
                 // Delegate chat UI to the chat-window module
                 try {
-                    import('./chat-window.mjs?v=20260323-expression-fix').then((mod) => {
+                    import('./chat-window.mjs?v=20261212-chat-height').then((mod) => {
                         try { if (mod && typeof mod.createChatWindow === 'function') mod.createChatWindow(); } catch (e) { /* ignore */ }
                         try { if (mod && typeof mod.initChatUI === 'function') mod.initChatUI(); } catch (e) { /* ignore */ }
                     }).catch((e) => { console.debug('[synth_webui] chat-window import failed', e); });
@@ -6820,6 +6730,19 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
             }
 
             function initSettingsTab() {
+                // "Advanced Settings" starts folded; the section is re-injected on every visit, so bind per element.
+                const advToggle = document.getElementById('config-advanced-toggle');
+                if (advToggle && !advToggle.dataset.bound) {
+                    advToggle.dataset.bound = '1';
+                    advToggle.addEventListener('click', () => {
+                        const body = document.getElementById('config-advanced-body');
+                        const icon = document.getElementById('config-advanced-icon');
+                        if (!body) return;
+                        const open = body.style.display !== 'none';
+                        body.style.display = open ? 'none' : '';
+                        if (icon) icon.style.transform = open ? '' : 'rotate(90deg)';
+                    });
+                }
                 if (!window.__synth_settings_initialized) {
                     const resetBtn = document.getElementById('reset-window-positions');
                     const backupBtn = document.getElementById('create-database-backup');
@@ -7196,87 +7119,10 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                 refreshConfig();
             }
 
-            // ── Draggable column resizer between the plugin list and detail pane ──
-            // Mirrors the Agent/Tasks page resizer (agent.js). Idempotent: safe to
-            // call on every plugins-tab (re-)init; bindings are guarded per-element.
-            function setupPluginsColResizer() {
-                const layout = document.getElementById('plugins-two-col');
-                const leftPane = document.getElementById('plugins-banner-list');
-                const resizer = document.getElementById('plugins-col-resizer');
-                if (!layout || !leftPane || !resizer) return;
-
-                const LS_KEY = 'synth.plugins.leftPaneWidth';
-                const MIN_LEFT = 200;   // px
-                const MIN_RIGHT = 320;  // px reserved for the detail pane
-                const RESIZER_W = 6;    // px, keep in sync with CSS
-
-                const isNarrow = () => window.innerWidth <= 860;
-
-                const applyLayout = () => {
-                    if (isNarrow()) {
-                        layout.style.removeProperty('--plugins-left-w');
-                        return;
-                    }
-                    const stored = parseFloat(localStorage.getItem(LS_KEY) || '');
-                    if (stored && !Number.isNaN(stored)) {
-                        const maxLeft = Math.max(MIN_LEFT, layout.clientWidth - MIN_RIGHT - RESIZER_W);
-                        const w = Math.min(Math.max(stored, MIN_LEFT), maxLeft);
-                        layout.style.setProperty('--plugins-left-w', w + 'px');
-                    } else {
-                        layout.style.removeProperty('--plugins-left-w');
-                    }
-                };
-                applyLayout();
-
-                if (!resizer.__pluginsBound) {
-                    let dragging = false;
-                    const onMove = (ev) => {
-                        if (!dragging) return;
-                        const rect = layout.getBoundingClientRect();
-                        const clientX = (ev.touches && ev.touches[0]) ? ev.touches[0].clientX : ev.clientX;
-                        let w = clientX - rect.left;
-                        const maxLeft = Math.max(MIN_LEFT, layout.clientWidth - MIN_RIGHT - RESIZER_W);
-                        w = Math.min(Math.max(w, MIN_LEFT), maxLeft);
-                        layout.style.setProperty('--plugins-left-w', w + 'px');
-                        if (ev.cancelable) ev.preventDefault();
-                    };
-                    const onUp = () => {
-                        if (!dragging) return;
-                        dragging = false;
-                        resizer.classList.remove('dragging');
-                        document.body.classList.remove('plugins-col-resizing');
-                        const cur = layout.style.getPropertyValue('--plugins-left-w');
-                        const px = parseFloat(cur);
-                        if (px && !Number.isNaN(px)) localStorage.setItem(LS_KEY, String(Math.round(px)));
-                        document.removeEventListener('mousemove', onMove);
-                        document.removeEventListener('mouseup', onUp);
-                        document.removeEventListener('touchmove', onMove);
-                        document.removeEventListener('touchend', onUp);
-                    };
-                    const onDown = (ev) => {
-                        if (isNarrow()) return;
-                        dragging = true;
-                        resizer.classList.add('dragging');
-                        document.body.classList.add('plugins-col-resizing');
-                        document.addEventListener('mousemove', onMove);
-                        document.addEventListener('mouseup', onUp);
-                        document.addEventListener('touchmove', onMove, { passive: false });
-                        document.addEventListener('touchend', onUp);
-                        if (ev.cancelable) ev.preventDefault();
-                    };
-                    resizer.addEventListener('mousedown', onDown);
-                    resizer.addEventListener('touchstart', onDown, { passive: false });
-                    if (!resizer.__pluginsResizeListener) {
-                        window.addEventListener('resize', applyLayout);
-                        resizer.__pluginsResizeListener = true;
-                    }
-                    resizer.__pluginsBound = true;
-                }
-            }
-
             function initPluginsTab() {
                 loadComponentsSummary();
-                setupPluginsColResizer();
+                // The list used to be resizable by hand and remembered its width: forget it.
+                try { localStorage.removeItem('synth.plugins.leftPaneWidth'); } catch (e) { /* no storage */ }
                 setupPluginsSubnav();
             }
 
@@ -7310,222 +7156,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
             // Also expose as initEnginesTab so that the Engines tab triggers the engine selector UI
             function initEnginesTab() {
                 loadComponentsSummary();
-                initModelManager();
-            }
-
-            // ── Manage Models modal (shared by Vox / Auris / Iris) ──────────
-            // NOTE: this must be idempotent and re-run every time the Engines
-            // section is (re-)rendered — the section HTML is re-injected on each
-            // navigation, producing fresh button/modal DOM nodes. A global
-            // "initialized" guard would leave the new buttons unbound and make
-            // them appear broken. All internal bindings are guarded per-element
-            // via dataset.bound, so re-running is safe.
-            function initModelManager() {
-                const modal = document.getElementById('model-manager-modal');
-                const listEl = document.getElementById('model-manager-list');
-                const titleEl = document.getElementById('model-manager-title');
-                const subtitleEl = document.getElementById('model-manager-subtitle');
-                const errorEl = document.getElementById('model-manager-error');
-                const closeBtn = document.getElementById('model-manager-close');
-                const rowTpl = document.getElementById('model-manager-row-tpl');
-                if (!modal || !listEl || !rowTpl) return;
-
-                const SUBSYSTEMS = {
-                    vox: { label: 'Vox — Text-to-Speech', tag: 'tts', prefix: 'vox_' },
-                    auris: { label: 'Auris — Speech-to-Text', tag: 'stt', prefix: 'auris_' },
-                    iris: { label: 'Iris — Vision', tag: 'vision', prefix: 'iris_' },
-                };
-                const pollTimers = {};
-
-                const showError = (msg) => {
-                    if (!errorEl) return;
-                    if (msg) { errorEl.textContent = msg; errorEl.style.display = ''; }
-                    else { errorEl.textContent = ''; errorEl.style.display = 'none'; }
-                };
-
-                const closeModal = () => {
-                    modal.style.display = 'none';
-                    Object.keys(pollTimers).forEach((k) => { clearInterval(pollTimers[k]); delete pollTimers[k]; });
-                };
-
-                if (closeBtn && !closeBtn.dataset.bound) {
-                    closeBtn.addEventListener('click', closeModal);
-                    closeBtn.dataset.bound = '1';
-                }
-                if (!modal.dataset.bound) {
-                    modal.addEventListener('click', (ev) => { if (ev.target === modal) closeModal(); });
-                    modal.dataset.bound = '1';
-                }
-
-                const belongsToSubsystem = (model, sub) => {
-                    const cfg = SUBSYSTEMS[sub];
-                    if (!cfg) return false;
-                    const tags = Array.isArray(model.tags) ? model.tags : [];
-                    if (tags.includes(cfg.tag)) return true;
-                    return typeof model.plugin_id === 'string' && model.plugin_id.startsWith(cfg.prefix);
-                };
-
-                const setDownloadingState = (row, model) => {
-                    const dlBtn = row.querySelector('.mm-download-btn');
-                    const delBtn = row.querySelector('.mm-delete-btn');
-                    const progWrap = row.querySelector('.mm-progress-wrap');
-                    const progBar = row.querySelector('.mm-progress-bar');
-                    const badge = row.querySelector('.mm-downloaded-badge');
-                    if (model.downloading) {
-                        dlBtn.textContent = 'Downloading…';
-                        dlBtn.disabled = true;
-                        if (delBtn) delBtn.style.display = 'none';
-                        if (progWrap) progWrap.style.display = '';
-                        if (progBar) progBar.style.width = Math.round((model.download_progress || 0) * 100) + '%';
-                    } else if (model.downloaded) {
-                        dlBtn.textContent = 'Re-download';
-                        dlBtn.disabled = false;
-                        if (delBtn) delBtn.style.display = '';
-                        if (progWrap) progWrap.style.display = 'none';
-                        if (badge) badge.style.display = '';
-                    } else {
-                        dlBtn.textContent = 'Download';
-                        dlBtn.disabled = false;
-                        if (delBtn) delBtn.style.display = 'none';
-                        if (progWrap) progWrap.style.display = 'none';
-                        if (badge) badge.style.display = 'none';
-                    }
-                };
-
-                const pollProgress = (modelId, row) => {
-                    if (pollTimers[modelId]) return;
-                    pollTimers[modelId] = setInterval(async () => {
-                        try {
-                            const r = await fetch('/api/models/' + encodeURIComponent(modelId) + '/progress');
-                            if (!r.ok) throw new Error('HTTP ' + r.status);
-                            const raw = await r.json();
-                            // The /progress endpoint reports `in_progress` and `progress`,
-                            // while setDownloadingState expects `downloading` and
-                            // `download_progress`. Normalise the field names here.
-                            const m = {
-                                downloaded: raw.downloaded,
-                                downloading: raw.in_progress,
-                                download_progress: raw.progress,
-                            };
-                            setDownloadingState(row, m);
-                            if (!m.downloading) {
-                                clearInterval(pollTimers[modelId]);
-                                delete pollTimers[modelId];
-                                window.showToast && window.showToast(m.downloaded ? 'Model downloaded' : 'Download stopped');
-                                // Refresh the Kitten downloaded-model combo so a freshly
-                                // downloaded model appears without a page reload.
-                                if (m.downloaded && typeof window.refreshKittenModelSelect === 'function') {
-                                    window.refreshKittenModelSelect();
-                                }
-                                // Same for the Vosk active-model combo.
-                                if (m.downloaded && typeof window.refreshAurisModelSelect === 'function') {
-                                    window.refreshAurisModelSelect();
-                                }
-                            }
-                        } catch (e) {
-                            clearInterval(pollTimers[modelId]);
-                            delete pollTimers[modelId];
-                        }
-                    }, 1500);
-                };
-
-                const renderRow = (model) => {
-                    const frag = rowTpl.content.cloneNode(true);
-                    const row = frag.querySelector('.mm-row');
-                    row.querySelector('.mm-name').textContent = model.display_name || model.model_id;
-                    const desc = row.querySelector('.mm-desc');
-                    desc.textContent = model.description || '';
-                    const sizeEl = row.querySelector('.mm-size');
-                    sizeEl.textContent = model.size_mb ? '· ' + model.size_mb + ' MB' : '';
-                    setDownloadingState(row, model);
-
-                    const dlBtn = row.querySelector('.mm-download-btn');
-                    dlBtn.addEventListener('click', async () => {
-                        showError('');
-                        dlBtn.disabled = true;
-                        dlBtn.textContent = 'Starting…';
-                        try {
-                            const r = await fetch('/api/models/' + encodeURIComponent(model.model_id) + '/download', { method: 'POST' });
-                            if (!r.ok) throw new Error('HTTP ' + r.status);
-                            model.downloading = true;
-                            setDownloadingState(row, model);
-                            pollProgress(model.model_id, row);
-                        } catch (e) {
-                            showError('Failed to start download: ' + e.message);
-                            setDownloadingState(row, model);
-                        }
-                    });
-
-                    const delBtn = row.querySelector('.mm-delete-btn');
-                    delBtn.addEventListener('click', async () => {
-                        if (!window.confirm('Delete downloaded model "' + (model.display_name || model.model_id) + '"?')) return;
-                        showError('');
-                        delBtn.disabled = true;
-                        try {
-                            const r = await fetch('/api/models/' + encodeURIComponent(model.model_id), { method: 'DELETE' });
-                            if (!r.ok) throw new Error('HTTP ' + r.status);
-                            model.downloaded = false;
-                            setDownloadingState(row, model);
-                            window.showToast && window.showToast('Model removed');
-                            // Refresh the Kitten downloaded-model combo so the removed
-                            // model disappears without a page reload.
-                            if (typeof window.refreshKittenModelSelect === 'function') {
-                                window.refreshKittenModelSelect();
-                            }
-                            // Same for the Vosk active-model combo.
-                            if (typeof window.refreshAurisModelSelect === 'function') {
-                                window.refreshAurisModelSelect();
-                            }
-                        } catch (e) {
-                            showError('Failed to delete model: ' + e.message);
-                            delBtn.disabled = false;
-                        }
-                    });
-
-                    return frag;
-                };
-
-                const openModal = async (sub) => {
-                    const cfg = SUBSYSTEMS[sub];
-                    if (!cfg) return;
-                    showError('');
-                    if (titleEl) titleEl.textContent = 'Manage Models — ' + cfg.label;
-                    if (subtitleEl) subtitleEl.textContent = 'Download, update or remove locally-managed models for the ' + sub + ' subsystem.';
-                    listEl.innerHTML = '<div class="meta">Loading…</div>';
-                    modal.style.display = 'flex';
-                    try {
-                        const r = await fetch('/api/models');
-                        if (!r.ok) throw new Error('HTTP ' + r.status);
-                        const data = await r.json();
-                        const models = (Array.isArray(data) ? data : (data.models || [])).filter((m) => belongsToSubsystem(m, sub));
-                        listEl.innerHTML = '';
-                        if (!models.length) {
-                            const emptyMsg = sub === 'iris'
-                                ? 'Iris has no locally-managed models — vision runs through external endpoints only (e.g. zen-llm-engine). Configure it in the External Engines section.'
-                                : 'No locally-managed models available for this subsystem.';
-                            listEl.innerHTML = '<div class="meta">' + emptyMsg + '</div>';
-                            return;
-                        }
-                        models.forEach((m) => {
-                            listEl.appendChild(renderRow(m));
-                            if (m.downloading) {
-                                const row = listEl.lastElementChild;
-                                if (row) pollProgress(m.model_id, row);
-                            }
-                        });
-                    } catch (e) {
-                        listEl.innerHTML = '';
-                        showError('Failed to load models: ' + e.message);
-                    }
-                };
-
-                [['vox-manage-models-btn', 'vox'], ['auris-manage-models-btn', 'auris'], ['iris-manage-models-btn', 'iris']].forEach(([btnId, sub]) => {
-                    const btn = document.getElementById(btnId);
-                    if (btn && !btn.dataset.bound) {
-                        btn.addEventListener('click', () => openModal(sub));
-                        btn.dataset.bound = '1';
-                    }
-                });
             }
 
             function initLogsTab() {
@@ -7547,9 +7177,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                 const logsFailuresSort = document.getElementById('logs-failures-sort');
                 const logsDeadTargetsOutput = document.getElementById('logs-dead-targets-output');
                 const logsDeadTargetsRefreshBtn = document.getElementById('logs-dead-targets-refresh');
-                const logsReasonTrailOutput = document.getElementById('logs-reason-trail-output');
-                const logsReasonTrailRefreshBtn = document.getElementById('logs-reason-trail-refresh');
-                const logsReasonTrailSearch = document.getElementById('logs-reason-trail-search');
                 const logsStatsOutput = document.getElementById('logs-stats-output');
                 const logsStatsRefreshBtn = document.getElementById('logs-stats-refresh');
                 const logsStatsDays = document.getElementById('logs-stats-days');
@@ -7565,8 +7192,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                     failureTotalPages: 1,
                     loadingFailures: false,
                     loadingDeadTargets: false,
-                    reasonTrailSearch: '',
-                    loadingReasonTrail: false,
                     loadingStats: false,
                     statsTimer: null,
                 };
@@ -7645,10 +7270,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                     }
                     if (nextSubtab === 'dead-targets') {
                         loadDeadTargets();
-                        return;
-                    }
-                    if (nextSubtab === 'reason-trail') {
-                        loadReasonTrail();
                         return;
                     }
                     if (nextSubtab === 'stats') {
@@ -7771,9 +7392,9 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                     logsFailuresPagination.innerHTML = `
                         <div class="logs-page-summary">${safeEscapeHtml(String(totalCount))} entries</div>
                         <div class="logs-page-buttons">
-                            <button type="button" class="logs-pagination-btn" data-page-action="prev" ${page <= 1 ? 'disabled' : ''}>Previous</button>
+                            <button type="button" class="pill logs-pagination-btn" data-page-action="prev" ${page <= 1 ? 'disabled' : ''}>Previous</button>
                             <span>Page ${safeEscapeHtml(String(page))} / ${safeEscapeHtml(String(totalPages))}</span>
-                            <button type="button" class="logs-pagination-btn" data-page-action="next" ${page >= totalPages ? 'disabled' : ''}>Next</button>
+                            <button type="button" class="pill logs-pagination-btn" data-page-action="next" ${page >= totalPages ? 'disabled' : ''}>Next</button>
                         </div>
                     `;
 
@@ -7823,7 +7444,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                         </div>
                                         <div class="logs-failure-meta">${meta}</div>
                                     </div>
-                                    <button class="logs-failure-delete" type="button" data-delete-failure="${safeEscapeHtml(String(entry.id))}">Delete</button>
+                                    <button class="pill sm danger logs-failure-delete" type="button" data-delete-failure="${safeEscapeHtml(String(entry.id))}">Delete</button>
                                 </div>
                                 <div class="logs-failure-reason">${reason}</div>
                                 ${preview}
@@ -7909,7 +7530,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                         </div>
                                         <div class="logs-failure-meta">${meta}</div>
                                     </div>
-                                    <button class="logs-failure-delete" type="button" data-revive-dead-target="${safeEscapeHtml(String(entry.id))}">Revive</button>
+                                    <button class="pill sm logs-failure-delete" type="button" data-revive-dead-target="${safeEscapeHtml(String(entry.id))}">Revive</button>
                                 </div>
                                 <div class="logs-failure-reason">${reason}</div>
                             </article>
@@ -7953,107 +7574,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         logsDeadTargetsOutput.innerHTML = '<div class="logs-empty-state">Failed to load dead delivery targets.</div>';
                     } finally {
                         logsState.loadingDeadTargets = false;
-                    }
-                }
-
-                function formatReasonTrailJson(value) {
-                    if (value == null) return '';
-                    try {
-                        return safeEscapeHtml(typeof value === 'string' ? value : JSON.stringify(value));
-                    } catch (e) {
-                        return safeEscapeHtml(String(value));
-                    }
-                }
-
-                function renderReasonTrail(payload) {
-                    if (!logsReasonTrailOutput) return;
-                    const entries = Array.isArray(payload.entries) ? payload.entries : [];
-                    if (!entries.length) {
-                        logsReasonTrailOutput.innerHTML = '<div class="logs-empty-state">No reason trail entries yet. Replies will be recorded here once the trail is enabled.</div>';
-                        return;
-                    }
-                    logsReasonTrailOutput.innerHTML = entries.map((entry) => {
-                        const pills = [];
-                        if (entry.beat_type) pills.push(`<span class="logs-failure-pill stage">${safeEscapeHtml(entry.beat_type)}</span>`);
-                        if (entry.emotion) pills.push(`<span class="logs-failure-pill">${safeEscapeHtml(entry.emotion)}</span>`);
-                        if (entry.history_scope) pills.push(`<span class="logs-failure-pill code">${safeEscapeHtml(entry.history_scope)}</span>`);
-
-                        const meta = [
-                            entry.interface_path ? `Interface: ${entry.interface_path}` : '',
-                            `At: ${formatFailureDate(entry.created_at)}`,
-                        ].filter(Boolean).map((value) => `<span>${safeEscapeHtml(value)}</span>`).join('');
-
-                        const preview = entry.reply_preview
-                            ? `<div class="logs-failure-preview">${safeEscapeHtml(entry.reply_preview)}</div>`
-                            : '';
-
-                        const memories = Array.isArray(entry.memories) && entry.memories.length
-                            ? `<div class="logs-failure-preview">Memories: ${formatReasonTrailJson(entry.memories)}</div>`
-                            : '';
-                        const diary = Array.isArray(entry.diary_sources) && entry.diary_sources.length
-                            ? `<div class="logs-failure-preview">Diary sources: ${formatReasonTrailJson(entry.diary_sources)}</div>`
-                            : '';
-                        const goal = entry.goal && Object.keys(entry.goal).length
-                            ? `<div class="logs-failure-preview">Goal: ${formatReasonTrailJson(entry.goal)}</div>`
-                            : '';
-
-                        return `
-                            <article class="logs-failure-entry" data-reason-id="${safeEscapeHtml(String(entry.id))}">
-                                <div class="logs-failure-entry-header">
-                                    <div>
-                                        <div class="logs-failure-title">${pills.join('') || '<span class="logs-failure-pill stage">reason</span>'}</div>
-                                        <div class="logs-failure-meta">${meta}</div>
-                                    </div>
-                                    <button class="logs-failure-delete" type="button" data-delete-reason="${safeEscapeHtml(String(entry.id))}">Delete</button>
-                                </div>
-                                ${preview}
-                                ${memories}
-                                ${diary}
-                                ${goal}
-                            </article>
-                        `;
-                    }).join('');
-
-                    logsReasonTrailOutput.querySelectorAll('[data-delete-reason]').forEach((button) => {
-                        button.addEventListener('click', async () => {
-                            const reasonId = button.dataset.deleteReason;
-                            if (!reasonId) return;
-                            if (!window.confirm('Delete this reason trail entry? This cannot be undone.')) return;
-                            try {
-                                const response = await fetch(`/api/reason-trail/${encodeURIComponent(reasonId)}`, { method: 'DELETE' });
-                                if (!response.ok) {
-                                    const payloadText = await response.text();
-                                    throw new Error(payloadText || `HTTP ${response.status}`);
-                                }
-                                if (window.showToast) window.showToast('Reason trail entry deleted', false);
-                                loadReasonTrail();
-                            } catch (error) {
-                                console.error('[logs] failed to delete reason trail entry', error);
-                                if (window.showToast) window.showToast('Failed to delete reason trail entry', true);
-                            }
-                        });
-                    });
-                }
-
-                async function loadReasonTrail() {
-                    if (!logsReasonTrailOutput || logsState.loadingReasonTrail) return;
-                    logsState.loadingReasonTrail = true;
-                    logsReasonTrailOutput.innerHTML = '<div class="logs-empty-state">Loading reason trail...</div>';
-
-                    const params = new URLSearchParams({ search: logsState.reasonTrailSearch || '' });
-
-                    try {
-                        const response = await fetch(`/api/reason-trail?${params.toString()}`);
-                        const payload = await response.json();
-                        if (!response.ok || !payload.success) {
-                            throw new Error((payload && payload.error) || `HTTP ${response.status}`);
-                        }
-                        renderReasonTrail(payload);
-                    } catch (error) {
-                        console.error('[logs] failed to load reason trail', error);
-                        logsReasonTrailOutput.innerHTML = '<div class="logs-empty-state">Failed to load reason trail.</div>';
-                    } finally {
-                        logsState.loadingReasonTrail = false;
                     }
                 }
 
@@ -8105,11 +7625,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         loadDeadTargets();
                     });
                 }
-                if (logsReasonTrailRefreshBtn) {
-                    logsReasonTrailRefreshBtn.addEventListener('click', () => {
-                        loadReasonTrail();
-                    });
-                }
                 if (logsStatsRefreshBtn) {
                     logsStatsRefreshBtn.addEventListener('click', () => {
                         loadStats();
@@ -8119,12 +7634,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                     logsStatsDays.addEventListener('change', () => {
                         loadStats();
                     });
-                }
-                if (logsReasonTrailSearch) {
-                    logsReasonTrailSearch.addEventListener('input', debounce(() => {
-                        logsState.reasonTrailSearch = logsReasonTrailSearch.value || '';
-                        loadReasonTrail();
-                    }, 350));
                 }
                 if (logsFailuresSearch) {
                     logsFailuresSearch.addEventListener('input', debounce(() => {
@@ -8430,7 +7939,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
             window.SynthWebUI.initPluginsTab = initPluginsTab;
             window.SynthWebUI.initEnginesTab = initEnginesTab;
             window.SynthWebUI.loadEnginesSummary = loadComponentsSummary;
-            window.SynthWebUI.initModelManager = initModelManager;
             window.SynthWebUI.initLogsTab = initLogsTab;
             window.SynthWebUI.initAboutTab = initAboutTab;
 

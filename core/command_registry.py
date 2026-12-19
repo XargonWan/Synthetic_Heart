@@ -10,12 +10,36 @@ from core.config import get_active_cortex_engine
 CommandHandler = Callable[..., Awaitable[str]]
 
 _commands: Dict[str, CommandHandler] = {}
+#: What a component says about the command it registered: ``{name: (usage, description)}``.
+#: ``/help`` lists the commands that have a description, so a component announces its own
+#: commands and the Core does not know their names.
+_descriptions: Dict[str, tuple[str, str]] = {}
 
 
-def register_command(name: str, handler: CommandHandler) -> None:
-    """Register a backend command handler."""
+def register_command(
+    name: str, handler: CommandHandler, *, usage: str = "", description: str = ""
+) -> None:
+    """Register a backend command handler.
+
+    ``description`` (and optionally ``usage``, e.g. ``"/rift join [world]"``) makes the
+    command appear in ``/help``."""
     _commands[name] = handler
+    if description:
+        _descriptions[name] = (usage or f"/{name}", description)
+    else:
+        _descriptions.pop(name, None)
     log_debug(f"[command_registry] registered command: {name}")
+
+
+def unregister_command(name: str) -> None:
+    """Remove a command (its component went away)."""
+    _commands.pop(name, None)
+    _descriptions.pop(name, None)
+
+
+def described_commands() -> list[tuple[str, str, str]]:
+    """``[(name, usage, description)]`` of the commands that announced themselves."""
+    return [(n, u, d) for n, (u, d) in sorted(_descriptions.items())]
 
 
 def list_commands() -> list[str]:
@@ -38,9 +62,14 @@ async def handle_command_message(
     user_id: int | str | None = None,
     interface_id: str | None = None,
     interface_context=None,
+    *,
+    trusted: bool = False,
 ) -> str | None:
     """
     Generic command handler for all interfaces.
+
+    ``trusted`` is for a surface whose every user is already the operator (the WebUI, behind
+    its own authentication): there is no trainer id to compare, so the check is skipped.
 
     Args:
         command_text: The command text (e.g., "/help" or "help arg1 arg2")
@@ -61,7 +90,7 @@ async def handle_command_message(
     command_name = parts[0]
     if command_name.startswith("/"):
         command_name = command_name[1:]  # Remove leading slash
-    # Strip @botname suffix that Telegram appends in group chats (e.g. /cortex@synth_bot)
+    # Strip @botname suffix that platforms append in group chats (e.g. /cortex@synth_bot)
     if "@" in command_name:
         command_name = command_name.split("@", 1)[0]
 
@@ -75,10 +104,11 @@ async def handle_command_message(
     # Permission check - most commands require trainer privileges
     # Fail closed: a caller that cannot say who is asking gets no commands.
     interface_registry = get_interface_registry()
-    if user_id in (None, "") or not interface_id:
-        return "❌ Access denied. This command requires trainer privileges."
-    if not interface_registry.is_trainer(interface_id, user_id):
-        return "❌ Access denied. This command requires trainer privileges."
+    if not trusted:
+        if user_id in (None, "") or not interface_id:
+            return "❌ Access denied. This command requires trainer privileges."
+        if not interface_registry.is_trainer(interface_id, user_id):
+            return "❌ Access denied. This command requires trainer privileges."
 
     try:
         # Pass interface context to commands that support it
@@ -106,7 +136,10 @@ async def handle_command_message(
 async def help_command() -> str:
     """Generate help text shared across interfaces."""
     context_status = "active ✅" if get_context_state() else "inactive ❌"
-    cortex_mode = await get_active_cortex_engine()
+    try:
+        cortex_mode = await get_active_cortex_engine()
+    except Exception:  # noqa: BLE001 - no engine installed yet: help must still answer
+        cortex_mode = "none"
 
     help_text = (
         "🧞‍♀️ *synth – Available Commands*\n\n"
@@ -115,10 +148,6 @@ async def help_command() -> str:
         "*🧩 Manual Mode*\n"
         "Reply to a forwarded message with text or content (stickers, photos, audio, files, etc.)\n"
         "`/cancel` – Cancel a pending operation\n\n"
-        "*🧱 User Management*\n"
-        "`/block <user_id>` – Block a user\n"
-        "`/unblock <user_id>` – Unblock a user\n"
-        "`/block_list` – List blocked users\n\n"
         "*⚙️ Cortex Engine*\n"
         f"`/cortex` – Show and select current engine (active: `{cortex_mode}`)\n"
     )
@@ -140,58 +169,16 @@ async def help_command() -> str:
         "`/sleep` – Ignore non-command messages in this chat\n"
         "`/status` – Show wake/sleep status for this chat\n"
         "`/get_interface_path` – Show the interface_path of the current chat\n"
-        "`/diary [days]` – View synth's diary entries (default: 7 days)\n"
-        "`/purge_map [days]` – Purge old mappings\n"
         "`/logchat` – Set the current chat as the log chat\n"
-        "`/splitprompt [on|off]` – Enable/disable double-prompt mode (PART1/PART2)\n"
-        "`/task` – List recent agent tasks\n"
-        "`/task resume <id>` – Resume a paused (pending) agent task\n"
         "`/plugins` – List plugins and their state\n"
         "`/plugin enable|disable <name>` – Enable or disable a plugin\n"
     )
+    announced = described_commands()
+    if announced:
+        help_text += "\n*🧩 From components*\n"
+        for _name, usage, description in announced:
+            help_text += f"`{usage}` – {description}\n"
     return help_text
-
-
-async def diary_command(days: str = "7") -> str:
-    """Get diary entries for the specified number of days."""
-    try:
-        from plugins.ai_diary import (
-            get_recent_entries_async,
-            format_diary_for_injection,
-            is_plugin_enabled,
-        )
-
-        if not is_plugin_enabled():
-            return "📔 Diary plugin is currently disabled or unavailable."
-
-        # Parse days argument
-        try:
-            num_days = int(days) if days else 7
-            if num_days <= 0:
-                num_days = 7
-        except ValueError:
-            num_days = 7
-
-        # Get recent entries (no char limit for manual viewing)
-        try:
-            days_arg = int(num_days)
-        except Exception:
-            days_arg = 2
-        entries = await get_recent_entries_async(days=days_arg)
-
-        if not entries:
-            return f"📔 No diary entries found in the last {num_days} days."
-        else:
-            response = f"📔 **synth's Diary - Last {num_days} days ({len(entries)} entries)**\n\n"
-            response += format_diary_for_injection(entries)
-            response += "\n\n_Use `/diary <days>` to view a different time range._"
-            return response
-
-    except ImportError:
-        return "📔 Diary plugin is not installed."
-    except Exception as e:
-        log_debug(f"[command_registry] Error in diary command: {e}")
-        return "❌ Error retrieving diary entries."
 
 
 def get_help_text() -> str:
@@ -207,7 +194,6 @@ def get_help_text() -> str:
 
 # Register default commands
 register_command("help", help_command)
-register_command("diary", diary_command)
 
 
 async def _resolve_interface_context(
@@ -232,14 +218,58 @@ async def _resolve_interface_context(
     return interface_id, update, context
 
 
+def _chat_scope(
+    interface_context: Any, interface_id: str | None
+) -> tuple[Any, Any, str | None] | None:
+    """``(chat_id, thread_id, interface_path)`` of the chat a command came from.
+
+    A message handed over by an interface (``wrapped``) is the same object the
+    message queue uses, so its ``chat_id`` is the key the chat's wake/sleep state
+    is stored under. Some interfaces instead pass the platform's own ``update``
+    object; its ``effective_chat``/``effective_message`` are read the same way.
+    ``None`` when neither says which chat it is.
+    """
+    from core.interface_path_utils import build_interface_path
+
+    if not isinstance(interface_context, dict):
+        return None
+    wrapped = interface_context.get("wrapped")
+    chat_id = getattr(wrapped, "chat_id", None)
+    if wrapped is not None and chat_id is not None:
+        thread_id = getattr(wrapped, "thread_id", None)
+        path = getattr(wrapped, "interface_path", None)
+        if not path and interface_id:
+            path = build_interface_path(
+                interface_id, str(chat_id), str(thread_id) if thread_id else None
+            )
+        return chat_id, thread_id, path
+    update = interface_context.get("update")
+    chat = getattr(update, "effective_chat", None)
+    if chat is None:
+        return None
+    message = getattr(update, "effective_message", None)
+    thread_id = getattr(message, "message_thread_id", None) or getattr(
+        message, "thread_id", None
+    )
+    path = (
+        build_interface_path(
+            interface_id, str(chat.id), str(thread_id) if thread_id else None
+        )
+        if interface_id
+        else None
+    )
+    return chat.id, thread_id, path
+
+
 async def wake_command(interface_context=None) -> str:
     """Set the chat to awake (normal routing)."""
-    interface_id, update, _context = await _resolve_interface_context(interface_context)
-    if interface_id != "telegram_bot" or not update:
+    interface_id, _update, _context = await _resolve_interface_context(
+        interface_context
+    )
+    scope = _chat_scope(interface_context, interface_id)
+    if scope is None:
         return "👀 Awake."
-    chat_id = update.effective_chat.id if update.effective_chat else None
-    if chat_id is None:
-        return "⚠️ Unable to determine chat."
+    chat_id = scope[0]
     try:
         from core.chat_attention import set_attention
 
@@ -252,12 +282,13 @@ async def wake_command(interface_context=None) -> str:
 
 async def sleep_command(interface_context=None) -> str:
     """Set the chat to sleep (ignore non-command messages)."""
-    interface_id, update, _context = await _resolve_interface_context(interface_context)
-    if interface_id != "telegram_bot" or not update:
+    interface_id, _update, _context = await _resolve_interface_context(
+        interface_context
+    )
+    scope = _chat_scope(interface_context, interface_id)
+    if scope is None:
         return "💤 Asleep."
-    chat_id = update.effective_chat.id if update.effective_chat else None
-    if chat_id is None:
-        return "⚠️ Unable to determine chat."
+    chat_id = scope[0]
     try:
         from core.chat_attention import set_attention
 
@@ -270,12 +301,13 @@ async def sleep_command(interface_context=None) -> str:
 
 async def status_command(interface_context=None) -> str:
     """Report wake/sleep state for the chat."""
-    interface_id, update, _context = await _resolve_interface_context(interface_context)
-    if interface_id != "telegram_bot" or not update:
+    interface_id, _update, _context = await _resolve_interface_context(
+        interface_context
+    )
+    scope = _chat_scope(interface_context, interface_id)
+    if scope is None:
         return "🤖 Status unavailable for this interface."
-    chat_id = update.effective_chat.id if update.effective_chat else None
-    if chat_id is None:
-        return "⚠️ Unable to determine chat."
+    chat_id = scope[0]
     try:
         from core.chat_attention import get_attention
 
@@ -291,42 +323,14 @@ async def status_command(interface_context=None) -> str:
 
 async def get_interface_path_command(interface_context=None) -> str:
     """Report the interface_path of the chat where the command was issued."""
-    from core.interface_path_utils import build_interface_path
 
-    interface_id, update, _context = await _resolve_interface_context(interface_context)
+    interface_id, _update, _context = await _resolve_interface_context(
+        interface_context
+    )
 
-    if interface_id == "telegram_bot" and update:
-        chat = getattr(update, "effective_chat", None)
-        message = getattr(update, "effective_message", None)
-        chat_id = chat.id if chat else None
-        if chat_id is None:
-            return "⚠️ Unable to determine chat."
-        thread_id = getattr(message, "message_thread_id", None) if message else None
-        interface_path = build_interface_path(
-            "telegram_bot",
-            str(chat_id),
-            str(thread_id) if thread_id else None,
-        )
-        return f"📍 Interface path: `{interface_path}`"
-
-    if isinstance(interface_context, dict):
-        interaction = interface_context.get("discord_interaction")
-        if interaction is not None:
-            guild = getattr(interaction, "guild", None)
-            channel = getattr(interaction, "channel", None)
-            guild_id = getattr(guild, "id", None)
-            channel_id = getattr(channel, "id", None)
-            if guild_id:
-                interface_path = build_interface_path(
-                    "discord_bot",
-                    str(guild_id),
-                    str(channel_id) if channel_id else None,
-                )
-            else:
-                user = getattr(interaction, "user", None)
-                user_id = getattr(user, "id", None)
-                interface_path = build_interface_path("discord_bot", str(user_id))
-            return f"📍 Interface path: `{interface_path}`"
+    scope = _chat_scope(interface_context, interface_id)
+    if scope is not None and scope[2]:
+        return f"📍 Interface path: `{scope[2]}`"
 
     return "📍 Interface path unavailable for this interface."
 
@@ -459,6 +463,7 @@ async def _apply_cortex_model(engine_name: str, model_name: str) -> str:
         raise ValueError(f"❌ Engine `{engine_name}` is not loaded.")
     if not hasattr(instance, "set_current_model"):
         raise ValueError(f"❌ Engine `{engine_name}` does not support model selection.")
+    model_name = _match_model(engine_name, _get_engine_models(engine_name), model_name)
     try:
         instance.set_current_model(model_name)
     except ValueError as exc:
@@ -483,6 +488,84 @@ async def _apply_cortex_model(engine_name: str, model_name: str) -> str:
     return model_name
 
 
+def _match_model(
+    engine_name: str, models: list[str], wanted: str, command: str = "cortex"
+) -> str:
+    """The model of ``engine_name`` that ``wanted`` names: exact, else the same ignoring case,
+    else the only one that contains it (``gemini`` -> ``gemini-2.5-flash``).
+
+    An engine that lists no models takes the name as given. Raises ``ValueError`` with a
+    user-friendly message when nothing, or more than one model, matches.
+    """
+    if not models or wanted in models:
+        return wanted
+    folded = wanted.lower()
+    same = [m for m in models if m.lower() == folded]
+    if len(same) == 1:
+        return same[0]
+    partial = [m for m in models if folded in m.lower()]
+    if len(partial) == 1:
+        return partial[0]
+    if partial:
+        hint = "\n".join(f"/{command} {engine_name} {m}" for m in sorted(partial))
+        raise ValueError(
+            f"❌ Found multiple models of `{engine_name}` matching '{wanted}'. "
+            f"Which one did you mean?\n{hint}"
+        )
+    available = ", ".join(f"`{m}`" for m in models)
+    raise ValueError(
+        f"❌ Model `{wanted}` not found for `{engine_name}`. Available: {available}"
+    )
+
+
+async def _resolve_cortex_target(args: tuple) -> tuple[str, str | None]:
+    """``(engine, model or None)`` named by the arguments of ``/cortex``, at any level.
+
+    * ``<engine>``                    a short or full engine name
+    * ``<engine> <model>``            plus a model (a part of its name is enough)
+    * ``<kind>/<engine>``             the engine of that cortex kind
+    * ``<kind>/<engine>/<model>``     all three levels in one word
+    * ``<kind>/<engine> <model>``     the same, with the model as a second word
+
+    Raises ``ValueError`` with a user-friendly message.
+    """
+    first = str(args[0]).strip()
+    model: str | None = str(args[1]).strip() if len(args) >= 2 else None
+    if first.count("/") >= 2:
+        # The model may contain a slash itself (``vendor/name``), so only the first two
+        # parts are the kind and the engine.
+        kind, engine_part, model_part = first.split("/", 2)
+        first = f"{kind}/{engine_part}"
+        model = model_part.strip() or model
+    return await _resolve_cortex_choice(first), model
+
+
+async def _safe_active_cortex(scope: str | None) -> str:
+    """Resolve the active engine for *scope*, degrading gracefully.
+
+    ``get_active_cortex_engine`` re-raises when the configured engine is
+    unresolvable (e.g. a stale ``BASE_CORTEX`` pointing at an engine that
+    is no longer registered).  We must never let that abort the command:
+    otherwise listing (``/cortex``, ``/cortex list``) would break exactly
+    when the user needs it most to fix the broken setting.  Fall back to
+    the raw configured value, or a placeholder, so listing still renders.
+    """
+    from core.config import get_active_cortex_engine
+
+    try:
+        return await get_active_cortex_engine(scope)
+    except Exception:
+        from core.config import config_registry
+
+        key = {
+            None: "BASE_CORTEX",
+            "grillo": "GRILLO_CORTEX",
+            "trainer": "TRAINER_CORTEX",
+        }.get(scope, "BASE_CORTEX")
+        raw = config_registry.get_value(key, "Default")
+        return f"{raw} (unresolved)" if raw not in (None, "") else "unresolved"
+
+
 async def cortex_command(*args) -> str:
     """Handle Cortex switching command.
 
@@ -493,6 +576,10 @@ async def cortex_command(*args) -> str:
       `/cortex <kind>/<engine>` -> set by fully-qualified name
       `/cortex <engine>` -> set by short name if unambiguous
       `/cortex <engine> <model>` -> set the engine and its active model
+      `/cortex <kind>/<engine>/<model>` -> all three levels in one word
+
+    Every level accepts a part of the name when it is unambiguous (the model too:
+    ``/cortex zen-llm-engine gemini`` picks the only model with ``gemini`` in it).
 
     If the short name is ambiguous across cortex kinds, the command will ask
     the user to disambiguate using the fully-qualified form.  When invoked
@@ -501,39 +588,15 @@ async def cortex_command(*args) -> str:
     contexts.
     """
     from core.config import (
-        get_active_cortex_engine,
         list_available_cortex_engines,
         list_available_cortexs,
     )
     from core.cortex_registry import get_cortex_registry
 
-    async def _safe_active(scope: str | None) -> str:
-        """Resolve the active engine for *scope*, degrading gracefully.
-
-        ``get_active_cortex_engine`` re-raises when the configured engine is
-        unresolvable (e.g. a stale ``BASE_CORTEX`` pointing at an engine that
-        is no longer registered).  We must never let that abort the command:
-        otherwise listing (``/cortex``, ``/cortex list``) would break exactly
-        when the user needs it most to fix the broken setting.  Fall back to
-        the raw configured value, or a placeholder, so listing still renders.
-        """
-        try:
-            return await get_active_cortex_engine(scope)
-        except Exception:
-            from core.config import config_registry
-
-            key = {
-                None: "BASE_CORTEX",
-                "grillo": "GRILLO_CORTEX",
-                "trainer": "TRAINER_CORTEX",
-            }.get(scope, "BASE_CORTEX")
-            raw = config_registry.get_value(key, "Default")
-            return f"{raw} (unresolved)" if raw not in (None, "") else "unresolved"
-
     # resolve active engines across scopes (degrade gracefully on failure)
-    base = await _safe_active(None)
-    grillo = await _safe_active("grillo")
-    trainer = await _safe_active("trainer")
+    base = await _safe_active_cortex(None)
+    grillo = await _safe_active_cortex("grillo")
+    trainer = await _safe_active_cortex("trainer")
 
     reg = get_cortex_registry()
 
@@ -652,16 +715,16 @@ async def cortex_command(*args) -> str:
             lines.append("_No engines registered._")
 
         lines.append("")
-        lines.append("To switch: `/cortex <engine>` or `/cortex <engine> <model>`")
+        lines.append(
+            "To switch: `/cortex <engine>`, `/cortex <engine> <model>` or "
+            "`/cortex <kind>/<engine>/<model>`"
+        )
         lines.append("To override grillo: `/cortex_grillo <engine>`")
         lines.append("To override trainer: `/cortex_trainer <engine>`")
         return "\n".join(lines)
 
-    choice_raw = str(args[0]).strip()
-    model_arg = str(args[1]).strip() if len(args) >= 2 else None
-
     try:
-        selected_engine = await _resolve_cortex_choice(choice_raw)
+        selected_engine, model_arg = await _resolve_cortex_target(args)
     except ValueError as ve:
         return str(ve)
 
@@ -733,12 +796,11 @@ async def cortex_grillo_command(*args) -> str:
     """
     from core.config import (
         set_scope_cortex,
-        get_active_cortex_engine,
         list_available_cortex_engines,
     )
 
     if not args:
-        current = await get_active_cortex_engine("grillo")
+        current = await _safe_active_cortex("grillo")
         engines = list_available_cortex_engines(None)
         msg = f"*Active Cortex (grillo override):* `{current}`\n\n*Available:*"
         msg += "\n" + "\n".join(f"• `{name}`" for name in engines)
@@ -763,12 +825,11 @@ async def cortex_trainer_command(*args) -> str:
     """
     from core.config import (
         set_scope_cortex,
-        get_active_cortex_engine,
         list_available_cortex_engines,
     )
 
     if not args:
-        current = await get_active_cortex_engine("trainer")
+        current = await _safe_active_cortex("trainer")
         engines = list_available_cortex_engines(None)
         msg = f"*Active Cortex (trainer override):* `{current}`\n\n*Available:*"
         msg += "\n" + "\n".join(f"• `{name}`" for name in engines)
@@ -789,251 +850,6 @@ async def cortex_trainer_command(*args) -> str:
 register_command("cortex_live", cortex_live_alias)
 register_command("cortex_grillo", cortex_grillo_command)
 register_command("cortex_trainer", cortex_trainer_command)
-
-
-# ---------------------------------------------------------------------------
-# Media subsystem commands: /vox /auris /iris /live
-#
-# All four mirror the /cortex UX:
-#   /<cmd>                    -> list every registered engine (active marked)
-#   /<cmd> <engine>           -> list that engine's models (current marked)
-#   /<cmd> <engine> <model>   -> switch the active engine AND its model
-#
-# Engines come from the per-subsystem registry (VOX/AURIS/IRIS/LIVE_REGISTRY).
-# Models come from the external-endpoint registry (available_models); local
-# engines that are not external endpoints simply expose no models.
-# ---------------------------------------------------------------------------
-
-
-async def _media_endpoint_models(engine_name: str) -> tuple[list[str], str | None]:
-    """Return ``(available_models, default_model)`` for an external endpoint.
-
-    Returns ``([], None)`` when *engine_name* is not an external endpoint
-    (e.g. a bundled local engine) or on any lookup failure.
-    """
-    try:
-        from core.external_endpoints.registry import get_external_endpoint_registry
-
-        endpoint = await get_external_endpoint_registry().get_endpoint_by_name(
-            engine_name
-        )
-    except Exception:
-        return [], None
-    if endpoint is None:
-        return [], None
-    return list(endpoint.available_models or []), endpoint.default_model
-
-
-async def _media_set_endpoint_model(engine_name: str, model: str) -> None:
-    """Persist *model* as the default for external endpoint *engine_name*.
-
-    Silently no-ops when the engine is not an external endpoint.
-    """
-    try:
-        from core.external_endpoints.registry import get_external_endpoint_registry
-
-        registry = get_external_endpoint_registry()
-        endpoint = await registry.get_endpoint_by_name(engine_name)
-        if endpoint is not None:
-            await registry.set_default_model(endpoint.id, model)
-    except Exception:
-        pass
-
-
-async def _media_command(
-    label: str,
-    config_key: str,
-    engines: list[str],
-    default_engine: str,
-    args: tuple,
-) -> str:
-    """Shared handler for the /vox /auris /iris /live commands.
-
-    Args:
-        label:          Human-readable subsystem name for headings.
-        config_key:     Config registry key holding the active engine.
-        engines:        Registered engine names for this subsystem.
-        default_engine: Fallback value if the config key is unset.
-        args:           Raw command arguments.
-    """
-    from core.config import config_registry
-
-    try:
-        active = str(
-            config_registry.get_value(config_key, default_engine, value_type=str)
-        )
-    except Exception:
-        active = default_engine
-
-    # No-arg -> list every registered engine, marking the active one.
-    if not args:
-        lines = [
-            f"*Active {label} engine:* `{active}`",
-            "",
-            f"*Available {label} engines:*",
-        ]
-        if not engines:
-            lines.append("_No engines registered._")
-        else:
-            for name in sorted(engines):
-                marker = " ✅" if name == active else ""
-                lines.append(f"• `{name}`{marker}")
-        lines.append("")
-        lines.append(
-            f"To switch: `/{label.lower()} <engine>` or `/{label.lower()} <engine> <model>`"
-        )
-        return "\n".join(lines)
-
-    engine_arg = str(args[0]).strip()
-    model_arg = str(args[1]).strip() if len(args) >= 2 else None
-
-    # Resolve the engine name (exact, else case-insensitive substring).
-    if engine_arg in engines:
-        engine_name = engine_arg
-    else:
-        candidates = [e for e in engines if engine_arg.lower() in e.lower()]
-        exact = [e for e in candidates if e.lower() == engine_arg.lower()]
-        if len(exact) == 1:
-            engine_name = exact[0]
-        elif len(candidates) == 1:
-            engine_name = candidates[0]
-        elif len(candidates) > 1:
-            hint = "\n".join(f"/{label.lower()} {c}" for c in sorted(candidates))
-            return (
-                f"❌ Found multiple matching {label} engines for "
-                f"'{engine_arg}'. Which one did you mean?\n{hint}"
-            )
-        else:
-            avail = ", ".join(f"`{e}`" for e in sorted(engines)) or "_(none)_"
-            return f"❌ {label} engine `{engine_arg}` not found. Available: {avail}"
-
-    models, current_model = await _media_endpoint_models(engine_name)
-
-    # `/<cmd> <engine>` with no model argument.
-    if model_arg is None:
-        # Engines without selectable models (e.g. bundled local engines like
-        # kitten) have nothing to pick, so switch directly instead of showing
-        # an empty model list that would otherwise be a dead end.
-        if not models:
-            try:
-                await config_registry.set_value(config_key, engine_name)
-            except Exception as exc:
-                return f"❌ Failed to switch {label} engine: {exc}"
-            return (
-                f"✅ {label} engine switched to `{engine_name}`.\n"
-                f"_Note: media engines are applied on next use; a restart guarantees a full re-sync._"
-            )
-
-        # Engine has selectable models -> list them for the user to choose.
-        lines = [f"*Models for `{engine_name}` ({label}):*"]
-        for m in models:
-            marker = " ✅" if m == current_model else ""
-            lines.append(f"• `{m}`{marker}")
-        lines.append("")
-        lines.append(f"To switch: `/{label.lower()} {engine_name} <model>`")
-        return "\n".join(lines)
-
-    # `/<cmd> <engine> <model>` -> switch active engine AND model.
-    if models and model_arg not in models:
-        avail = ", ".join(f"`{m}`" for m in models)
-        return (
-            f"❌ Model `{model_arg}` not available for `{engine_name}`. "
-            f"Available: {avail}"
-        )
-
-    try:
-        await config_registry.set_value(config_key, engine_name)
-    except Exception as exc:
-        return f"❌ Failed to switch {label} engine: {exc}"
-
-    await _media_set_endpoint_model(engine_name, model_arg)
-
-    return (
-        f"✅ {label} engine switched to `{engine_name}` model `{model_arg}`.\n"
-        f"_Note: media engines are applied on next use; a restart guarantees a full re-sync._"
-    )
-
-
-async def vox_command(*args) -> str:
-    """Show or switch the active Vox (TTS) engine and model.
-
-    Usage:
-      `/vox`                    -> list registered TTS engines (active marked)
-      `/vox <engine>`           -> list that engine's models
-      `/vox <engine> <model>`   -> switch active engine and model
-    """
-    from core.vox_registry import VOX_REGISTRY
-
-    return await _media_command(
-        label="Vox",
-        config_key="ACTIVE_VOX_ENGINE",
-        engines=VOX_REGISTRY.get_available_engines(),
-        default_engine="disabled",
-        args=args,
-    )
-
-
-async def auris_command(*args) -> str:
-    """Show or switch the active Auris (STT) engine and model.
-
-    Usage:
-      `/auris`                    -> list registered STT engines (active marked)
-      `/auris <engine>`           -> list that engine's models
-      `/auris <engine> <model>`   -> switch active engine and model
-    """
-    from core.auris_registry import AURIS_REGISTRY
-
-    return await _media_command(
-        label="Auris",
-        config_key="ACTIVE_AURIS_ENGINE",
-        engines=AURIS_REGISTRY.get_available_engines(),
-        default_engine="disabled",
-        args=args,
-    )
-
-
-async def iris_command(*args) -> str:
-    """Show or switch the active Iris (vision) engine and model.
-
-    Usage:
-      `/iris`                    -> list registered vision engines (active marked)
-      `/iris <engine>`           -> list that engine's models
-      `/iris <engine> <model>`   -> switch active engine and model
-    """
-    from core.iris_registry import IRIS_REGISTRY
-
-    return await _media_command(
-        label="Iris",
-        config_key="ACTIVE_IRIS_ENGINE",
-        engines=IRIS_REGISTRY.get_available_engines(),
-        default_engine="disabled",
-        args=args,
-    )
-
-
-async def live_command(*args) -> str:
-    """Show or switch the active Live (real-time audio) engine and model.
-
-    Usage:
-      `/live`                    -> list registered live engines (active marked)
-      `/live <engine>`           -> list that engine's models
-      `/live <engine> <model>`   -> switch active engine and model
-    """
-    from core.live_registry import LIVE_REGISTRY
-
-    return await _media_command(
-        label="Live",
-        config_key="LIVE_CORTEX",
-        engines=LIVE_REGISTRY.get_available_engines(),
-        default_engine="disabled",
-        args=args,
-    )
-
-
-register_command("vox", vox_command)
-register_command("auris", auris_command)
-register_command("iris", iris_command)
-register_command("live", live_command)
 
 
 async def model_command(*args) -> str:
@@ -1112,116 +928,6 @@ register_command("last_chats", last_chats_command)
 register_command("context", context_command)
 
 
-async def splitprompt_command(*args) -> str:
-    """Toggle or query the double-prompt (split prompt) feature.
-
-    Usage:
-      /splitprompt           -> Show current state
-      /splitprompt on|enable -> Enable double-prompt
-      /splitprompt off|disable -> Disable double-prompt
-    """
-    try:
-        # Lazy import to avoid cycles
-        from core.config_manager import config_registry
-
-        key = "ZEN_DOUBLE_PROMPT"
-        legacy_key = "SELENIUM_DOUBLE_PROMPT"
-
-        if not args:
-            val = config_registry.get_value(key)
-            if val is None:
-                val = config_registry.get_value(legacy_key)
-            if val is None:
-                val = True
-            state = "enabled ✅" if bool(val) else "disabled ❌"
-            return f"🔀 Double-prompt (PART1/PART2) is currently *{state}* (config: `{key}`)."
-
-        arg = args[0].lower()
-        if arg in ["on", "enable", "true", "1"]:
-            await config_registry.set_value(key, True)
-            return "✅ Double-prompt enabled. Calls will split large prompts into PART1 (context) + PART2 (message)."
-        elif arg in ["off", "disable", "false", "0"]:
-            await config_registry.set_value(key, False)
-            return "❌ Double-prompt disabled. Prompts will be sent in a single pass as before."
-        else:
-            return "❌ Use: `/splitprompt [on|off]` or `/splitprompt` to show the current state."
-
-    except Exception as e:
-        log_debug(f"[command_registry] Error in splitprompt_command: {e}")
-        return f"❌ Error handling splitprompt command: {e}"
-
-
-register_command("splitprompt", splitprompt_command)
-
-
-async def block_command(*args) -> str:
-    """Block a user by ID."""
-    if not args:
-        return "❌ Use: `/block <user_id>`"
-
-    try:
-        from plugins.blocklist import block_user
-
-        user_id = int(args[0])
-        await block_user(user_id)
-        return f"🚫 User {user_id} blocked."
-    except (ValueError, IndexError):
-        return "❌ Use: `/block <user_id>`"
-    except Exception as e:
-        return f"❌ Error blocking user: {e}"
-
-
-async def unblock_command(*args) -> str:
-    """Unblock a user by ID."""
-    if not args:
-        return "❌ Use: `/unblock <user_id>`"
-
-    try:
-        from plugins.blocklist import unblock_user
-
-        user_id = int(args[0])
-        await unblock_user(user_id)
-        return f"✅ User {user_id} unblocked."
-    except (ValueError, IndexError):
-        return "❌ Use: `/unblock <user_id>`"
-    except Exception as e:
-        return f"❌ Error unblocking user: {e}"
-
-
-async def block_list_command(*args) -> str:
-    """List all blocked users."""
-    try:
-        from plugins.blocklist import get_blocked_users
-
-        blocked = await get_blocked_users()
-        if not blocked:
-            return "✅ No users blocked."
-        else:
-            return "🚫 Blocked users:\n" + "\n".join(map(str, blocked))
-    except Exception as e:
-        return f"❌ Error getting blocked users: {e}"
-
-
-async def purge_map_command(*args) -> str:
-    """Purge old message mappings."""
-    try:
-        from plugins.message_map import cleanup_old_mappings
-
-        days = int(args[0]) if args else 7
-        deleted = await cleanup_old_mappings(days * 86400)
-        return f"🗑️ Removed {deleted} mappings older than {days} days."
-    except ValueError:
-        return "❌ Use: `/purge_map [days]`"
-    except Exception as e:
-        return f"❌ Error purging mappings: {e}"
-
-
-register_command("block", block_command)
-register_command("unblock", unblock_command)
-register_command("block_list", block_list_command)
-register_command("purge_map", purge_map_command)
-
-
 # /say command removed from backend registry (function deprecated).
 
 
@@ -1230,31 +936,15 @@ async def logchat_command(*args, interface_context=None) -> str:
     if not interface_context:
         return "❌ This command requires interface context"
 
-    update = interface_context.get("update")
-    context = interface_context.get("context")
-
-    if not all([update, context]):
+    interface_name = interface_context.get("interface_id", "unknown")
+    scope = _chat_scope(interface_context, interface_name)
+    if scope is None:
         return "❌ Missing interface context for `/logchat` command"
 
     try:
         from core.config import set_log_chat_id_and_thread
-        from core.logging_utils import log_debug
 
-        chat_id = update.effective_chat.id
-
-        # Try to get thread_id - python-telegram-bot v20+ uses message_thread_id
-        thread_id = None
-        if update.effective_message:
-            # Try both attribute names for compatibility
-            thread_id = getattr(
-                update.effective_message, "message_thread_id", None
-            ) or getattr(update.effective_message, "thread_id", None)
-            log_debug(
-                f"[logchat_command] Extracted thread_id: {thread_id} from message"
-            )
-
-        # Get interface_id from interface_context
-        interface_name = interface_context.get("interface_id", "unknown")
+        chat_id, thread_id = scope[0], scope[1]
 
         await set_log_chat_id_and_thread(chat_id, thread_id, interface_name)
         # Escape square brackets to avoid Markdown parsing issues
@@ -1303,126 +993,6 @@ async def cancel_command(*args, interface_context=None) -> str:
 
     except Exception as e:
         return f"❌ Error cancelling operations: {e}"
-
-
-async def task_command(*args, interface_context=None) -> str:
-    """List agent tasks, or resume a paused one.
-
-    Usage:
-        /task                 – list the most recent agent tasks
-        /task list            – same as above
-        /task resume <id>     – resume the paused (pending) task <id>
-    """
-    from core.agent_core import AgentLoopManager
-
-    manager = AgentLoopManager()
-
-    sub = args[0].lower() if args else "list"
-
-    # --- Resume a specific task -------------------------------------------
-    if sub == "resume":
-        if len(args) < 2:
-            return "❌ Usage: `/task resume <id>`"
-        try:
-            task_id = int(args[1])
-        except (TypeError, ValueError):
-            return f"❌ Invalid task id: `{args[1]}`"
-
-        resumable = await manager.find_task_by_id(task_id)
-        if not resumable:
-            return (
-                f"⚠️ Task `{task_id}` is not resumable "
-                "(unknown id or not in `pending` state)."
-            )
-
-        # Derive interface_path so the resumed turn's final reply is delivered
-        # back to the interface that issued the command.
-        interface_path = None
-        interface_name = None
-        bot = None
-        message = None
-        if isinstance(interface_context, dict):
-            interface_path = interface_context.get("interface_path")
-            interface_name = interface_context.get("interface_id")
-            bot = interface_context.get("bot")
-            message = interface_context.get("message")
-
-        context: Dict[str, Any] = {}
-        if interface_path:
-            context["interface_path"] = interface_path
-        if interface_name:
-            context["interface_id"] = interface_name
-
-        from core.agent_router import start_task_resume
-
-        scheduled = start_task_resume(
-            task_id, context=context, bot=bot, message=message
-        )
-        if not scheduled:
-            return f"❌ Could not schedule resume for task `{task_id}`."
-        goal = resumable.get("goal") or ""
-        preview = (goal[:120] + "…") if len(goal) > 120 else goal
-        return (
-            f"▶️ Resuming task `{task_id}`. It runs in the background and its "
-            f"result will be delivered here when ready.\n_Goal:_ {preview}"
-        )
-
-    # --- List recent tasks -------------------------------------------------
-    tasks = await manager.list_recent_tasks(limit=15)
-    if not tasks:
-        return "📭 No agent tasks found."
-
-    status_icon = {
-        "pending": "⏸️",
-        "running": "▶️",
-        "waiting_for_approval": "⏳",
-        "paused": "⏸️",
-        "completed": "✅",
-        "failed": "❌",
-        "cancelled": "🚫",
-    }
-
-    def _truncate(text: str, limit: int = 80) -> str:
-        text = " ".join(str(text).split())
-        return text[: limit - 1] + "…" if len(text) > limit else text
-
-    lines = ["🗂️ *Agent tasks* (newest first)\n"]
-    has_resumable = False
-    for t in tasks:
-        icon = status_icon.get(t["status"], "•")
-        if t.get("resumable"):
-            has_resumable = True
-
-        # Header: id + icon + status.
-        header = f"`{t['task_id']}` {icon} *{t['status']}*"
-        lines.append(header)
-
-        # Description: best human-readable label. Fall back to a short reason
-        # for failed tasks, else a neutral placeholder.
-        label = _truncate(t.get("name") or "")
-        if not label:
-            if t["status"] == "failed" and t.get("stop_reason"):
-                label = f"_{_truncate(t['stop_reason'], 60)}_"
-            else:
-                label = "_(no description)_"
-        lines.append(f"    {label}")
-
-        # Metrics line, only when we have concrete numbers.
-        actions = t.get("actions_executed")
-        iters = t.get("iterations")
-        metrics: list[str] = []
-        if isinstance(actions, int) and actions > 0:
-            metrics.append(f"{actions} action{'s' if actions != 1 else ''}")
-        if isinstance(iters, int) and iters > 0:
-            metrics.append(f"{iters} iteration{'s' if iters != 1 else ''}")
-        if metrics:
-            lines.append(f"    _{' · '.join(metrics)}_")
-
-        lines.append("")  # blank spacer between tasks
-
-    if has_resumable:
-        lines.append("_Use_ `/task resume <id>` _to continue a paused task._")
-    return "\n".join(lines).rstrip()
 
 
 def _iter_plugin_components() -> list:
@@ -1568,7 +1138,9 @@ async def plugin_command(*args, interface_context=None) -> str:
             )
 
         if core_initializer.is_core_plugin(short_name):
-            return f"❌ Plugin `{short_name}` is a core plugin and cannot be disabled."
+            return (
+                f"❌ Plugin `{short_name}` is a core component and cannot be disabled."
+            )
 
         try:
             if sub == "enable":
@@ -1597,234 +1169,7 @@ async def plugin_command(*args, interface_context=None) -> str:
 
 register_command("cancel", cancel_command)
 register_command("logchat", logchat_command)
-register_command("task", task_command)
 
 
-def _get_vessel_plugin() -> Any | None:
-    """Return the loaded Rift Vessel core plugin, or ``None``. Fully guarded."""
-    try:
-        from core.core_initializer import PLUGIN_REGISTRY
-
-        return PLUGIN_REGISTRY.get("vessel_plugin")
-    except Exception as exc:  # pragma: no cover - defensive
-        log_debug(f"[command_registry] vessel plugin lookup failed: {exc}")
-        return None
-
-
-async def vessel_command(*args) -> str:
-    """Inspect and control the Rift Vessel embodiment layer.
-
-    Usage:
-        /vessel status         Show active connector + available connectors.
-        /vessel join [world]   Enter a world (open a Vessel session).
-        /vessel logout         Leave the current world (close the session).
-    """
-    sub = args[0].lower() if args else "status"
-
-    if sub == "status":
-        return await _vessel_status_command()
-    if sub == "join":
-        world = args[1] if len(args) > 1 else None
-        return await _vessel_join_command(world)
-    if sub == "logout":
-        return await _vessel_logout_command()
-
-    return (
-        "❌ Use:\n"
-        "`/vessel status` – show connectors and connection state\n"
-        "`/vessel join [world]` – enter a world (open a session)\n"
-        "`/vessel logout` – leave the current world (close the session)"
-    )
-
-
-async def _vessel_status_command() -> str:
-    """Report the active connector, available connectors and live state."""
-    try:
-        from core.config_manager import config_registry
-        from core.vessel_registry import VESSEL_REGISTRY
-
-        active = config_registry.get_value("ACTIVE_VESSEL", "disabled") or "disabled"
-        available = VESSEL_REGISTRY.get_available_connectors()
-
-        lines = ["🌀 *Rift Vessel*", f"Active: `{active}`"]
-        if available:
-            lines.append("Available connectors:")
-            for name in available:
-                meta = VESSEL_REGISTRY.get_connector_meta(name) or {}
-                label = meta.get("label") or name
-                lines.append(f"  • `{name}` — {label}")
-        else:
-            lines.append("_No connectors registered._")
-
-        instance = (
-            VESSEL_REGISTRY.get_instance(str(active)) if active != "disabled" else None
-        )
-        if instance is not None:
-            connected = bool(getattr(instance, "is_connected", False))
-            lines.append(f"Connection: {'🟢 connected' if connected else '⚪ idle'}")
-
-        return "\n".join(lines)
-    except Exception as e:
-        log_debug(f"[command_registry] Error in vessel status: {e}")
-        return f"❌ Error handling vessel command: {e}"
-
-
-def _resolve_vessel_world(plugin: Any, requested: str | None) -> tuple[str | None, str]:
-    """Resolve which world ``/vessel join`` should enter.
-
-    Returns ``(world, message)``. When ``world`` is ``None`` the ``message``
-    explains why (no world enabled, or an ambiguous choice among several).
-    Keyword-free and fully guarded — resolution is purely structural (the set
-    of enabled worlds + the configured active connector).
-    """
-    try:
-        enabled = plugin._enabled_worlds()
-    except Exception as exc:  # pragma: no cover - defensive
-        log_debug(f"[command_registry] enabled-worlds lookup failed: {exc}")
-        enabled = []
-
-    if requested:
-        if enabled and requested not in enabled:
-            choices = ", ".join(f"`{w}`" for w in enabled) or "(none enabled)"
-            return None, f"❌ World `{requested}` is not enabled. Available: {choices}"
-        return requested, ""
-
-    if not enabled:
-        return None, "❌ No Vessel world is enabled. Enable one from the WebUI first."
-
-    try:
-        from core.config_manager import config_registry
-
-        active = str(
-            config_registry.get_value("ACTIVE_VESSEL", "disabled") or "disabled"
-        )
-    except Exception:
-        active = "disabled"
-
-    if active in enabled:
-        return active, ""
-    if len(enabled) == 1:
-        return enabled[0], ""
-
-    choices = ", ".join(f"`{w}`" for w in enabled)
-    return (
-        None,
-        f"❌ Multiple worlds enabled — pick one: `/vessel join <world>` ({choices})",
-    )
-
-
-async def _vessel_join_command(requested: str | None) -> str:
-    """Enter a world by delegating to the Vessel plugin's ``connect_world``."""
-    plugin = _get_vessel_plugin()
-    if plugin is None or not hasattr(plugin, "connect_world"):
-        return "❌ Rift Vessel plugin is not available."
-
-    world, message = _resolve_vessel_world(plugin, requested)
-    if world is None:
-        return message
-
-    try:
-        result = await plugin.connect_world(connector_name=world)
-    except Exception as exc:
-        log_debug(f"[command_registry] vessel join failed: {exc}")
-        return f"❌ Could not enter `{world}`: {exc}"
-
-    if getattr(result, "ok", False):
-        detail = getattr(result, "detail", "") or ""
-        if detail == "already_connected":
-            return f"🌀 Already embodied in `{world}`."
-        return f"🌀 Entered world `{world}`."
-    detail = getattr(result, "detail", None) or "connect_failed"
-    return f"❌ Could not enter `{world}`: {detail}"
-
-
-async def _vessel_logout_command() -> str:
-    """Leave the current world by delegating to ``disconnect_world``."""
-    plugin = _get_vessel_plugin()
-    if plugin is None or not hasattr(plugin, "disconnect_world"):
-        return "❌ Rift Vessel plugin is not available."
-
-    try:
-        world = plugin._connected_world()
-    except Exception as exc:  # pragma: no cover - defensive
-        log_debug(f"[command_registry] connected-world lookup failed: {exc}")
-        world = None
-
-    if not world:
-        return "⚪ No active Vessel session to close."
-
-    try:
-        result = await plugin.disconnect_world(connector_name=world)
-    except Exception as exc:
-        log_debug(f"[command_registry] vessel logout failed: {exc}")
-        return f"❌ Could not leave `{world}`: {exc}"
-
-    if getattr(result, "ok", False):
-        return f"🚪 Left world `{world}` and closed the session."
-    detail = getattr(result, "detail", None) or "disconnect_failed"
-    return f"❌ Could not leave `{world}`: {detail}"
-
-
-async def minecraft_command(*args) -> str:
-    """Control the Minecraft Vessel bridge provisioner.
-
-    Usage:
-        /minecraft provision start        Install (if needed) and start the bridge.
-        /minecraft provision stop         Stop the bridge subprocess.
-        /minecraft provision status       Show bridge status.
-        /minecraft provision logs [n]     Show the last n bridge log lines.
-    """
-    usage = "❌ Use: `/minecraft provision start|stop|status|logs [n]`"
-    if len(args) < 2 or args[0].lower() != "provision":
-        return usage
-
-    action = args[1].lower()
-
-    try:
-        from interface.minecraft_provisioner import get_bridge_provisioner
-
-        prov = get_bridge_provisioner()
-
-        if action == "start":
-            res = await prov.start()
-        elif action == "stop":
-            res = await prov.stop()
-        elif action == "status":
-            res = prov.status()
-        elif action == "logs":
-            n = 100
-            if len(args) >= 3:
-                try:
-                    n = int(args[2])
-                except ValueError:
-                    return "❌ logs count must be an integer"
-            res = prov.logs(n)
-        else:
-            return usage
-
-        if action == "status":
-            return (
-                "🟦 *Minecraft bridge*\n"
-                f"Enabled: `{res.get('enabled')}`\n"
-                f"Installed: `{res.get('installed')}`\n"
-                f"Running: `{res.get('running')}`"
-                + (f" (pid {res.get('pid')})" if res.get("running") else "")
-            )
-        if action == "logs":
-            if not res.get("ok"):
-                return f"❌ {res.get('detail')}"
-            body = "\n".join(res.get("lines", [])) or "(empty)"
-            return f"🟦 *Minecraft bridge logs*\n```\n{body}\n```"
-
-        ok = res.get("ok")
-        icon = "✅" if ok else "❌"
-        return f"{icon} Minecraft bridge {action}: {res.get('detail')}"
-    except Exception as e:
-        log_debug(f"[command_registry] Error in minecraft_command: {e}")
-        return f"❌ Error handling minecraft command: {e}"
-
-
-register_command("vessel", vessel_command)
-register_command("minecraft", minecraft_command)
 register_command("plugin", plugin_command)
 register_command("plugins", plugin_command)

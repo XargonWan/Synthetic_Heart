@@ -111,15 +111,15 @@ def get_current_aliases() -> list[str]:
 async def get_bot_username(bot):
     """Get the bot's username from the bot instance."""
     try:
-        # Handle different bot shapes (Telegram, Discord, etc.)
+        # Handle different bot shapes (a client with .user, etc.)
         # 1) direct attribute (some wrappers expose .username)
         if hasattr(bot, "username"):
             return bot.username
-        # 2) classic Telegram-like Bot with get_me()
+        # 2) classic Bot object with get_me()
         if hasattr(bot, "get_me"):
             me = await bot.get_me()
             return getattr(me, "username", None)
-        # 3) discord.py Client/Cog exposes .user with .name and .id
+        # 3) a client object exposes .user with .name and .id
         if hasattr(bot, "user") and getattr(bot, "user") is not None:
             user = getattr(bot, "user")
             return getattr(user, "name", None) or getattr(user, "username", None)
@@ -321,7 +321,7 @@ async def is_message_for_bot(
                 return True, None
 
             # Check if reply is to bot by ID
-            # Support different bot shapes: bot.id or bot.user.id (discord.py)
+            # Support different bot shapes: bot.id or bot.user.id
             bot_id = None
             try:
                 if hasattr(bot, "id"):
@@ -331,7 +331,21 @@ async def is_message_for_bot(
             except Exception:
                 bot_id = None
 
-            if reply_id and bot_id and reply_id == bot_id:
+            # Extension interfaces expose their own account only through
+            # ``get_me()`` (no ``id``/``user`` attribute on the proxy).
+            if bot_id is None and hasattr(bot, "get_me"):
+                try:
+                    me = await bot.get_me()
+                    bot_id = getattr(me, "id", None)
+                except Exception:
+                    bot_id = None
+
+            # Ids may be ints (native bots) or strings (extension interfaces).
+            if (
+                reply_id is not None
+                and bot_id is not None
+                and str(reply_id) == str(bot_id)
+            ):
                 log_debug("[mention] match_reason=reply_id")
                 log_debug(
                     "[mention] ✅ Reply to bot message (ID match) - PRIORITY 2 - message is for bot"

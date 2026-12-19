@@ -84,33 +84,42 @@ def resolve_fallback_engine() -> str | None:
         return None
 
 
-def resolve_fallback_engines() -> list[str]:
-    """Return the ordered fallback chain: ``CORTEX_FALLBACK_ENGINE`` then the list.
+def resolve_fallback_entries() -> list[tuple[str, str | None]]:
+    """Return the ordered fallback chain as ``(engine, model)``.
 
-    The single legacy key keeps its first place; ``CORTEX_FALLBACK_ENGINES`` (a
-    JSON list edited in the WebUI) follows. Duplicates and ``disabled`` are
+    ``CORTEX_FALLBACK_ENGINE`` (the single key) keeps its first place with its own default
+    model; ``CORTEX_FALLBACK_ENGINES`` (a JSON list edited in the WebUI, each item an engine
+    or an engine with the model to run it with) follows. Duplicates and ``disabled`` are
     dropped. Never raises.
     """
     try:
-        from core.config import parse_fallback_engines
+        from core.config import parse_fallback_entries
 
-        chain: list[str] = []
+        chain: list[tuple[str, str | None]] = []
         single = resolve_fallback_engine()
         if single:
-            chain.append(single)
-        listed = parse_fallback_engines(
+            chain.append((single, None))
+        taken = {name for name, _model in chain}
+        for name, model in parse_fallback_entries(
             _get_config_value("CORTEX_FALLBACK_ENGINES", "[]")
-        )
-        chain.extend(name for name in listed if name not in chain)
+        ):
+            if name not in taken:
+                taken.add(name)
+                chain.append((name, model))
         return chain
     except Exception:
         return []
 
 
+def resolve_fallback_engines() -> list[str]:
+    """The engine names of :func:`resolve_fallback_entries`, in order."""
+    return [name for name, _model in resolve_fallback_entries()]
+
+
 def is_local_engine(name: str) -> bool:
     """Return True when *name* is listed in ``CORTEX_LOCAL_ENGINES`` (case-insensitive)."""
     try:
-        raw = str(_get_config_value("CORTEX_LOCAL_ENGINES", "zen-llm-engine") or "")
+        raw = str(_get_config_value("CORTEX_LOCAL_ENGINES", "") or "")
         local = {token.strip().lower() for token in raw.split(",") if token.strip()}
         return str(name or "").strip().lower() in local
     except Exception:
@@ -162,7 +171,7 @@ def _prompt_key(
     would collide on the same key, and a "safe" cached response meant for one
     conversation could be replayed into a completely different one. See the
     incident this guards against: a Grillo diary-consolidation beat's cached
-    reply was served to a user's unrelated Telegram message, which then tried
+    reply was served to a user's unrelated chat message, which then tried
     to (and failed to) deliver itself back to the beat's internal pseudo
     interface instead of answering the user.
     """
@@ -206,19 +215,25 @@ def set_cached_response(prompt_key: str, text: str) -> None:
 
 
 async def _call_with_timeout(
-    call_engine: Callable[[str], Awaitable[Any]],
+    call_engine: Callable[..., Awaitable[Any]],
     engine_name: str,
     timeout: float,
+    model: str | None = None,
 ) -> Any:
-    """Call *call_engine* under a bounded ``asyncio.wait_for`` budget."""
-    return await asyncio.wait_for(call_engine(engine_name), timeout=timeout)
+    """Call *call_engine* under a bounded ``asyncio.wait_for`` budget.
+
+    ``model`` (the model chosen for a fallback entry) is passed as a second argument only
+    when there is one, so a ``call_engine(name)`` that knows nothing of models still works.
+    """
+    pending = call_engine(engine_name, model) if model else call_engine(engine_name)
+    return await asyncio.wait_for(pending, timeout=timeout)
 
 
 async def run_cortex_with_fallback(
     *,
     engine_name: str,
     scope: str | None,
-    call_engine: Callable[[str], Awaitable[Any]],
+    call_engine: Callable[..., Awaitable[Any]],
     prompt_signature: str | None = None,
     interface_path: str | None = None,
 ) -> Any:
@@ -230,7 +245,7 @@ async def run_cortex_with_fallback(
     indistinguishable from a direct call. Fail-open throughout: any failure in
     the fallback machinery degrades to the primary outcome (or empty).
 
-    ``interface_path`` (the calling turn's ``telegram_bot/<chat_id>``,
+    ``interface_path`` (the calling turn's ``example_chat/<chat_id>``,
     ``grillo/-1``, etc.) is folded into the Stage-2 cache key via
     ``_prompt_key`` so a cached response can only ever be replayed back to the
     same conversation/beat that produced it — never to an unrelated one.
@@ -252,12 +267,15 @@ async def run_cortex_with_fallback(
 
     # Stage 1 — fallback engines, in order (only for empty/whitespace or timeout).
     if _fallback_enabled():
-        for fallback_engine in resolve_fallback_engines():
+        for fallback_engine, fallback_model in resolve_fallback_entries():
             if fallback_engine == engine_name:
                 continue
             try:
                 fallback_text = await _call_with_timeout(
-                    call_engine, fallback_engine, resolve_fallback_timeout()
+                    call_engine,
+                    fallback_engine,
+                    resolve_fallback_timeout(),
+                    fallback_model,
                 )
             except Exception as exc:
                 log_warning(

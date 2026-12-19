@@ -10,7 +10,14 @@ from typing import Any, cast
 import traceback
 from types import SimpleNamespace
 
-from core import bot_ward, chat_activity, plugin_instance, rate_limit, stats_registry
+from core import (
+    bot_ward,
+    chat_activity,
+    plugin_instance,
+    rate_limit,
+    stats_registry,
+    turn_cards,
+)
 from core.beat_utils import is_outbound_beat
 from core.logging_utils import log_debug, log_error, log_warning, log_info
 from core.mention_utils import is_message_for_bot
@@ -55,8 +62,8 @@ PRIORITY_REFLECTION = 10  # Vessel "pause & reflect on my goal" turn (above call
 PRIORITY_CALL = 9  # A turn inside a live audio/video call (above all chat)
 PRIORITY_HIGH = 8  # Direct prioritised human input (e.g. in-world player chat)
 PRIORITY_TRAINER = 7  # The trainer — must always reach Synth promptly
-PRIORITY_RADIO = 6  # Radio-host DJ banter (on-the-fly LLM generation during playback)
-PRIORITY_GENERAL = 5  # Ordinary user chat (telegram/discord/matrix/webui/ollama…)
+PRIORITY_ELEVATED = 6  # Time-bound background turns an extension starts (e.g. live commentary); never above people
+PRIORITY_GENERAL = 5  # Ordinary user chat (telegram/matrix/webui/HTTP API…)
 PRIORITY_AMBIENT = 4  # Autonomous vessel perceptions / will-beats (below humans)
 PRIORITY_LOW = 3  # Background-adjacent (web-search 2nd-pass, misc fallback)
 PRIORITY_BACKGROUND = 2  # G.R.I.L.L.O. beats — absolute bottom, never starves anything
@@ -87,12 +94,24 @@ _PRIORITY_LABELS: dict[int, str] = {
     PRIORITY_CALL: "Call",
     PRIORITY_HIGH: "High",
     PRIORITY_TRAINER: "Trainer",
-    PRIORITY_RADIO: "Radio",
+    PRIORITY_ELEVATED: "Elevated",
     PRIORITY_GENERAL: "General",
     PRIORITY_AMBIENT: "Ambient",
     PRIORITY_LOW: "Low",
     PRIORITY_BACKGROUND: "Background",
 }
+
+
+def priority_value(label: object) -> int | None:
+    """The numeric band of a display label (the inverse of :func:`priority_label`).
+
+    Turn cards store only the label; the WebUI shows ``N - Label``. ``None`` when the
+    label is unknown.
+    """
+    for value, name in _PRIORITY_LABELS.items():
+        if name == label:
+            return value
+    return None
 
 
 def priority_label(priority_val: int) -> str:
@@ -196,12 +215,49 @@ def _note_item_in_flight(
         stats_registry.gauge("queue.depth", _get_queue().qsize())
     except Exception:  # pragma: no cover - a statistic never blocks a turn
         pass
+    _begin_turn_card(item, priority)
 
 
-def _note_turn_failed() -> None:
-    """The item in flight did not get a turn through (an error or a timeout): the statistics count it as failed."""
+def _begin_turn_card(item: dict[str, Any] | None, priority: int | None) -> None:
+    """Start the turn's card (``core.turn_cards``). Fail-open: it never touches the turn."""
+    try:
+        if not isinstance(item, dict):
+            return
+        entry = _snapshot_entry(
+            item,
+            int(priority) if priority is not None else PRIORITY_GENERAL,
+            0,
+            time.time(),
+            "processing",
+        )
+        turn_cards.begin(
+            kind=_in_flight_meta.get("kind", "chat"),
+            interface=str(entry.get("interface") or "unknown"),
+            interface_path=entry.get("interface_path"),  # type: ignore[arg-type]
+            chat_name=entry.get("chat_name"),  # type: ignore[arg-type]
+            priority_label=entry.get("priority_label"),  # type: ignore[arg-type]
+            trigger={
+                "text": entry.get("text_preview"),
+                "chat_id": entry.get("chat_id"),
+                "thread_name": entry.get("thread_name"),
+                "call": entry.get("call"),
+            },
+            queued_at=entry.get("enqueued_at"),  # type: ignore[arg-type]
+            merged=int(entry.get("merged_count") or 1),  # type: ignore[call-overload]
+        )
+    except Exception:  # pragma: no cover - a card never blocks a turn
+        pass
+
+
+def _note_turn_failed(reason: str | None = None) -> None:
+    """The item in flight did not get a turn through (an error or a timeout): the statistics count it as failed.
+
+    ``reason`` is what its card says when no answer arrived."""
     global _in_flight_failed
     _in_flight_failed = True
+    turn_cards.mark_failed(reason)
+    if reason:
+        turn_cards.note_failure("turn", reason)
 
 
 def _clear_item_in_flight() -> None:
@@ -223,6 +279,7 @@ def _clear_item_in_flight() -> None:
             )
     except Exception:  # pragma: no cover
         pass
+    turn_cards.finish(failed=_in_flight_failed)
     _in_flight_label = None
     _in_flight_reported = False
     _in_flight_item = None
@@ -346,8 +403,8 @@ async def _reply_context_from_message(message: object) -> dict[str, str] | None:
     """Extract the quoted-reply context from a queued inbound message.
 
     When the user REPLIES to an earlier message, the interfaces attach the
-    platform reply payload on ``message.reply_to_message`` (Telegram wrapper,
-    Discord SimpleNamespace, Matrix fallback-parse namespace, Fluxer extraction).
+    platform reply payload on ``message.reply_to_message`` (platform wrapper,
+    an interface's SimpleNamespace, Matrix fallback-parse namespace).
     The Agent Lane never sees that attribute — its prompt is built only from
     goal + observations + context — so without this the model answers a quote
     it cannot read. Returns ``{"sender_name", "text"}`` or None. The text is the
@@ -1036,7 +1093,7 @@ async def enqueue(
         history_scope: Optional per-message history scope ("local"|"recent"|"unified"). If None, falls back to global `UNIFIED_HISTORY` behavior.
         priority: If True, message is added to front of queue (for events)
         interface_id: The interface identifier (e.g., 'webui', 'interface_name')
-        skip_mention_check: If True, skip is_message_for_bot check (for 1:1 interfaces like ollama, webui)
+        skip_mention_check: If True, skip is_message_for_bot check (for 1:1 interfaces like the HTTP API, webui)
         original_message: The original message object from the interface (for reactions)
         response_future: Optional Future that will be completed with the processing result or exception.
     """
@@ -1381,12 +1438,11 @@ async def enqueue(
     # ``core.interface_paths.touch_interface_path`` from the chat-context and
     # outbound message paths, so no explicit per-enqueue tracking is needed.
 
-    # Extract thread_id - unified field name, check both Telegram and generic names
-    # DEBUG: let's see what telegram message actually contains
+    # Extract thread_id - unified field name, check both the platform's and generic names
     thread_attrs = [attr for attr in dir(message) if "thread" in attr.lower()]
     log_debug(f"[QUEUE] Available thread attributes in message: {thread_attrs}")
 
-    # Check for thread_id, but also check message_thread_id (Telegram's native field)
+    # Check for thread_id, but also check message_thread_id (a platform's native field)
     # Note: DO NOT set message.thread_id - Message objects are immutable
     thread_id_val = getattr(message, "thread_id", None)
     if thread_id_val is None:
@@ -1469,7 +1525,7 @@ async def enqueue(
         "vessel_appraisal": bool(getattr(message, "_vessel_appraisal", False)),
         # Structural marker: the rift idle beat (set by the vessel interface for
         # ``event_type == "idle_beat"``). Ranked at the same band as human chat
-        # (GENERAL) so it alternates with Telegram in FIFO order instead of
+        # (GENERAL) so it alternates with other chats in FIFO order instead of
         # starving behind it.
         "vessel_idle_beat": bool(getattr(message, "_vessel_idle_beat", False)),
         # Structural marker: this turn belongs to a live audio/video call (set by
@@ -1656,8 +1712,8 @@ async def enqueue_low_priority(
 
     This is a convenience wrapper for plugins that want to submit background
     messages at a specific priority band. By default items are pushed at
-    PRIORITY_LOW; callers that need a different band (e.g. radio-host banter at
-    PRIORITY_RADIO, G.R.I.L.L.O. beats at PRIORITY_BACKGROUND, or calendar
+    PRIORITY_LOW; callers that need a different band (e.g. time-bound extension commentary at
+    PRIORITY_ELEVATED, G.R.I.L.L.O. beats at PRIORITY_BACKGROUND, or calendar
     reminders at PRIORITY_URGENT) pass an explicit ``priority``.
 
     Items at or below PRIORITY_BACKGROUND_THRESHOLD are treated as non-blocking
@@ -1855,6 +1911,8 @@ _CARRIED_TURN_FLAGS: tuple[str, ...] = (
     "request_tts",
     "is_voice_input",
     "interface_path",
+    # Who a forwarded message came from: a merged turn must not lose it.
+    "forward_origin",
     # A merged vessel player chat must stay a direct address to the SyntH.
     "_vessel_player_chat",
     "_no_compact",
@@ -2265,7 +2323,7 @@ async def _consumer_loop() -> None:
 
                         # Propagate voice channel presence so the prompt engine can
                         # inform the LLM that the sender is in a voice channel — this
-                        # lets the model decide to issue join_voice_discord.
+                        # lets the model decide to join it (the interface's own join action).
                         _vc_id = getattr(_queued_msg, "voice_channel_id", None)
                         if _vc_id:
                             context["voice_channel_id"] = str(_vc_id)
@@ -2459,7 +2517,7 @@ async def _consumer_loop() -> None:
                     ) -> None:
                         """Best-effort global animation state update (broadcast to all WebUI clients).
 
-                        Some interfaces (e.g. Telegram) pass a raw Bot object which does not
+                        Some interfaces (e.g. a user-account client) pass a raw Bot object which does not
                         implement generation hooks; this keeps the THINK → WRITE → IDLE flow
                         consistent with `plan-animationHandlerVrm.prompt.md`.
                         """
@@ -2684,6 +2742,15 @@ async def _consumer_loop() -> None:
 
                             processing_task.add_done_callback(_bg_done_cb)
 
+                            # The consumer moves on at once; the card ends with the task.
+                            _bg_card = turn_cards.detach()
+                            processing_task.add_done_callback(
+                                lambda t, _card=_bg_card: turn_cards.finish_card(
+                                    _card,
+                                    failed=t.cancelled() or t.exception() is not None,
+                                )
+                            )
+
                             # Continue to next queued item without waiting
                             continue
 
@@ -2846,10 +2913,14 @@ async def _consumer_loop() -> None:
                                             processing_task.result()
                                         )
                                     except Exception as exc:
-                                        _note_turn_failed()
+                                        _note_turn_failed(
+                                            f"{type(exc).__name__}: {exc}"
+                                        )
                                         response_future.set_exception(exc)
                                 elif timed_out:
-                                    _note_turn_failed()
+                                    _note_turn_failed(
+                                        "the turn took too long and was stopped"
+                                    )
                                     response_future.set_exception(
                                         asyncio.TimeoutError(
                                             f"Message processing timed out after {timeout_seconds}s"
@@ -2907,7 +2978,7 @@ async def _consumer_loop() -> None:
                                 f"[QUEUE] Error checking pending queue for chat {chat_id}: {pending_e}"
                             )
             except Exception as e:  # pragma: no cover - plugin may misbehave
-                _note_turn_failed()
+                _note_turn_failed(f"{type(e).__name__}: {e}")
                 log_error(
                     f"[ERROR] Failed to process message from chat {final['chat_id']}: {e}\n{traceback.format_exc()}",
                 )
@@ -2918,7 +2989,7 @@ async def _consumer_loop() -> None:
                     if bot and chat_id:
                         kwargs = {"chat_id": chat_id, "text": "😵‍💫"}
                         if thread_id:
-                            # Convert thread_id to int if it's a string (for Telegram API compatibility)
+                            # Convert thread_id to int if it's a string
                             if isinstance(thread_id, str) and thread_id.isdigit():
                                 thread_id = int(thread_id)
                             kwargs["message_thread_id"] = thread_id

@@ -7,18 +7,22 @@ Plugins
     :align: center
 
 
-Plugins are the primary mechanism for extending synth's capabilities. Unlike traditional systems where functionality is hardcoded, synth's plugin system allows for complete modularity - plugins are automatically discovered and loaded at runtime without any core modifications.
+Extensions are the primary mechanism for extending synth's capabilities. Unlike traditional systems where functionality is hardcoded, synth is **fully pluggable**: the Core stays small and everything else (interfaces, engines, renderers, game adapters, integrations) is an extension installed from a repository, the official one or the community's on `mod.io <https://mod.io/g/synthetic-heart>`_. See :doc:`extensions` for repositories, compatibility and mod.io, and :doc:`plugin_platform/extension_developer_guide` to write one.
+
+The plugins described below are the ones that are still part of the Core (``plugins/`` directory); their architecture is:
 
 Plugin Architecture
 -------------------
 
-All plugins follow a consistent architecture:
+All Core plugins follow a consistent architecture:
 
 - **Auto-Discovery**: Plugins are automatically found in the ``plugins/`` directory
 - **Self-Registration**: Each plugin registers itself with the core system
 - **Action-Based**: Plugins provide actions that can be invoked by LLM-generated JSON
 - **Schema-Driven**: Actions are defined with clear schemas including required/optional fields
 - **Validation**: All actions are validated before execution
+
+Extensions do not use auto-discovery of Python modules: they are packages with a ``synth-extension.toml`` manifest, run in their own process and use only the public Core API.
 
 Available Action Plugins
 ------------------------
@@ -27,7 +31,7 @@ Available Action Plugins
 
 * ``ai_diary`` – Personal memory system for synth. Records conversations, thoughts, and emotions. See :doc:`ai_diary_personal_memory` for details.
 * ``bio_manager`` – Manage persistent user biographies. Uses database settings ``DB_HOST``, ``DB_USER``, ``DB_PASS`` and ``DB_NAME``.
-* ``radio_host`` – AI radio DJ plugin. Monitors an AzuraCast station, generates spoken transitions between songs using Synth's full context pipeline (persona, emotions, diary, SOUL), and injects them into the stream. See its plugin guide under :doc:`plugins/generated_index` for details.
+* ``radio_host`` – AI radio DJ, now an extension (``official/radio_host``). Monitors an AzuraCast station, generates spoken transitions between songs using Synth's full context pipeline (persona, emotions, diary, SOUL), and injects them into the stream. See :doc:`radio_azuracast`.
 
 Bio Manager Plugin
 ------------------
@@ -58,6 +62,19 @@ The ``bio_manager`` plugin provides persistent storage and retrieval of user bio
         last_update TEXT DEFAULT '',
         update_count INT DEFAULT 0
     );
+
+**Learning the profile**: the persona is asked to emit ``bio_update`` when it learns
+something, but in practice it almost never does. The Debrief plugin
+``plugins/debrief/debrief_situational_notes.py`` therefore asks the model, in the same call
+that extracts the situational notes, what the finished turn taught about the person, and
+``plugins/debrief/bio_profile.py`` files it: lasting facts into ``information`` (one
+sentence per line, oldest rotated out past ``BIO_DEBRIEF_INFORMATION_MAX``, the first line
+kept), ``likes``, ``not_likes``, ``known_as``, dated ``past_events`` and the persona's
+``feelings`` towards the person. It only profiles the person who wrote the turn (never a
+bot or an interface's pseudo-user), shows the model the current profile so it reports only
+what is new, and files nothing from an exchange the model judges confidential. Settings:
+``BIO_DEBRIEF_ENABLED``, ``BIO_DEBRIEF_MAX_FACTS``, ``BIO_DEBRIEF_INFORMATION_MAX``. Its
+writes do not count toward the persona's own one-hour spacing between ``bio_update`` calls.
 
 **Performance Optimizations**:
 
@@ -93,7 +110,7 @@ The ``emotion_manager`` plugin manages SyntH's emotional state with sophisticate
 The emotion engine consists of three main components:
 
 1. **EmotionState Class**: Represents individual emotions with intensity and decay
-2. **EmotionManager Plugin**: Core plugin handling all emotion operations
+2. **EmotionManager Plugin**: core component handling all emotion operations
 3. **Database Layer**: Persistent storage with automatic cleanup
 
 **Emotion State Model:**
@@ -192,8 +209,7 @@ The emotional state is exposed to the WebUI for real-time visualization and can 
 * ``message_plugin`` – Send text across registered interfaces (no configuration).
 * ``recent_chats`` – Access to recent conversation history.
 * ``time_plugin`` – Inject current time and location (no configuration).
-* ``weather_plugin`` – Provide weather info as static context. Optional ``WEATHER_FETCH_TIME`` sets refresh interval. Daily announcements can be enabled with ``WEATHER_DAILY_REPORT_ENABLED`` and targeted via ``WEATHER_DAILY_REPORT_INTERFACE`` (default: ``synth_webui``). Manual reports use action ``trigger_weather_report`` with ``interface_id`` or ``interface_path``. New endpoint available:
-  - **GET** `/api/weather/current` — returns current plugin weather state as JSON.
+* Weather is the ``official/weather`` extension (see :doc:`plugin_platform/index`): the weather of the synth's place in every prompt, and an optional daily update to a chat named in its settings.
 * ``tts_lipsync`` – *(Legacy/deprecated)* Generates speech audio from external HTTP TTS servers and broadcasts ``synth:tts-play`` to the WebUI. It is retained only for backward compatibility. New deployments should use the Vox subsystem and register external HTTP TTS providers via the `External Endpoints` UI instead.
   - Additional WebUI-configurable exposed variables:
     - ``TTS_ENABLED`` (boolean): enable/disable the legacy plugin from the WebUI
@@ -259,9 +275,6 @@ Chat activity is now tracked automatically whenever ``add_message_to_context()``
 
 * ``event`` – Schedule and deliver reminders. Requires ``DB_HOST``, ``DB_PORT``, ``DB_USER``, ``DB_PASS``, ``DB_NAME`` and optional ``CORRECTOR_RETRIES``.
 * ``reddit_plugin`` – Submit posts and comments to Reddit. Requires ``REDDIT_CLIENT_ID``, ``REDDIT_CLIENT_SECRET``, ``REDDIT_USERNAME``, ``REDDIT_PASSWORD`` and ``REDDIT_USER_AGENT``.
-* ``zen_elevenlabs`` – Generate speech audio with ElevenLabs. Set ``ELEVENLABS_EMAIL`` and ``ELEVENLABS_PASSWORD`` (``synth_ZEN_HEADLESS`` controls headless mode).
-* ``zen_ttsfree`` – Generate speech audio by automating https://ttsfree.com. No credentials required; set ``synth_ZEN_HEADLESS`` to control headless mode. Use action ``voice_message_ttsfree`` with payload: ``{message, language, voice, interface_path}``.
-    - Exposed variable: ``Free_TTS_VOICES`` (mapping language -> voice definition). Configure this in the Web UI under Settings → Plugins to map language keys to voice options used by the plugin.
 * ``terminal`` – Run shell commands or interactive sessions. Uses ``TELEGRAM_TRAINER_ID`` to authorize access.
 
 Terminal Plugin

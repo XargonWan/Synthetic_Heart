@@ -14,6 +14,7 @@ during normal startup auto-heal, before any plugin touches the schema.
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -424,6 +425,7 @@ async def _migrate_goals_table() -> None:
         async with conn.cursor() as cur:
             has_legacy = await _table_exists(cur, "minecraft_goals", db_type)
             has_goals = await _table_exists(cur, "goals", db_type)
+            renamed = False
 
             # Rename only when the legacy table exists and the new one does not.
             if has_legacy and not has_goals:
@@ -438,6 +440,7 @@ async def _migrate_goals_table() -> None:
                         )
                     log_info("[migrations] Renamed `minecraft_goals` -> `goals`")
                     has_goals = True
+                    renamed = True
                 except Exception as exc:
                     log_error(
                         f"[migrations] Failed to rename `minecraft_goals`: {exc}",
@@ -467,8 +470,11 @@ async def _migrate_goals_table() -> None:
                         f"[migrations] goals column add skipped ({col_ddl}): {col_exc}"
                     )
 
-            # Backfill scope columns for rows that migrated from the Minecraft
-            # adapter. Only touches rows still on the default scope tuple.
+            # Backfill scope columns ONLY for rows that just migrated from the
+            # Minecraft adapter. Running it on every boot relabelled every
+            # personal goal (the neutral none/none/none scope) as Minecraft.
+            if not renamed:
+                return
             if not await _column_exists(cur, "goals", "scope", db_type):
                 return
             try:
@@ -711,9 +717,14 @@ async def _migrate_selenium_config_keys() -> None:
         async with conn.cursor() as cur:
             try:
                 await cur.execute("SELECT config_key FROM config")
-                existing = {row["config_key"] if isinstance(row, dict) else row[0] for row in await cur.fetchall()}
+                existing = {
+                    row["config_key"] if isinstance(row, dict) else row[0]
+                    for row in await cur.fetchall()
+                }
             except Exception as exc:
-                log_warning(f"[migrations] Cannot read config table for SELENIUM→ZEN rename: {exc}")
+                log_warning(
+                    f"[migrations] Cannot read config table for SELENIUM→ZEN rename: {exc}"
+                )
                 return
 
             migrated = 0
@@ -729,14 +740,18 @@ async def _migrate_selenium_config_keys() -> None:
                     )
                     migrated += 1
                 except Exception as exc:
-                    log_warning(f"[migrations] Failed to rename config key {old_key} → {new_key}: {exc}")
+                    log_warning(
+                        f"[migrations] Failed to rename config key {old_key} → {new_key}: {exc}"
+                    )
 
             if migrated:
                 try:
                     await conn.commit()
                 except Exception:
                     pass
-                log_info(f"[migrations] Renamed {migrated} SELENIUM_* config key(s) → ZEN_*")
+                log_info(
+                    f"[migrations] Renamed {migrated} SELENIUM_* config key(s) → ZEN_*"
+                )
 
 
 # Interface paths that only ever come from the test suite: the ``fake``
@@ -796,6 +811,397 @@ async def _flag_historic_test_failure_rows() -> None:
                 pass
 
 
+# Where an interface path is stored. ``("table", "column")``: the column holds
+# ``<interface>/<chat>[/<thread>]``.
+_INTERFACE_PATH_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("chat_history_cache", "interface_path"),
+    ("interface_paths", "interface_path"),
+    ("turn_reason_trail", "interface_path"),
+    ("web_search_tasks", "interface_path"),
+)
+
+
+async def _rename_interface(old: str, new: str) -> int:
+    """Rename an interface in every stored path (``old/...`` becomes ``new/...``) and
+    in the alias table. Idempotent: a second run finds nothing to rename.
+
+    Each statement is independent, so one table that is missing or already holds a
+    ``new/...`` row does not stop the others. Returns the number of statements that
+    ran without error."""
+    from core.db import _get_db_type, get_conn_ctx
+
+    db_type = _get_db_type()
+    head = len(old) + 1  # "old/"
+    done = 0
+    async with get_conn_ctx() as conn:
+        async with conn.cursor() as cur:
+            for table, column in _INTERFACE_PATH_COLUMNS:
+                try:
+                    if not await _table_exists(cur, table, db_type):
+                        continue
+                    quote = '"' if db_type == "postgres" else "`"
+                    t, c = f"{quote}{table}{quote}", f"{quote}{column}{quote}"
+                    # PostgreSQL cannot tell the type of a bare parameter inside CONCAT
+                    # (``could not determine data type of parameter $1``).
+                    prefix = "%s::text" if db_type == "postgres" else "%s"
+                    await cur.execute(
+                        f"UPDATE {t} SET {c} = CONCAT({prefix}, SUBSTR({c}, %s)) "
+                        f"WHERE SUBSTR({c}, 1, %s) = %s",
+                        (f"{new}/", head + 1, head, f"{old}/"),
+                    )
+                    done += 1
+                except Exception as exc:
+                    log_warning(
+                        f"[migrations] Cannot rename interface {old}->{new} in {table}: {exc}"
+                    )
+            try:
+                if await _table_exists(cur, "interface_aliases", db_type):
+                    await cur.execute(
+                        "UPDATE interface_aliases SET interface = %s WHERE interface = %s",
+                        (new, old),
+                    )
+                    done += 1
+            except Exception as exc:
+                log_warning(
+                    f"[migrations] Cannot rename interface {old}->{new} in interface_aliases: {exc}"
+                )
+            try:
+                await conn.commit()
+            except Exception:
+                pass
+    return done
+
+
+async def _migrate_ollama_serve_to_openai_api() -> None:
+    """The OpenAI-compatible server interface was named ``ollama_serve`` while it
+    still spoke Ollama; it is the ``openai_api`` extension now. Its stored paths
+    follow the new name."""
+    done = await _rename_interface("ollama_serve", "openai_api")
+    if done:
+        log_info(
+            "[migrations] Renamed interface ollama_serve -> openai_api in stored paths"
+        )
+
+
+async def _migrate_matrix_chat_to_matrix() -> None:
+    """The Matrix interface was registered as ``matrix_chat`` while its history was stored
+    under ``matrix/...``. It is the ``matrix`` extension now, one id for both: a trainer
+    set for ``matrix_chat`` follows (``TRAINER_IDS``), and any path stored under the old
+    name does."""
+    await _rename_interface("matrix_chat", "matrix")
+    from core.db import _get_db_type, get_conn_ctx
+
+    db_type = _get_db_type()
+    async with get_conn_ctx() as conn:
+        async with conn.cursor() as cur:
+            if not await _table_exists(cur, "config", db_type):
+                return
+            await cur.execute(
+                "SELECT value FROM config WHERE config_key = %s", ("TRAINER_IDS",)
+            )
+            row = await cur.fetchone()
+            raw = (row["value"] if isinstance(row, dict) else row[0]) if row else None
+            if not raw:
+                return
+            entries = str(raw).split(",")
+            have_new = any(e.strip().startswith("matrix:") for e in entries)
+            changed = False
+            kept: list[str] = []
+            for entry in entries:
+                if entry.strip().startswith("matrix_chat:"):
+                    changed = True
+                    if have_new:
+                        continue  # the new name already has its trainer: it wins
+                    entry = entry.replace("matrix_chat:", "matrix:", 1)
+                kept.append(entry)
+            if not changed:
+                return
+            await cur.execute(
+                "UPDATE config SET value = %s WHERE config_key = %s",
+                (",".join(kept), "TRAINER_IDS"),
+            )
+            try:
+                await conn.commit()
+            except Exception:
+                pass
+    log_info("[migrations] Renamed the Matrix trainer entry matrix_chat -> matrix")
+
+
+#: Config keys whose value is the name of an engine (a bare name, or for a scope that
+#: carries a model the JSON ``{"engine": ..., "model": ...}``).
+_ENGINE_NAME_KEYS: tuple[str, ...] = (
+    "BASE_CORTEX",
+    "GRILLO_CORTEX",
+    "TRAINER_CORTEX",
+    "DSP_CORTEX",
+    "LIVE_CORTEX",
+    "AGENT_CORTEX",
+    "VESSEL_CORTEX",
+    "ACTIVE_IRIS_ENGINE",
+    "CORTEX_FALLBACK_ENGINE",
+)
+
+
+async def _rename_engine_in_settings(cur: Any, old: str, new: str) -> None:
+    """Point the settings that name the engine ``old`` at ``new``.
+
+    A bare name is replaced as is. A scope that carries a model is the JSON
+    ``{"engine": ..., "model": ...}``: its engine is replaced and the model is kept."""
+    marks = ", ".join(["%s"] * len(_ENGINE_NAME_KEYS))
+    try:
+        await cur.execute(
+            f"UPDATE config SET value = %s WHERE value = %s AND config_key IN ({marks})",
+            (new, old, *_ENGINE_NAME_KEYS),
+        )
+    except Exception as exc:
+        log_warning(f"[migrations] Cannot rename engine {old}->{new} in config: {exc}")
+    try:
+        await cur.execute(
+            f"SELECT config_key, value FROM config WHERE config_key IN ({marks})",
+            _ENGINE_NAME_KEYS,
+        )
+        rows = await cur.fetchall()
+    except Exception as exc:
+        log_warning(
+            f"[migrations] Cannot read the engine settings to rename {old}: {exc}"
+        )
+        return
+    for row in rows:
+        key, value = (
+            (row["config_key"], row["value"]) if isinstance(row, dict) else row[:2]
+        )
+        text = str(value or "").strip()
+        if not text.startswith("{"):
+            continue
+        try:
+            data = json.loads(text)
+        except ValueError:
+            continue
+        if not isinstance(data, dict) or data.get("engine") != old:
+            continue
+        data["engine"] = new
+        try:
+            await cur.execute(
+                "UPDATE config SET value = %s WHERE config_key = %s",
+                (json.dumps(data), key),
+            )
+        except Exception as exc:
+            log_warning(
+                f"[migrations] Cannot rename engine {old}->{new} in {key}: {exc}"
+            )
+
+
+async def _rename_endpoint(old: str, new: str) -> bool:
+    """Rename an external endpoint, and the settings that name it as an engine.
+
+    Does nothing if ``old`` does not exist or ``new`` already does (two endpoints never
+    merge). Returns whether the endpoint was renamed."""
+    from core.db import _get_db_type, get_conn_ctx
+
+    db_type = _get_db_type()
+    async with get_conn_ctx() as conn:
+        async with conn.cursor() as cur:
+            if not await _table_exists(cur, "external_endpoints", db_type):
+                return False
+            await cur.execute(
+                "SELECT name FROM external_endpoints WHERE name IN (%s, %s)", (old, new)
+            )
+            names = {
+                (row["name"] if isinstance(row, dict) else row[0])
+                for row in await cur.fetchall()
+            }
+            if old not in names or new in names:
+                return False
+            await cur.execute(
+                "UPDATE external_endpoints SET name = %s WHERE name = %s", (new, old)
+            )
+            await _rename_engine_in_settings(cur, old, new)
+            try:
+                await conn.commit()
+            except Exception:
+                pass
+    return True
+
+
+async def _follow_renamed_endpoint(old: str, new: str) -> None:
+    """Fix the settings still naming ``old`` once the endpoint is called ``new``.
+
+    Does nothing while an endpoint named ``old`` exists or ``new`` does not."""
+    from core.db import _get_db_type, get_conn_ctx
+
+    db_type = _get_db_type()
+    async with get_conn_ctx() as conn:
+        async with conn.cursor() as cur:
+            if not await _table_exists(cur, "external_endpoints", db_type):
+                return
+            await cur.execute(
+                "SELECT name FROM external_endpoints WHERE name IN (%s, %s)", (old, new)
+            )
+            names = {
+                (row["name"] if isinstance(row, dict) else row[0])
+                for row in await cur.fetchall()
+            }
+            if old in names or new not in names:
+                return
+            await _rename_engine_in_settings(cur, old, new)
+            try:
+                await conn.commit()
+            except Exception:
+                pass
+
+
+async def _migrate_selenium_endpoint_name() -> None:
+    """The Zen endpoint was once named ``selenium-llm-engine``; the Zen extension looks
+    for ``zen-llm-engine``."""
+    if await _rename_endpoint("selenium-llm-engine", "zen-llm-engine"):
+        log_info("[migrations] Renamed endpoint selenium-llm-engine -> zen-llm-engine")
+    else:
+        # Already renamed by an earlier start that left a JSON scope value behind.
+        await _follow_renamed_endpoint("selenium-llm-engine", "zen-llm-engine")
+
+
+async def _migrate_searxng_url() -> None:
+    """SearXNG used to run inside the image, on ``127.0.0.1:8888``. It is the
+    ``synth-searxng`` compose service now (``synth-searxng:8080``): a stored default of the
+    old address follows it. Any other value is the operator's own and is left alone."""
+    from core.db import get_conn_ctx
+
+    old = ("http://127.0.0.1:8888", "http://localhost:8888", "http://127.0.0.1:8888/")
+    async with get_conn_ctx() as conn:
+        async with conn.cursor() as cur:
+            try:
+                await cur.execute(
+                    "UPDATE config SET value = %s "
+                    "WHERE config_key = 'SEARXNG_URL' AND value IN (%s, %s, %s)",
+                    ("http://synth-searxng:8080", *old),
+                )
+            except Exception as exc:
+                log_warning(
+                    f"[migrations] Could not move SEARXNG_URL to the compose service: {exc}"
+                )
+                return
+            changed = getattr(cur, "rowcount", 0) or 0
+        if changed:
+            try:
+                await conn.commit()
+            except Exception:
+                pass
+            log_info("[migrations] SEARXNG_URL now points at the synth-searxng service")
+
+
+async def _migrate_live_history_paths() -> None:
+    """The history of a live voice session was stored under ``discord_live_<server>``;
+    it is ``live_<server>`` now (a live session belongs to no one interface)."""
+    from core.db import _get_db_type, get_conn_ctx
+
+    old, new = "discord_live_", "live_"
+    db_type = _get_db_type()
+    async with get_conn_ctx() as conn:
+        async with conn.cursor() as cur:
+            try:
+                if not await _table_exists(cur, "chat_history_cache", db_type):
+                    return
+                quote = '"' if db_type == "postgres" else "`"
+                column = f"{quote}interface_path{quote}"
+                # PostgreSQL cannot tell the type of a bare parameter inside CONCAT.
+                prefix = "%s::text" if db_type == "postgres" else "%s"
+                await cur.execute(
+                    f"UPDATE chat_history_cache SET {column} = "
+                    f"CONCAT({prefix}, SUBSTR({column}, %s)) "
+                    f"WHERE SUBSTR({column}, 1, %s) = %s",
+                    (new, len(old) + 1, len(old), old),
+                )
+            except Exception as exc:
+                log_warning(
+                    f"[migrations] Could not rename the live history paths: {exc}"
+                )
+                return
+            changed = getattr(cur, "rowcount", 0) or 0
+        if changed:
+            try:
+                await conn.commit()
+            except Exception:
+                pass
+            log_info(
+                f"[migrations] Live history paths: {old}* -> {new}* ({changed} rows)"
+            )
+
+
+async def _migrate_weather_events() -> None:
+    """The weather plugin kept its daily report as a scheduled event of its own. The weather
+    extension keeps its schedule itself, and nothing else would deliver that event (the
+    generic scheduler would send it to the wrong interface), so the rows go."""
+    from core.db import _get_db_type, get_conn_ctx
+
+    db_type = _get_db_type()
+    async with get_conn_ctx() as conn:
+        async with conn.cursor() as cur:
+            try:
+                if not await _table_exists(cur, "scheduled_events", db_type):
+                    return
+                await cur.execute(
+                    "DELETE FROM scheduled_events WHERE created_by = %s",
+                    ("weather_plugin",),
+                )
+            except Exception as exc:
+                log_warning(f"[migrations] Could not remove the weather events: {exc}")
+                return
+            removed = getattr(cur, "rowcount", 0) or 0
+        if removed:
+            try:
+                await conn.commit()
+            except Exception:
+                pass
+            log_info(
+                f"[migrations] Removed {removed} event(s) of the old weather plugin"
+            )
+
+
+async def _migrate_baked_identity_out_of_profile() -> None:
+    """The persona profile used to be seeded with the Core's identity paragraph and the trainer
+    sentence. Both are built into the prompt now (``persona_manager``), so a stored profile has
+    them removed; the rest of it is the persona's own and is kept as it is."""
+    from core.db import get_conn_ctx
+    from core.persona_manager import strip_baked_identity
+
+    async with get_conn_ctx() as conn:
+        async with conn.cursor() as cur:
+            try:
+                await cur.execute(
+                    "SELECT config_key, value FROM config "
+                    "WHERE config_key IN ('SYNTH_PROFILE', 'SYNTH_NAME')"
+                )
+                rows = {row[0]: row[1] for row in (await cur.fetchall() or [])}
+                profile = rows.get("SYNTH_PROFILE")
+                if not profile:
+                    return
+                cleaned = strip_baked_identity(
+                    str(profile), str(rows.get("SYNTH_NAME") or "")
+                )
+                if cleaned == str(profile):
+                    return
+                await cur.execute(
+                    "UPDATE config SET value = %s WHERE config_key = 'SYNTH_PROFILE'",
+                    (cleaned,),
+                )
+            except Exception as exc:
+                log_warning(
+                    f"[migrations] Could not clean the persona profile of the baked identity: {exc}"
+                )
+                return
+        try:
+            await conn.commit()
+        except Exception:
+            pass
+        log_info("[migrations] Removed the Core identity text from the persona profile")
+
+
+async def _migrate_legacy_llm_engines() -> None:
+    from core.migrations_llm_engines import migrate_legacy_llm_engines
+
+    await migrate_legacy_llm_engines()
+
+
 # Registry of startup migrations, applied in order. Each entry is
 # (name, coroutine-callable). Add new one-shot migrations here.
 _STARTUP_MIGRATIONS: list[tuple[str, Any]] = [
@@ -808,6 +1214,14 @@ _STARTUP_MIGRATIONS: list[tuple[str, Any]] = [
     ("widen_memories_text_columns", _widen_memories_text_columns),
     ("flag_historic_test_failure_rows", _flag_historic_test_failure_rows),
     ("migrate_memories_dedupe_index", _migrate_memories_dedupe_index),
+    ("migrate_ollama_serve_to_openai_api", _migrate_ollama_serve_to_openai_api),
+    ("migrate_selenium_endpoint_name", _migrate_selenium_endpoint_name),
+    ("migrate_matrix_chat_to_matrix", _migrate_matrix_chat_to_matrix),
+    ("migrate_searxng_url", _migrate_searxng_url),
+    ("migrate_live_history_paths", _migrate_live_history_paths),
+    ("migrate_legacy_llm_engines", _migrate_legacy_llm_engines),
+    ("migrate_weather_events", _migrate_weather_events),
+    ("migrate_baked_identity_out_of_profile", _migrate_baked_identity_out_of_profile),
 ]
 
 

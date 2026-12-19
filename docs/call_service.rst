@@ -218,10 +218,12 @@ simple energy detector (logged once per call). Speech shorter than 0.6 s is igno
 the SyntH is not listened to while it speaks (nor for 0.5 s after).
 
 **The Live engine is optional and off by default.** ``CALL_LIVE_ENGINE_ENABLED`` (default
-off) is a call-wide switch: when it is on, a call whose interface has a Live
-implementation hands the conversation to a bidirectional Live engine (e.g. Gemini Live,
-which does its own speech recognition and voice) instead of the pipeline above. The route
-may be removed; nothing else depends on it. Today only Discord has a Live implementation.
+off) is a call-wide switch: when it is on, a call whose interface can play a stream
+(``stream=True`` in ``calls.provider``) hands the conversation to a bidirectional Live engine
+(e.g. Gemini Live, which does its own speech recognition and voice) instead of the pipeline
+above. The Core side is ``core/live_call_bridge.py``; the engine is any ``LiveEngineBase``,
+in the Core or provided by an extension (see :doc:`plugin_platform/extension_runtime`). A call
+falls back to the pipeline above when no engine is available or it refuses the session.
 
 Support per interface
 ---------------------
@@ -243,15 +245,18 @@ What an interface can do is set by the platform, not by this project. Checked on
    * - ``discord_bot``
      - yes
      - no
-     - A voice session is a call (``DiscordCallProvider``): the generic pipeline by default,
-       the Live engine only with ``CALL_LIVE_ENGINE_ENABLED``. Discord's API gives bots no
+     - A voice session is a call, hosted by the ``official/discord`` extension (the plugins
+       repository, ``extensions/discord/calls.py``) through the extension call API
+       (``core/extensions/calls.py``): the generic pipeline by default, a Live engine (for
+       example ``official/gemini_live``) with ``CALL_LIVE_ENGINE_ENABLED``, since the
+       extension announces ``stream=True``. Discord's API gives bots no
        camera or Go Live video; the libraries that stream video use a user token, which
        Discord's terms forbid. A video request degrades to audio.
    * - ``telegram`` (user account)
      - yes, **untested**
      - yes, **untested**: the face is drawn by the server (no browser); audio-only where the
        server cannot draw it
-     - ``interface/telegram/telegram_call.py`` on py-tgcalls (installed on first use). Written
+     - the ``official/telegram`` extension (``<plugins repo>/extensions/telegram/calls.py``) on py-tgcalls, through the extension call API (``core/extensions/calls.py``). Written
        from the library's published examples and API without an account to run it on: see
        *Debugging Telegram calls* below. For the video see *The SyntH's face in other
        interfaces' calls*.
@@ -260,7 +265,7 @@ What an interface can do is set by the platform, not by this project. Checked on
      - no
      - The Bot API has no call methods: a bot can neither place nor receive calls. It only
        exchanges voice messages and video notes.
-   * - ``matrix_chat``, ``fluxer_bot``, ``openai_api_server``, ``vessel``
+   * - ``matrix``, ``fluxer_bot``, ``openai_api``, ``vessel``
      - no
      - no
      - No call transport in the library or protocol the interface uses.
@@ -346,9 +351,9 @@ render of the model. ``CALL_VIDEO_SOURCE`` says where the frames come from:
 * The face is the Karada's: the renderer asks the Karada state server for the same face the WebUI
   gets (``get_vrm_expression_weights``: the skin's own emotion presets, the playing animation's
   timed expressions such as the eyes closed while thinking, and the transient expression
-  override, all translated with the persona's ``blendshape_map``). Emotions are scaled like the
-  WebUI does: a micro-expression at rest, in full (mouth-opening presets capped) while the
-  voice plays. On top of it come blinking and the mouth following the loudness of the SyntH's
+  override, all translated with the persona's ``blendshape_map``). The emotions are scaled by the
+  server (``resolve_face_values``), the same frame every client gets: a micro-expression at rest,
+  in full (mouth-opening presets capped) while the voice plays. On top of it come blinking and the mouth following the loudness of the SyntH's
   voice while it speaks.
 * The body is the Karada's too: ``get_animation_for_render`` gives the renderer what the clients
   get in the Karada v2 payload (the clip file, its descriptor and ``started_at``).

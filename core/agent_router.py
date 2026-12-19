@@ -33,6 +33,7 @@ from typing import Any, Dict, List, Optional
 from core.logging_utils import log_debug, log_error, log_info, log_warning
 from core import stats_registry
 from core.config_manager import config_registry
+from core.interface_traits import message_actions
 
 # Lane constants
 FAST = "fast"
@@ -45,7 +46,7 @@ AGENT = "agent"
 _AGENT_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 
 # interface_paths that currently have a detached agent turn in flight. Streaming
-# HTTP interfaces (e.g. the OpenAI/Ollama-compatible server) return ``None`` from
+# HTTP interfaces (e.g. the OpenAI-compatible API) return ``None`` from
 # the message chain when the Agent Lane is taken (work is detached), which would
 # otherwise make them finalize the stream immediately with no text. They consult
 # this set to know they must WAIT for ``_deliver_agent_reply`` to stream the
@@ -107,7 +108,7 @@ def _extract_resume_task_id(actions: List[Any]) -> int | None:
     The model — not any keyword/text matching — decides to resume a specific
     task by emitting a ``resume_agent_task`` action carrying the numeric id it
     saw referenced in the conversation. This lets a user continue a task created
-    on a *different* interface (e.g. a Grillo task referenced from Telegram),
+    on a *different* interface (e.g. a Grillo task referenced from a chat),
     which interface-based auto-resume cannot bridge. Returns the first valid
     positive id found, or ``None``.
     """
@@ -135,9 +136,9 @@ def _is_pure_message(action_type: str) -> bool:
     action; special outbound verbs (radio, TTS) are listed explicitly.
     """
     return (
-        action_type in ("send_message", "message")
+        action_type in ("send_message", "message", "tts_speak")
         or action_type.startswith("message_")
-        or action_type in ("radio_speak", "tts_speak")
+        or action_type in message_actions()
     )
 
 
@@ -350,7 +351,7 @@ def start_task_resume(
     :func:`_deliver_agent_reply`.
 
     The interface is registered as in-flight BEFORE the task is spawned so a
-    streaming interface (OpenAI/Ollama-compatible) waits for the async delivery
+    streaming interface (OpenAI-compatible) waits for the async delivery
     instead of finalizing its stream empty (same race guard as ``route``).
 
     Returns ``True`` if the resume task was scheduled, ``False`` on invalid input.
@@ -784,7 +785,7 @@ async def _deliver_agent_reply(
     The Agent Lane runs detached from the Fast-Lane reply path, so the user
     otherwise sees nothing when the loop finishes. We deliver ``final_text`` as
     an ordinary outbound ``message`` on the originating interface — exactly like
-    a normal Telegram/Discord/WebUI reply — using the standard action dispatch
+    a normal chat/WebUI reply — using the standard action dispatch
     so routing, TTS and history all behave as usual.
     """
     if not isinstance(result, dict):

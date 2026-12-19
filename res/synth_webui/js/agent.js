@@ -198,6 +198,15 @@ function renderTimelineEntry(entry){
     return _bubble('user', txt);
   }
 
+  // The model's own text of a step: its thinking, not a message to anyone.
+  if(role === 'assistant' && typeof raw === 'string'){
+    return `<div class="agent-think"><span class="agent-think-label">Thinking</span>${_escapeHtml(raw)}</div>`;
+  }
+  // A reminder the loop gave the model.
+  if(role === 'system' && typeof raw === 'string'){
+    return `<div class="agent-note"><span class="agent-think-label">Loop</span>${_escapeHtml(raw)}</div>`;
+  }
+
   // Tool result rows (array of {tool, ok, result, error}).
   if(Array.isArray(raw)){
     return raw.map(item=>{
@@ -318,6 +327,9 @@ async function fetchAgentTasks(){
     if(!container) return;
     if(!list.length){
       _renderIfChanged(container, '<div class="card">No agent tasks found.</div>');
+      const emptyClear = document.getElementById('agent-clear-failed-btn');
+      if(emptyClear) emptyClear.style.display = 'none';
+      _renderLiveStrip({status: ''});
       const conv = document.getElementById('agent-conversation');
       if(conv) _renderIfChanged(conv, '<div class="agent-empty">No task selected.</div>');
       const meta = document.getElementById('agent-task-meta');
@@ -326,6 +338,12 @@ async function fetchAgentTasks(){
       return;
     }
 
+    const failedCount = list.filter(t => String(t.status || '').toLowerCase() === 'failed').length;
+    const clearBtn = document.getElementById('agent-clear-failed-btn');
+    if(clearBtn){
+      clearBtn.style.display = failedCount ? '' : 'none';
+      clearBtn.textContent = `Clear failed (${failedCount})`;
+    }
     const ids = new Set(list.map(t => String(t.id)));
     if(_selectedAgentTaskId == null || !ids.has(_selectedAgentTaskId)){
       _selectedAgentTaskId = String(list[0].id);
@@ -334,8 +352,6 @@ async function fetchAgentTasks(){
     const html = list.map(t=>{
       const idStr = String(t.id);
       const isSelected = idStr === _selectedAgentTaskId;
-      const border = isSelected ? '2px solid var(--primary, #4f8cff)' : '1px solid var(--border)';
-      const bg = isSelected ? 'var(--panel, rgba(79,140,255,0.08))' : 'var(--surface, transparent)';
       const when = t.created_at ? new Date(t.created_at).toLocaleString() : '';
       // Where the task came from, so two tasks from one message are not a mystery.
       const origin = t.parent_task_id != null
@@ -344,16 +360,18 @@ async function fetchAgentTasks(){
       const subtitle = origin ? `${origin} · ${when}` : when;
       const label = t.name ? _escapeHtml(t.name) : `<small>Task</small>`;
       const nameAttr = t.name ? _escapeHtml(t.name) : '';
-      return `<div style="position:relative;margin-bottom:4px;">
-        <button type="button" data-agent-task-id="${idStr}" class="card" style="width:100%;text-align:left;border:${border};background:${bg};cursor:pointer;border-radius:8px;padding:6px 66px 6px 10px;box-shadow:none;gap:0;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-            <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>#${t.id}</strong> ${label}</div>
+      return `<div class="agent-task-row">
+        <button type="button" data-agent-task-id="${idStr}" class="agent-task-card${isSelected ? ' selected' : ''}">
+          <div class="agent-task-title"><strong>#${t.id}</strong> ${label}</div>
+          <div class="agent-task-sub">
+            <span class="agent-task-when">${_escapeHtml(subtitle)}</span>
+            <span class="agent-card-status">${_renderTaskState(t)}</span>
           </div>
-          <div style="margin-top:2px;opacity:0.6;"><small>${_escapeHtml(subtitle)}</small></div>
         </button>
-        <button type="button" class="history-delete-btn" data-agent-task-rename="${idStr}" data-agent-task-name="${nameAttr}" title="Rename this task" style="position:absolute;top:4px;right:34px;padding:0.15rem 0.35rem;">✏️</button>
-        <button type="button" class="history-delete-btn" data-agent-task-delete="${idStr}" title="Delete this task" style="position:absolute;top:4px;right:4px;padding:0.15rem 0.35rem;">🗑</button>
-        <div class="agent-card-status" style="position:absolute;bottom:6px;right:8px;">${_renderAgentStatus(t.status)}</div>
+        <div class="agent-task-tools">
+          <button type="button" class="agent-btn agent-icon-btn neutral" data-agent-task-rename="${idStr}" data-agent-task-name="${nameAttr}" title="Rename this task">✏️</button>
+          <button type="button" class="agent-btn agent-icon-btn danger" data-agent-task-delete="${idStr}" title="Delete this task">🗑</button>
+        </div>
       </div>`;
     }).join('');
 
@@ -452,9 +470,9 @@ async function loadAgentTask(id){
       let actionBtn = '';
       if(status === 'pending'){
         const done = actionsExecuted != null ? actionsExecuted : '?';
-        actionBtn = `<button type="button" class="agent-continue-btn" onclick="continueAgentTask(${Number(data.id)})" title="Grant another batch of iterations">▶ Continue (${_escapeHtml(String(done))} actions so far)</button>`;
+        actionBtn = `<button type="button" class="agent-btn agent-continue-btn" onclick="continueAgentTask(${Number(data.id)})" title="Grant another batch of iterations">▶ Continue (${_escapeHtml(String(done))} actions so far)</button>`;
       } else if(status === 'failed'){
-        actionBtn = `<button type="button" class="agent-retry-btn" onclick="retryAgentTask(${Number(data.id)})" title="Relaunch this task from where it failed">↻ Retry</button>`;
+        actionBtn = `<button type="button" class="agent-btn agent-retry-btn" onclick="retryAgentTask(${Number(data.id)})" title="Relaunch this task from where it failed">↻ Retry</button>`;
       }
       metaBar.innerHTML = `
         <span>Task <strong>#${_escapeHtml(String(data.id))}</strong></span>
@@ -464,6 +482,8 @@ async function loadAgentTask(id){
         ${actionBtn}`;
     }
 
+    _renderLiveStrip(data);
+
     const parts = [];
 
     // Goal bubble — shown ONCE at the top of the stream, never repeated per step.
@@ -471,16 +491,51 @@ async function loadAgentTask(id){
       parts.push(`<div class="agent-msg user">${_escapeHtml(goal)}</div>`);
     }
 
-    // Reasoning / tool timeline.
+    // Reasoning / tool timeline, folded into "Worked for ..." like a chat app does;
+    // it stays open while the task runs so the steps can be followed live. A message the
+    // person typed stays outside the fold.
+    const stepHtml = [];
+    const flush = () => { if(stepHtml.length) parts.push(_workedBlock(stepHtml.splice(0), data, status)); };
     for(const entry of iterationsMeta){
+      if(entry && entry.role === 'user_message'){
+        flush();
+        const typed = renderTimelineEntry(entry);
+        if(typed) parts.push(typed);
+        continue;
+      }
+      const raw = entry ? (entry.result ?? entry.actions_result ?? entry.content) : null;
+      if(Array.isArray(raw)){
+        // One tool call at a time: what the synth wrote to a chat is a message, the rest is work.
+        for(const item of raw){
+          if(_isSentMessage(item)){ flush(); parts.push(_sentMessage(item)); }
+          else{
+            const row = renderTimelineEntry({...entry, result: [item]});
+            if(row) stepHtml.push(row);
+          }
+        }
+        continue;
+      }
       const rendered = renderTimelineEntry(entry);
-      if(rendered) parts.push(rendered);
+      if(rendered) stepHtml.push(rendered);
     }
+    flush();
 
     // Final answer bubble.
     if(finalText){
-      parts.push(`<div class="agent-msg assistant"><strong>Final answer</strong>\n${_escapeHtml(finalText)}</div>`);
+      parts.push(`<div class="agent-msg assistant">${_escapeHtml(finalText)}</div>`);
     }
+
+    // The total time belongs to the last block only; the earlier ones are just "Steps".
+    let lastWorked = -1;
+    parts.forEach((h, idx) => { if(h.startsWith('<details class="agent-worked"')) lastWorked = idx; });
+    parts.forEach((h, idx) => {
+      if(idx !== lastWorked && h.startsWith('<details class="agent-worked"')){
+        parts[idx] = h.replace(/<summary>(?:Worked|Working)[^<]*<\/summary>/, '<summary>Steps</summary>');
+      }
+    });
+
+    const failure = _failureBlock(data, iterationsMeta, output);
+    if(failure) parts.push(failure);
 
     if(!parts.length){
       parts.push('<div class="agent-empty">No steps captured for this task yet.</div>');
@@ -498,6 +553,147 @@ async function loadAgentTask(id){
     _hydrateSubTasks();
     if(changed && wasNearBottom) _scrollConversationToBottom(true);
   }catch(e){ console.error(e); }
+}
+
+
+// ── What is it doing right now ────────────────────────────────────────────
+
+const _PHASE_LABEL = {
+  waiting: 'Waiting for the model',
+  thinking: 'Thinking',
+  tool: 'Running a command',
+};
+
+function _duration(seconds){
+  const n = Math.max(0, Math.round(Number(seconds) || 0));
+  if(n < 60) return `${n}s`;
+  const m = Math.floor(n / 60);
+  if(m < 60) return `${m}m ${n % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+// One short state for the task list: dots + what it is doing, or the plain status.
+function _renderTaskState(t){
+  if(String(t.status || '').toLowerCase() !== 'running') return _renderAgentStatus(t.status);
+  if(t.activity){
+    const phase = t.activity.phase || 'thinking';
+    const label = phase === 'tool' ? 'running a command' : (phase === 'waiting' ? 'waiting for the model' : 'thinking');
+    return `${_renderAgentStatus('running')} <small>${_escapeHtml(label)} · ${_escapeHtml(_duration(t.activity.phase_seconds))}</small>`;
+  }
+  return '<small class="agent-status-failed">stalled</small>';
+}
+
+// The strip above the conversation: what the selected task is doing right now.
+function _renderLiveStrip(data){
+  const el = document.getElementById('agent-live');
+  if(!el) return;
+  if(String(data.status || '').toLowerCase() !== 'running'){
+    el.style.display = 'none';
+    el.innerHTML = '';
+    return;
+  }
+  let html;
+  const act = data.activity;
+  if(act){
+    const phase = act.phase || 'thinking';
+    const step = (act.iteration != null)
+      ? `step ${act.iteration}${act.max_iterations ? ' of ' + act.max_iterations : ''}`
+      : '';
+    const meta = [step, `${_duration(act.phase_seconds)} in this phase`, `${_duration(act.running_seconds)} since it started`]
+      .filter(Boolean).join(' · ');
+    const detail = act.detail
+      ? `<div class="agent-live-detail">${phase === 'tool' ? '$ ' : ''}${_escapeHtml(act.detail)}</div>` : '';
+    html = `${_renderAgentStatus('running')}
+      <div class="agent-live-body">
+        <div class="agent-live-title">${_escapeHtml(_PHASE_LABEL[phase] || phase)} <span class="agent-live-badge ${_escapeHtml(phase)}">${_escapeHtml(phase)}</span></div>
+        <div class="agent-live-meta">${_escapeHtml(meta)}</div>
+        ${detail}
+      </div>`;
+    el.className = `agent-live ${phase}`;
+  }else{
+    const idle = data.idle_seconds != null ? ` It has not changed for ${_duration(data.idle_seconds)}.` : '';
+    html = `<div class="agent-live-body">
+      <div class="agent-live-title">Stalled <span class="agent-live-badge stalled">stalled</span></div>
+      <div class="agent-live-meta">The task is marked running, but nothing is executing it any more (the server was probably restarted, or the loop ended without closing it).${_escapeHtml(idle)}</div>
+    </div>`;
+    el.className = 'agent-live stalled';
+  }
+  el.innerHTML = html;
+  el.style.display = 'flex';
+}
+
+// What the synth wrote to a chat with the outbound action is a message to a person.
+function _isSentMessage(item){
+  return !!(item && typeof item === 'object' && item.tool === 'send_message'
+    && item.ok && !item.error && item.arguments
+    && typeof item.arguments.text === 'string' && item.arguments.text.trim());
+}
+
+function _sentMessage(item){
+  const args = item.arguments || {};
+  const to = args.interface_path ? `<div class="agent-msg-to">to ${_escapeHtml(String(args.interface_path))}</div>` : '';
+  return `<div class="agent-msg assistant sent">${to}${_escapeHtml(args.text)}</div>`;
+}
+
+// Why a task stopped, in words. The loop records a stop reason; nothing is parsed from text.
+const _STOP_REASON = {
+  timeout: 'The model did not answer within the time limit.',
+  empty_response: 'The model kept returning an empty reply.',
+  engine_error: 'The engine returned an error.',
+  malformed_response: "The model's reply could not be understood.",
+  interrupted_by_restart: 'The task was interrupted: the server restarted while it was running.',
+  delivery_failed: 'The answer could not be delivered to the chat.',
+  max_iterations: 'The task ran out of steps before it finished.',
+  paused_max_iterations: 'The task ran out of steps and was paused.',
+  paused_timeout: 'The task ran out of time and was paused.',
+  paused_engine_unresponsive: 'The engine stopped answering, so the task was paused. Continue it once the engine is back.',
+};
+
+function _failureBlock(data, iterationsMeta, output){
+  const status = String(data.status || '').toLowerCase();
+  const stop = String((output && output.stop_reason) || (data.output && data.output.stop_reason) || '');
+  if(status !== 'failed') return '';
+  const reason = _STOP_REASON[stop] || (stop ? `It stopped with “${stop}”.` : 'The task failed and left no reason.');
+  // The last error the loop recorded says what actually went wrong.
+  let detail = '';
+  for(let i = iterationsMeta.length - 1; i >= 0; i--){
+    const e = iterationsMeta[i];
+    if(e && e.role === 'error'){
+      detail = typeof e.result === 'string' ? e.result : JSON.stringify(e.result, null, 2);
+      break;
+    }
+  }
+  const more = detail
+    ? `<details class="agent-fail-detail"><summary>Details</summary><pre>${_escapeHtml(detail.slice(0, 1500))}</pre></details>` : '';
+  return `<div class="agent-fail"><div class="agent-fail-title">Failed</div>
+    <div>${_escapeHtml(reason)}</div>${more}</div>`;
+}
+
+// "Worked for 2m 27s": how long the task took, with its steps inside.
+function _workedBlock(items, data, status){
+  const running = String(status || '').toLowerCase() === 'running';
+  const start = data.created_at ? new Date(data.created_at).getTime() : NaN;
+  const end = running ? Date.now() : (data.updated_at ? new Date(data.updated_at).getTime() : NaN);
+  const span = (Number.isFinite(start) && Number.isFinite(end) && end >= start)
+    ? ` for ${_duration((end - start) / 1000)}` : '';
+  const label = running ? `Working${span}` : `Worked${span}`;
+  return `<details class="agent-worked"${running ? ' open' : ''}>
+    <summary>${_escapeHtml(label)}</summary>
+    <div class="agent-worked-body">${items.join('')}</div>
+  </details>`;
+}
+
+async function clearFailedAgentTasks(){
+  if(!window.confirm('Delete every failed agent task? This cannot be undone.')) return;
+  const btn = document.getElementById('agent-clear-failed-btn');
+  if(btn) btn.disabled = true;
+  try{
+    const resp = await fetch(_apiBase + '/api/agent/tasks/clear-failed', {method:'POST'});
+    if(!resp.ok){ console.error('Failed to clear failed agent tasks', resp.status); return; }
+    _selectedAgentTaskId = null;
+    await fetchAgentTasks();
+  }catch(e){ console.error(e); }
+  finally{ if(btn) btn.disabled = false; }
 }
 
 async function deleteAgentTask(id){
@@ -622,6 +818,13 @@ window.renameAgentTask = renameAgentTask;
 window.sendTaskMessage = sendTaskMessage;
 window.continueAgentTask = continueAgentTask;
 window.retryAgentTask = retryAgentTask;
+window.clearFailedAgentTasks = clearFailedAgentTasks;
+// Used by the Queue tab: open the Agent tab on this task.
+window.SynthWebUI = window.SynthWebUI || {};
+window.SynthWebUI.selectAgentTask = function(id){
+  _selectedAgentTaskId = String(id);
+  try{ fetchAgentTasks(); }catch(e){ console.error(e); }
+};
 
 // Expose for loader
 window.SynthWebUI = window.SynthWebUI || {};
@@ -725,7 +928,7 @@ window.SynthWebUI.initAgentTab = function(){
       msgInput.__agentBound = true;
     }
 
-    window.__synth_agent_tasks_timer = setInterval(fetchAgentTasks, 5000);
+    window.__synth_agent_tasks_timer = setInterval(fetchAgentTasks, 3000);
     window.__synth_agent_tools_timer = setInterval(fetchAgentTools, 15000);
   }catch(e){ console.error('initAgentTab failed', e); }
 };

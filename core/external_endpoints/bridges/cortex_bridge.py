@@ -32,32 +32,20 @@ if TYPE_CHECKING:
 _LOCAL_MAX_TOKENS_DEFAULT = 4096
 
 # Hard downstream character budget for the fully assembled OpenAI-style messages
-# sent to an endpoint, enforced by ``_clamp_messages_to_char_budget``. Kept
-# safely below the ``zen-llm-engine`` 32000-char chunking threshold so the
-# chunking path — and its "reply only OK" protocol contamination / empty-actions
-# garbling — is never triggered, regardless of how large the injected action
-# catalog is.
+# sent to an endpoint, enforced by ``_clamp_messages_to_char_budget``. Off by default:
+# an endpoint that cannot take a long prompt (one that splits anything over a limit
+# into several parts, say) declares ``extra_config["downstream_char_budget"]``, and the
+# extension or the operator that knows the limit sets it.
 #
-# IMPORTANT — serialization headroom: the clamp measures the *content* length of
-# each message (``_message_content_len``), but the payload the endpoint actually
-# receives is the role-separated serialization of those messages, which is
-# meaningfully larger (role labels, JSON framing/escaping, chat-template glue).
-# Measured LIVE (2026-07-28) on the zen-llm-engine: a content-sum clamped to
-# exactly 27000 chars produced a real zen prompt of 32232 chars — i.e.
-# ~5200 chars of serialization/template overhead — which STILL exceeded the
-# 32000 limit and triggered 2-part chunking (garbled request → empty
-# ``{"actions": []}`` → corrector loop → "😵" fallback). The overhead is far
-# larger than the ~2600 originally assumed. The budget is therefore set to 24000
-# (32000 − ~5200 measured overhead − ~2800 safety margin) so the final serialized
-# payload stays comfortably under 32000 even on the heaviest turns. Applies to
-# every openai-protocol endpoint; harmless for endpoints that accept larger
-# prompts (their payloads are already below this) unless overridden via
-# ``extra_config["downstream_char_budget"]`` (a non-positive value disables the
-# clamp entirely). Unlike the up-front ``max_chars`` reducer, this clamp only
-# trims the *user* body and never the system message (instructions + action
-# catalog), so protected content is never lost even when it alone exceeds the
-# budget.
-_DEFAULT_DOWNSTREAM_CHAR_BUDGET = 24000
+# Mind the serialization headroom when choosing a value: the clamp measures the
+# *content* length of each message (``_message_content_len``), but the payload the
+# endpoint receives is the role-separated serialization of those messages, which is
+# larger (role labels, JSON framing/escaping, chat-template glue; thousands of
+# characters on a heavy turn). A non-positive value disables the clamp. Unlike the
+# up-front ``max_chars`` reducer, this clamp only trims the *user* body and never the
+# system message (instructions + action catalog), so protected content is never lost
+# even when it alone exceeds the budget.
+_DEFAULT_DOWNSTREAM_CHAR_BUDGET = 0
 
 # Native tools remain off by default for compatibility with endpoints/models
 # that do not support function calling. Individual endpoints may opt in with
@@ -437,6 +425,8 @@ class ExternalCortexEngine(AIPluginBase):
           The hardest constraint: the model must emit exactly one well-formed
           ``{"actions":[...]}`` object — no thinking preamble, malformed JSON,
           invented types, or repeated objects. A manual ``grammar`` wins over it.
+        * ``search_grounding`` (bool, Gemini endpoints) — let the model ground its
+          answer with Google Search (the old ``GEMINI_SEARCH_GROUNDING`` setting).
         * ``max_tokens`` (int) — cap on completion length. An explicit value
           always applies; otherwise a safe default is applied only when this is a
           local-model endpoint (``disable_tools`` / ``force_action_grammar``).
@@ -459,6 +449,11 @@ class ExternalCortexEngine(AIPluginBase):
                 kwargs["enable_thinking"] = not bool(extra.get("disable_thinking"))
             else:
                 kwargs["enable_thinking"] = False
+
+        if self._endpoint.protocol is EndpointProtocol.GEMINI and (
+            extra.get("search_grounding") is True
+        ):
+            kwargs["search_grounding"] = True
 
         # Cap completion length. An explicit value always wins; otherwise apply a
         # safe default ONLY for local-model endpoints (disable_tools /
@@ -578,7 +573,7 @@ class ExternalCortexEngine(AIPluginBase):
         model (``enable_tools_parallel``/``parallel_tool_calls``) sends the
         full scoped set so structurally important actions are never crowded out
         by alphabetical ordering — e.g. ``vessel_connect`` sits at "v" and was
-        silently dropped from Telegram turns, leaving the model unable to
+        silently dropped from chat turns, leaving the model unable to
         honour a "connect to the vessel" request.
         """
         extra = self._endpoint.extra_config or {}
@@ -661,7 +656,7 @@ class ExternalCortexEngine(AIPluginBase):
         (``message_*``, ``send_file_*``, ``audio_*``, ``send_<iface>_message``)
         alongside the current chat's reply action.  Offering the other
         interfaces' delivery actions in a normal chat turn makes a capable
-        parallel-calling model pick e.g. ``send_mate_message`` to "reply",
+        parallel-calling model pick e.g. ``message_discord_bot`` to "reply",
         silently routing the reply to the wrong channel.  Only the current
         interface's delivery action is kept (``message_<interface>``,
         ``send_file_<interface>``, ``audio_<interface>``,
@@ -1349,6 +1344,15 @@ class ExternalCortexEngine(AIPluginBase):
             prompt_extra_kwargs = self._tool_api_kwargs(messages)
             msg_list = self._build_messages(messages)
             msg_list = self._clamp_messages_to_char_budget(msg_list)
+        msg_list = self._shield_json_object_content(msg_list)
+
+        # The turn's card keeps the whole prompt, as it goes out to the model.
+        try:
+            from core import turn_cards
+
+            turn_cards.note_prompt(msg_list, engine=self._endpoint.name)
+        except Exception:  # noqa: BLE001 - recording must never touch the call
+            pass
 
         self._bind_langfuse_turn_context(messages)
 
@@ -1543,6 +1547,14 @@ class ExternalCortexEngine(AIPluginBase):
                 log_warning(
                     f"[cortex_bridge:{self._endpoint.name}] generate_response failed: {exc}"
                 )
+                try:
+                    from core import turn_cards
+
+                    turn_cards.note_failure(
+                        "llm", f"{type(exc).__name__}: {exc}", self._endpoint.name
+                    )
+                except Exception:  # noqa: BLE001 - a card never touches the call
+                    pass
                 raise
 
     def _downstream_char_budget(self) -> int:
@@ -1609,6 +1621,32 @@ class ExternalCortexEngine(AIPluginBase):
                     out.append(part)
             return out
         return content
+
+    @staticmethod
+    def _shield_json_object_content(
+        messages: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Keep a JSON-object message from being swallowed by the endpoint.
+
+        Zen LLM Engine parses a string ``content`` that is a JSON object and keeps
+        only its ``content``/``text``/``parts`` keys, so a user turn such as the
+        debrief's ``json.dumps({...})`` reached Gemini as an empty message and the
+        model answered that no data was provided. A one-line label makes the body
+        plain text for every endpoint. Detection is structural (does it parse as
+        a JSON object or array), never by wording.
+        """
+        out: list[dict[str, Any]] = []
+        for message in messages:
+            content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, str) and content.lstrip()[:1] in ("{", "["):
+                try:
+                    parsed = json.loads(content)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, (dict, list)):
+                    message = {**message, "content": "INPUT (JSON):\n" + content}
+            out.append(message)
+        return out
 
     def _clamp_messages_to_char_budget(
         self, messages: list[dict[str, Any]]

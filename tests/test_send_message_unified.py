@@ -271,3 +271,105 @@ class TestDispatchSendMessage:
         assert "media" not in sent["payload"]
         drop_features = {d["feature"] for d in result.get("capability_drops", [])}
         assert "media" in drop_features
+
+
+class TestMediaTypes:
+    """An interface that takes only some kinds of file: the others are left out and the model
+    is told which kinds the chat takes."""
+
+    @pytest.fixture(autouse=True)
+    def declared(self):
+        from core import interface_traits as it
+
+        it.clear_declared_traits()
+        it.register_traits(
+            "docs_only", it.InterfaceTraits(media_extensions=("pdf", "txt"))
+        )
+        yield
+        it.clear_declared_traits()
+
+    class Iface:
+        def __init__(self) -> None:
+            self.sent: list = []
+
+        def send_message(self, payload, original_message=None):
+            self.sent.append(payload)
+            return True
+
+        def send_file(self, payload):
+            return True
+
+        def send_voice(self, payload):
+            return True
+
+    def test_only_the_files_the_chat_does_not_take_are_dropped(self) -> None:
+        from core.message_registry import split_media
+
+        kept, rejected = split_media(
+            {"media": ["/a/x.PDF", "/a/y.xyz", "/a/z.xyz", "/a/n"]}, "docs_only"
+        )
+        assert kept == ["/a/x.PDF"] and rejected == ["xyz", ""]
+
+    def test_an_interface_that_declares_nothing_takes_everything(self) -> None:
+        from core.message_registry import split_media
+
+        assert split_media({"media": ["/a/y.xyz"]}, "anything") == (["/a/y.xyz"], [])
+
+    def test_a_spoken_message_is_not_held_to_the_extensions(self) -> None:
+        from core.message_registry import split_media
+
+        payload = {"media": ["/a/clip.ogg"], "send_as_voice": True}
+        assert split_media(payload, "docs_only") == (["/a/clip.ogg"], [])
+
+    def test_the_reason_names_the_extension_and_what_the_chat_takes(self) -> None:
+        drops = resolve_capability_drops(
+            self.Iface(), {"media": ["/a/x.pdf", "/a/y.xyz"]}, "docs_only"
+        )
+        assert [d["feature"] for d in drops] == ["media_type"]
+        assert drops[0]["reason"] == (
+            "a .xyz file was not sent: this chat only takes pdf, txt"
+        )
+
+    @pytest.mark.asyncio
+    async def test_the_rest_of_the_message_is_delivered(self, monkeypatch) -> None:
+        import core.core_initializer as ci
+
+        iface = self.Iface()
+        monkeypatch.setitem(ci.INTERFACE_REGISTRY, "docs_only", iface)
+        result = await ap._dispatch_send_message(
+            {
+                "type": "send_message",
+                "payload": {
+                    "text": "here",
+                    "interface_path": "docs_only/1",
+                    "media": ["/a/x.pdf", "/a/y.xyz"],
+                },
+            },
+            context={},
+            bot=None,
+            original_message=None,
+        )
+        assert result["ok"] is True
+        assert iface.sent[0]["media"] == ["/a/x.pdf"]
+        assert [d["feature"] for d in result["capability_drops"]] == ["media_type"]
+
+    @pytest.mark.asyncio
+    async def test_a_message_that_was_only_a_refused_file_is_not_an_error(
+        self, monkeypatch
+    ) -> None:
+        import core.core_initializer as ci
+
+        iface = self.Iface()
+        monkeypatch.setitem(ci.INTERFACE_REGISTRY, "docs_only", iface)
+        result = await ap._dispatch_send_message(
+            {
+                "type": "send_message",
+                "payload": {"interface_path": "docs_only/1", "media": ["/a/y.xyz"]},
+            },
+            context={},
+            bot=None,
+            original_message=None,
+        )
+        assert iface.sent == []  # nothing to deliver
+        assert result["ok"] is True and result["delivered"] is False
+        assert result["capability_drops"][0]["feature"] == "media_type"

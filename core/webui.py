@@ -12,6 +12,7 @@ integral and inseparable part of the SyntH system.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
 import re
@@ -23,6 +24,7 @@ import base64
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
+from collections.abc import Callable
 from typing import Deque, Dict, Optional, List, Any
 from urllib.parse import quote, unquote, urlparse
 
@@ -54,6 +56,7 @@ from core import app_paths as _app_paths
 # environment change made before the server is constructed still applies.
 _default_bind_host = _app_paths.default_bind_host
 _in_container = _app_paths.in_container
+from core.authorship import authors_of
 from core.logging_utils import _LOG_FILE, log_debug, log_error, log_info, log_warning
 from core.config_manager import config_registry
 from core.variables_engine import register_exposed_var
@@ -69,6 +72,7 @@ from core.animation_handler import (
     set_karada_state_server,
 )
 from core.karada_ws_transport import WebSocketTransport
+from core.vrm_front import VrmFrontStaticFiles
 from core import webui_auth
 from core.webui_auth import WebUIAuthMiddleware
 from core import animation_uploads
@@ -98,6 +102,13 @@ register_exposed_var(
     advanced=True,
 )
 LOG_PREFIX = "[synth_webui]"
+
+#: The vision prompt a fresh install starts with, and what the Engines tab's Reset restores.
+IRIS_FACTORY_PROMPT = (
+    "IMPORTANT: Respond in plain conversational text only. "
+    "Do NOT use JSON, XML or any structured format. "
+    "Simply describe what you see in the image."
+)
 
 #: Hosts that count as "this machine". The first-run setup page is only ever
 #: offered to a local browser: redirecting a remote one would be confusing, and a
@@ -625,7 +636,7 @@ class SynthWebUIInterface:
             try:
                 self.app.mount(
                     "/skins",
-                    StaticFiles(directory=str(skins_dir)),
+                    VrmFrontStaticFiles(directory=str(skins_dir)),
                     name="synth-webui-skins",
                 )
                 log_info(f"{LOG_PREFIX} Mounted /skins to {skins_dir}")
@@ -651,7 +662,7 @@ class SynthWebUIInterface:
             try:
                 self.app.mount(
                     "/avatars",
-                    StaticFiles(directory=str(self.vrm_dir)),
+                    VrmFrontStaticFiles(directory=str(self.vrm_dir)),
                     name="synth-webui-avatars",
                 )
                 log_info(f"{LOG_PREFIX} Mounted /avatars to {self.vrm_dir}")
@@ -662,26 +673,9 @@ class SynthWebUIInterface:
                 f"{LOG_PREFIX} VRM directory does not exist, /avatars endpoint NOT mounted"
             )
 
-        # Mount the SyntH Stage frontend (frontend/dist) at /stage when built.
-        # The Stage app is an optional standalone Vue client (see frontend/README.md);
-        # the backend runs fine without it, so this mount is best-effort.
-        stage_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
-        self._stage_mounted = False
-        if stage_dist.exists():
-            try:
-                self.app.mount(
-                    "/stage",
-                    StaticFiles(directory=str(stage_dist), html=True),
-                    name="synth-stage",
-                )
-                self._stage_mounted = True
-                log_info(f"{LOG_PREFIX} Mounted /stage to {stage_dist}")
-            except Exception as exc:
-                log_warning(f"{LOG_PREFIX} Failed to mount /stage: {exc}")
-        else:
-            log_info(
-                f"{LOG_PREFIX} Stage frontend not built, /stage NOT mounted ({stage_dist})"
-            )
+        # SyntH Stage is an extension (scarlet-raine/synth_stage; its client's sources were this
+        # repository's frontend/ until commit 07c33bd3, see docs/synth_stage_frontend.rst) that serves its own files at
+        # /stage/ through the extension web provision (core/extensions/webui_web.py).
 
         # Optional CORS for cross-origin Stage clients (e.g. Capacitor apps).
         # Gated on SYNTH_WEBUI_CORS_ORIGINS (comma-separated origins); default
@@ -812,6 +806,9 @@ class SynthWebUIInterface:
         # Plugin section tabs: keyed by section name, each entry is a list of
         # {"tab_id": str, "button_html": str, "panel_html": str} dicts.
         self._plugin_section_tabs: dict[str, list[dict[str, str]]] = {}
+        #: Callables ``section -> tabs`` asked every time a section template is served,
+        #: for tabs that come and go at runtime (extension windows).
+        self._section_tab_providers: list[Callable[[str], list[dict[str, str]]]] = []
 
         if self.autostart:
             log_info(
@@ -867,21 +864,6 @@ class SynthWebUIInterface:
             self.audio_upload_endpoint
         )
         self.app.post("/api/chat/attachments")(self.chat_attachment_upload_endpoint)
-        # helper endpoint for Vosk language selection (legacy compat, delegates to MODEL_MANAGER)
-        self.app.post("/api/auris/vosk/download")(self.vosk_model_download)
-        # Model management endpoints (SSOT: MODEL_MANAGER)
-        self.app.get("/api/models")(self.list_models)
-        self.app.get("/api/models/{model_id}")(self.get_model_detail)
-        self.app.post("/api/models/{model_id}/download")(self.start_model_download)
-        self.app.get("/api/models/{model_id}/progress")(self.get_model_progress)
-        self.app.delete("/api/models/{model_id}")(self.delete_model)
-        self.app.get("/api/models/{model_id}/sample/{voice}")(self.model_sample_voice)
-        self.app.get("/api/models/{model_id}/voice/{voice}/exists")(
-            self.model_voice_sample_exists
-        )
-        self.app.post("/api/models/{model_id}/voice/{voice}/generate")(
-            self.model_generate_voice_sample
-        )
         self.app.websocket("/api/audio/stream")(self.audio_stream_ws_endpoint)
 
         # Centralised call service: register the WebUI as a call provider and
@@ -921,11 +903,7 @@ class SynthWebUIInterface:
         self.app.delete("/api/skins/{skin_name}")(self.delete_skin)
         self.app.get("/api/components")(self.components_summary)
         self.app.post("/api/components/reload")(self.reload_component)
-        self.app.post("/api/components/dev/toggle")(self.toggle_dev_components)
         self.app.get("/api/plugins/{name}/icon")(self.plugin_icon)
-        # Minecraft Vessel skin: served as a real image/png (inline, .png path)
-        # so server-side skin providers (SkinRestorer / SkinsRestorer) accept it.
-        self.app.get("/api/plugins/minecraft_vessel/skin.png")(self.minecraft_skin_png)
         self.app.post("/api/components/toggle")(self.toggle_plugin)
         self.app.post("/api/system/restart")(self.restart_system)
         self.app.get("/api/config")(self.config_summary)
@@ -941,8 +919,6 @@ class SynthWebUIInterface:
         self.app.post("/api/config")(self.update_config_entry)
         # Cortex-aware endpoints
         self.app.post("/api/components/cortex")(self.set_cortex_engine)
-        # Login control for Zen-based engines
-        self.app.post("/api/components/cortex/login")(self.cortex_login)
         # Model selection for cortex engines
         self.app.post("/api/components/cortex/model")(self.set_cortex_model)
         # Model selection for external Vox / Auris engines (persist the chosen
@@ -970,7 +946,6 @@ class SynthWebUIInterface:
         self.app.get("/api/chat/session_meta")(self.get_session_meta)
         # History API endpoints (unified diary, grillo, chat history)
         self.app.get("/api/history/diary")(self.history_diary)
-        self.app.get("/api/history/grillo")(self.history_grillo)
         self.app.get("/api/history/calendar")(self.history_calendar)
         self.app.post("/api/history/calendar")(self.create_calendar_event)
         self.app.put("/api/history/calendar/{event_id}")(self.update_calendar_event)
@@ -987,6 +962,9 @@ class SynthWebUIInterface:
         self.app.get("/api/history/growth")(self.history_growth)
         self.app.get("/api/history/vessel")(self.history_vessel)
         self.app.get("/api/history/queue")(self.history_queue)
+        self.app.get("/api/turns/live")(self.turns_live)
+        self.app.get("/api/turns")(self.turns_list)
+        self.app.get("/api/turns/{card_id}")(self.turn_detail)
         self.app.get("/api/history/vessel/goals")(self.history_vessel_goals)
         self.app.delete("/api/history/vessel/goals/{world}/{goal_id}")(
             self.delete_vessel_goal
@@ -1007,7 +985,6 @@ class SynthWebUIInterface:
         self.app.post("/api/growth/revert")(self.revert_growth_state)
         # Per-item delete for History sub-tabs
         self.app.delete("/api/history/diary/{entry_id}")(self.delete_diary_day)
-        self.app.delete("/api/history/grillo/{entry_id}")(self.delete_grillo_entry)
         self.app.delete("/api/history/dreams/{entry_id}")(self.delete_grillo_entry)
         self.app.delete("/api/history/growth/{entry_id}")(self.delete_growth_state)
         self.app.delete("/api/history/vessel/{entry_id}")(self.delete_vessel_entry)
@@ -1018,8 +995,6 @@ class SynthWebUIInterface:
         self.app.get("/api/stats")(self.stats_overview)
         self.app.get("/api/dead-targets")(self.list_dead_targets)
         self.app.delete("/api/dead-targets/{target_id}")(self.delete_dead_target)
-        self.app.get("/api/reason-trail")(self.list_reason_trail)
-        self.app.delete("/api/reason-trail/{reason_id}")(self.delete_reason_trail)
         # Manual SOUL memory maintenance: the re-distil pass behind the button in
         # Settings. GET reports progress and how much is still unstamped, POST
         # starts the pass in the background.
@@ -1066,6 +1041,7 @@ class SynthWebUIInterface:
         self.app.get("/api/agent/tasks/{task_id}")(self.get_agent_task)
         self.app.post("/api/agent/run")(self.run_agent_turn)
         self.app.get("/api/agent/tools")(self.list_agent_tools)
+        self.app.post("/api/agent/tasks/clear-failed")(self.clear_failed_agent_tasks)
         self.app.delete("/api/agent/tasks/{task_id}")(self.delete_agent_task)
         self.app.patch("/api/agent/tasks/{task_id}")(self.rename_agent_task)
         self.app.post("/api/agent/tasks/{task_id}/message")(
@@ -1122,7 +1098,6 @@ class SynthWebUIInterface:
         # Emotion state endpoint (separate from animation_state) — returns current emotion intensities
         self.app.get("/api/emotion_state")(self.get_emotion_state_endpoint)
         self.app.get("/api/locations")(self.get_suggested_locations)
-        self.app.get("/api/weather/current")(self.get_current_weather_endpoint)
 
         # External endpoints (custom AI service connections)
         self.app.get("/api/external-endpoints")(self.list_external_endpoints)
@@ -1273,6 +1248,21 @@ class SynthWebUIInterface:
             log_file=WEBUI_LOG,
         )
 
+    @staticmethod
+    def _stage_available() -> bool:
+        """Whether a running extension serves ``/stage/`` (the Stage client)."""
+        try:
+            from core.extensions import web
+            from core.extensions.runtime import get_extension_runtime
+
+            runtime = get_extension_runtime()
+            return (
+                runtime is not None
+                and web.alias_owner(runtime.gateway, "stage") is not None
+            )
+        except Exception:  # noqa: BLE001 - a link in the settings, never an error
+            return False
+
     def register_plugin_router(self, router: Any, name: str = "") -> None:
         """Mount a FastAPI ``APIRouter`` a plugin owns (an HTTP or WebSocket endpoint).
 
@@ -1282,10 +1272,23 @@ class SynthWebUIInterface:
         ``webui_auth.websocket_authorized``).
         """
         self.app.include_router(router)
+        # The extension web router ends with catch-all routes (``/{alias}/{path}``) that
+        # must lose to every other route. A router mounted after it would sit behind them
+        # and answer 404 for its own paths (the Store did), so they are kept last.
+        routes = self.app.router.routes
+        catch_all = [r for r in routes if getattr(r, "path", "").startswith("/{alias}")]
+        if catch_all:
+            routes[:] = [r for r in routes if r not in catch_all] + catch_all
         log_info(
             f"{LOG_PREFIX} Plugin router mounted: {name or router}",
             log_file=WEBUI_LOG,
         )
+
+    def register_section_tab_provider(
+        self, provider: Callable[[str], list[dict[str, str]]]
+    ) -> None:
+        """Add a source of sub-tabs that is asked on every render of a section."""
+        self._section_tab_providers.append(provider)
 
     def register_plugin_section_tab(
         self,
@@ -1365,6 +1368,7 @@ class SynthWebUIInterface:
                                 # sub-agent, the task that spawned it.
                                 "source": source,
                                 "parent_task_id": parent_task_id,
+                                **self._agent_task_liveness(r[0], r[2]),
                             }
                         )
                     return JSONResponse({"tasks": tasks})
@@ -1378,6 +1382,40 @@ class SynthWebUIInterface:
             log_error(f"{LOG_PREFIX} list_agent_tasks failed: {error_msg}")
             raise HTTPException(status_code=500, detail=error_msg)
 
+    @staticmethod
+    def _agent_task_liveness(task_id: int, status: Any) -> dict[str, Any]:
+        """What the loop of a task is doing now, for the Agent panel.
+
+        Only a ``running`` task has an activity. A ``running`` row whose loop is gone
+        (restart, crash, a loop that never finalised the row) has no live entry and is
+        reported as ``stalled`` instead of as work in progress.
+        """
+        if str(status or "").lower() != "running":
+            return {"activity": None, "stalled": False}
+        try:
+            from core.agent_activity import get_activity
+
+            activity = get_activity(int(task_id))
+        except Exception:
+            activity = None
+        return {"activity": activity, "stalled": activity is None}
+
+    async def clear_failed_agent_tasks(self):
+        """Delete every task whose status is ``failed``; running and parked tasks stay."""
+        try:
+            from core.db import get_conn_ctx
+
+            async with get_conn_ctx() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("DELETE FROM agent_tasks WHERE status='failed'")
+                    deleted = int(cur.rowcount or 0)
+                    await conn.commit()
+            return JSONResponse({"status": "cleared", "deleted": deleted})
+        except Exception as e:
+            error_msg = str(e)
+            log_error(f"{LOG_PREFIX} clear_failed_agent_tasks failed: {error_msg}")
+            raise HTTPException(status_code=500, detail=error_msg)
+
     async def get_agent_task(self, task_id: int):
         try:
             from core.db import get_conn_ctx
@@ -1385,7 +1423,8 @@ class SynthWebUIInterface:
             async with get_conn_ctx() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute(
-                        "SELECT id, engine, status, input, iterations_meta, output, trainer_id, metadata, created_at, updated_at FROM agent_tasks WHERE id=%s",
+                        "SELECT id, engine, status, input, iterations_meta, output, trainer_id, metadata, created_at, updated_at, "
+                        "EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - updated_at)) FROM agent_tasks WHERE id=%s",
                         (int(task_id),),
                     )
                     row = await cur.fetchone()
@@ -1393,6 +1432,12 @@ class SynthWebUIInterface:
                         raise HTTPException(status_code=404, detail="task not found")
                     return JSONResponse(
                         {
+                            **self._agent_task_liveness(row[0], row[2]),
+                            "idle_seconds": (
+                                round(float(row[10]), 1)
+                                if row[10] is not None
+                                else None
+                            ),
                             "id": row[0],
                             "engine": row[1],
                             "status": row[2],
@@ -2355,9 +2400,7 @@ class SynthWebUIInterface:
                 else "false",
                 # Whether the SyntH Stage frontend (/stage) is mounted. Used by
                 # the settings section to show/hide the "Open SyntH Stage" link.
-                "%%STAGE_AVAILABLE%%": "true"
-                if getattr(self, "_stage_mounted", False)
-                else "false",
+                "%%STAGE_AVAILABLE%%": "true" if self._stage_available() else "false",
             }
 
             # Vox (TTS) flag exposed to the WebUI client is derived from
@@ -2753,66 +2796,15 @@ class SynthWebUIInterface:
         # Trigger facial expression timeline when tags are present
         if em_events:
             try:
-                from plugins.facial_expression_plugin import FacialExpressionPlugin
                 from core.animation_handler import get_karada_state_server
-                from core.core_initializer import PLUGIN_REGISTRY
 
-                kss = get_karada_state_server()
-                has_clients = kss.has_connected_clients() if kss else False
-                log_debug(
-                    f"{LOG_PREFIX} expression dispatch: kss={kss is not None}, "
-                    f"has_clients={has_clients}, em_events={len(em_events)}"
+                scheduled = get_karada_state_server().schedule_expressions(
+                    em_events, len(clean_text)
                 )
-                if has_clients:
-                    expr_plugin: Optional[FacialExpressionPlugin] = None
-                    if isinstance(PLUGIN_REGISTRY, dict):
-                        for p in PLUGIN_REGISTRY.values():
-                            if isinstance(p, FacialExpressionPlugin):
-                                expr_plugin = p
-                                break
-                    log_debug(
-                        f"{LOG_PREFIX} expression dispatch: expr_plugin={'found' if expr_plugin else 'NOT FOUND'}"
-                    )
-                    if expr_plugin:
-                        from core.persona_manager import get_persona_manager
-
-                        persona_json: Optional[Dict[str, Any]] = None
-                        pm = get_persona_manager()
-                        if pm and getattr(pm, "_current_persona", None):
-                            try:
-                                persona_json = pm._load_persona_json(
-                                    pm._current_persona.name
-                                )
-                            except Exception:
-                                persona_json = None
-                        chars_per_sec = (
-                            persona_json.get("facial_expression_chars_per_sec", 12)
-                            if persona_json
-                            else 12
-                        )
-                        expr_section = (
-                            persona_json.get("facial_expressions", {})
-                            if persona_json
-                            else {}
-                        )
-                        log_debug(
-                            f"{LOG_PREFIX} expression dispatch: scheduling timeline, "
-                            f"events={len(em_events)}, "
-                            f"cps={chars_per_sec}, expr_keys={list(expr_section.keys())}"
-                        )
-                        asyncio.create_task(
-                            expr_plugin._play_expression_timeline(
-                                em_events,
-                                len(clean_text),
-                                "",
-                                chars_per_sec,
-                                expr_section=expr_section,
-                            )
-                        )
-                else:
-                    log_debug(
-                        f"{LOG_PREFIX} expression dispatch: SKIPPED (no connected clients)"
-                    )
+                log_debug(
+                    f"{LOG_PREFIX} expression dispatch: events={len(em_events)}, "
+                    f"scheduled={scheduled}"
+                )
             except Exception as exc:
                 log_debug(
                     f"{LOG_PREFIX} debug_inject_message expression timeline error: {exc}"
@@ -3082,7 +3074,7 @@ class SynthWebUIInterface:
 
         - ``text`` (str): the faked message body. Default "This is a test message".
         - ``interface_name`` (str): which interface delivered it. Default
-          "openai_compat" (the Ollama-compatible API surface).
+          "openai_compat" (the OpenAI-compatible API surface).
         - ``interface_path`` (str): the chat the message "arrived in". Default
           "openai_compat/test".
         - ``chat_id`` (str/int): the chat id. Default "test".
@@ -3145,7 +3137,7 @@ class SynthWebUIInterface:
             thread_id=thread_id,
             message_thread_id=thread_id,
         )
-        # chat attribute is read by some paths (e.g. telegram_chat_kind)
+        # chat attribute is read by some paths (e.g. chat-kind detection)
         fake_message.chat = SimpleNamespace(id=chat_id, type="group")
 
         try:
@@ -3426,7 +3418,6 @@ class SynthWebUIInterface:
                 "diary",
                 "history",
                 "config",
-                "dashboard",
                 "plugins",
                 "settings",
                 "about",
@@ -3465,18 +3456,28 @@ class SynthWebUIInterface:
                 template = template.replace(key, str(value))
 
             # Inject plugin-registered sub-tabs for this section
-            section_tabs = self._plugin_section_tabs.get(section, [])
+            section_tabs = list(self._plugin_section_tabs.get(section, []))
+            for provider in self._section_tab_providers:
+                try:
+                    section_tabs.extend(provider(section))
+                except Exception as exc:  # noqa: BLE001 - a bad provider loses its tabs only
+                    log_warning(f"{LOG_PREFIX} Section tab provider failed: {exc}")
             for tab in section_tabs:
-                # Append button inside <nav class="sub-nav">
+                # Append button inside the section's sub-navigation
                 template = template.replace(
                     "</nav>", tab["button_html"] + "\n</nav>", 1
                 )
-                # Append panel inside .sub-tabs-container (anchored by closing comment)
-                template = template.replace(
+                # Append panel inside the container of the section's panels (anchored
+                # by its closing comment)
+                for anchor in (
                     "</div><!-- .sub-tabs-container -->",
-                    tab["panel_html"] + "\n      </div><!-- .sub-tabs-container -->",
-                    1,
-                )
+                    "</div><!-- .logs-subpanels -->",
+                ):
+                    if anchor in template:
+                        template = template.replace(
+                            anchor, tab["panel_html"] + "\n      " + anchor, 1
+                        )
+                        break
 
             return HTMLResponse(content=template)
 
@@ -3500,7 +3501,6 @@ class SynthWebUIInterface:
                 "diary",
                 "history",
                 "config",
-                "dashboard",
                 "components",
                 "settings",
                 "about",
@@ -3706,11 +3706,12 @@ class SynthWebUIInterface:
                 full_state = await self.animation_handler.get_full_state()
 
                 # 1) VRM model
-                vrm = full_state.get("vrm_model", {})
+                vrm = full_state.get("avatar_model", {})
                 if vrm.get("url"):
                     await websocket.send_json(
                         {
-                            "type": "vrm_model",
+                            "type": "avatar_model",
+                            "format": vrm.get("format"),
                             "name": vrm.get("name"),
                             "url": vrm.get("url"),
                             "hash": vrm.get("hash"),
@@ -3722,7 +3723,7 @@ class SynthWebUIInterface:
                 if anim.get("descriptor"):
                     await websocket.send_json(
                         {
-                            "type": "vrm_animation_v2",
+                            "type": "avatar_animation",
                             "state": anim.get("state", "idle"),
                             "descriptor": anim.get("descriptor"),
                             "started_at": anim.get("started_at"),
@@ -3743,7 +3744,7 @@ class SynthWebUIInterface:
                     )
                     await websocket.send_json(
                         {
-                            "type": "vrm_face",
+                            "type": "avatar_face",
                             "values": resolve(face) if callable(resolve) else face,
                         }
                     )
@@ -4206,7 +4207,7 @@ class SynthWebUIInterface:
 
         api_key = decrypt_api_key(endpoint.api_key_enc or "")
         adapter = get_adapter_for_endpoint(endpoint, api_key)
-        parse = getattr(type(adapter), "parse_model_id_from_url", None)
+        parse = getattr(adapter, "parse_model_id_from_url", None)
         fetch_detail = getattr(adapter, "fetch_model_detail", None)
         if parse is None or not callable(fetch_detail):
             raise HTTPException(
@@ -4215,6 +4216,8 @@ class SynthWebUIInterface:
             )
 
         model_id = parse(url)
+        if inspect.isawaitable(model_id):  # an adapter in an extension answers over RPC
+            model_id = await model_id
         if not model_id:
             raise HTTPException(status_code=400, detail="Could not parse a voice id")
 
@@ -4282,258 +4285,6 @@ class SynthWebUIInterface:
         extra["manual_voices"] = new_manual
         await registry.update_endpoint(endpoint.id, extra_config=extra)
         return JSONResponse({"success": True, "removed": ref_id})
-
-    # ------------------------------------------------------------------
-    # Model management endpoints  (SSOT: core.model_manager.MODEL_MANAGER)
-    # ------------------------------------------------------------------
-
-    async def vosk_model_download(self, language: str = Form(...)):
-        """POST /api/auris/vosk/download  — legacy compat shim.
-
-        Looks up the Vosk model_id for *language* and delegates to
-        ``MODEL_MANAGER.download()``.  Also updates ``VOSK_LANGUAGE`` so the
-        engine picks up the new model on next load.
-        """
-        try:
-            from core.config_manager import config_registry
-            from core.model_manager import MODEL_MANAGER
-
-            # lang → model_id mapping (mirrors vosk_engine._LANG_TO_MODEL_ID)
-            _LANG_MAP: dict[str, str] = {
-                "en": "vosk-en-us",
-                "en-us": "vosk-en-us",
-                "en-gb": "vosk-en-us",
-                "it": "vosk-it-it",
-                "it-it": "vosk-it-it",
-                "fr": "vosk-fr-fr",
-                "fr-fr": "vosk-fr-fr",
-                "es": "vosk-es-es",
-                "es-es": "vosk-es-es",
-                "de": "vosk-de-de",
-                "de-de": "vosk-de-de",
-                "pt": "vosk-pt-pt",
-                "pt-pt": "vosk-pt-pt",
-                "zh": "vosk-zh-cn",
-                "zh-cn": "vosk-zh-cn",
-                "ja": "vosk-ja-jp",
-                "ja-jp": "vosk-ja-jp",
-                "ko": "vosk-ko-kr",
-                "ko-kr": "vosk-ko-kr",
-            }
-            model_id = _LANG_MAP.get(language.lower(), f"vosk-{language.lower()}")
-            config_registry.set_value("VOSK_LANGUAGE", language)
-            # Fire-and-forget in background so the endpoint always returns immediately;
-            # clients can poll /api/models/{id}/progress to track completion.
-            import asyncio as _asyncio
-
-            _asyncio.create_task(MODEL_MANAGER.download(model_id))
-            log_info(f"{LOG_PREFIX} vosk_model_download: started {model_id}")
-            return JSONResponse(
-                {"success": True, "language": language, "model_id": model_id}
-            )
-        except Exception as exc:
-            log_error(f"{LOG_PREFIX} vosk_model_download error: {exc}")
-            return JSONResponse({"error": str(exc)}, status_code=500)
-
-    async def list_models(self, request: Request) -> JSONResponse:
-        """GET /api/models[?plugin_id=<id>]  — return all registered models with status."""
-        from core.model_manager import MODEL_MANAGER
-
-        plugin_filter = request.query_params.get("plugin_id")
-        catalog = MODEL_MANAGER.catalog()
-        if plugin_filter:
-            catalog = [m for m in catalog if m["plugin_id"] == plugin_filter]
-        return JSONResponse({"models": catalog})
-
-    async def get_model_detail(self, model_id: str) -> JSONResponse:
-        """GET /api/models/{model_id}  — return single model info with sample list."""
-        from core.model_manager import MODEL_MANAGER
-
-        spec = MODEL_MANAGER.get_spec(model_id)
-        if not spec:
-            raise HTTPException(
-                status_code=404, detail=f"Model '{model_id}' not registered"
-            )
-        catalog_entry = next(
-            (m for m in MODEL_MANAGER.catalog() if m["model_id"] == model_id), None
-        )
-        if not catalog_entry:
-            raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found")
-        catalog_entry["samples"] = MODEL_MANAGER.list_samples(model_id)
-        return JSONResponse(catalog_entry)
-
-    async def start_model_download(self, model_id: str) -> JSONResponse:
-        """POST /api/models/{model_id}/download  — start async download of a model."""
-        from core.model_manager import MODEL_MANAGER
-
-        spec = MODEL_MANAGER.get_spec(model_id)
-        if not spec:
-            raise HTTPException(
-                status_code=404, detail=f"Model '{model_id}' not registered"
-            )
-        if MODEL_MANAGER.is_downloaded(model_id):
-            return JSONResponse({"status": "already_downloaded", "model_id": model_id})
-        if MODEL_MANAGER.download_progress(model_id) is not None:
-            return JSONResponse({"status": "in_progress", "model_id": model_id})
-        # Fire-and-forget in background
-        import asyncio as _asyncio
-
-        _asyncio.create_task(MODEL_MANAGER.download(model_id))
-        log_info(f"{LOG_PREFIX} Model download started: {model_id}")
-        return JSONResponse({"status": "started", "model_id": model_id})
-
-    async def get_model_progress(self, model_id: str) -> JSONResponse:
-        """GET /api/models/{model_id}/progress  — poll download progress (0-1) or status."""
-        from core.model_manager import MODEL_MANAGER
-
-        progress = MODEL_MANAGER.download_progress(model_id)
-        downloaded = MODEL_MANAGER.is_downloaded(model_id)
-        return JSONResponse(
-            {
-                "model_id": model_id,
-                "downloaded": downloaded,
-                "in_progress": progress is not None,
-                "progress": progress,
-            }
-        )
-
-    async def delete_model(self, model_id: str) -> JSONResponse:
-        """DELETE /api/models/{model_id}  — remove a downloaded model from disk."""
-        from core.model_manager import MODEL_MANAGER
-
-        spec = MODEL_MANAGER.get_spec(model_id)
-        if not spec:
-            raise HTTPException(
-                status_code=404, detail=f"Model '{model_id}' not registered"
-            )
-        if not MODEL_MANAGER.is_downloaded(model_id):
-            raise HTTPException(
-                status_code=404, detail=f"Model '{model_id}' is not downloaded"
-            )
-        ok = MODEL_MANAGER.delete(model_id)
-        if ok:
-            return JSONResponse({"deleted": True, "model_id": model_id})
-        return JSONResponse(
-            {"deleted": False, "error": "Delete failed"}, status_code=500
-        )
-
-    async def model_sample_voice(
-        self, model_id: str, voice: str, request: Request
-    ) -> Response:
-        """GET /api/models/{model_id}/sample/{voice}?lang=en  — stream a sample MP3.
-
-        Returns 404 if the sample does not exist for the requested language so
-        the client can show a "Generate" button instead of a play button.
-        """
-        from core.model_manager import MODEL_MANAGER
-
-        lang = request.query_params.get("lang", "en")
-        # Try pre-generated file first
-        samples = MODEL_MANAGER.list_samples(model_id, lang=lang)
-        sample = next((s for s in samples if s.get("voice") == voice), None)
-        if sample:
-            path = Path(sample["path"])
-            if path.exists():
-                return Response(path.read_bytes(), media_type="audio/mpeg")
-        # No pre-generated file: 404 so the UI knows to show Generate button
-        raise HTTPException(
-            status_code=404,
-            detail=f"Sample for '{model_id}/{voice}' (lang={lang}) not yet generated",
-        )
-
-    async def model_voice_sample_exists(
-        self, model_id: str, voice: str, request: Request
-    ) -> JSONResponse:
-        """GET /api/models/{model_id}/voice/{voice}/exists?lang=en
-
-        Lightweight existence check — returns ``{"exists": true/false, "url": str|null}``.
-        """
-        from core.model_manager import MODEL_MANAGER
-
-        lang = request.query_params.get("lang", "en")
-        exists = MODEL_MANAGER.sample_exists(model_id, voice, lang)
-        url: str | None = None
-        if exists:
-            url = MODEL_MANAGER._sample_url(model_id, voice, lang)
-        return JSONResponse(
-            {
-                "exists": exists,
-                "url": url,
-                "model_id": model_id,
-                "voice": voice,
-                "lang": lang,
-            }
-        )
-
-    async def model_generate_voice_sample(
-        self, model_id: str, voice: str, request: Request
-    ) -> JSONResponse:
-        """POST /api/models/{model_id}/voice/{voice}/generate?lang=en
-
-        Generate a voice sample on-the-go.  Runs synchronously in an executor
-        so the endpoint returns the result (or an error) once generation is
-        complete (usually < 15 s).
-
-        Returns ``{"url": "..."}`` on success or ``{"error": "..."}`` with HTTP 500.
-        """
-        import asyncio as _asyncio
-        from core.model_manager import MODEL_MANAGER
-
-        lang = request.query_params.get("lang", "en")
-
-        spec = MODEL_MANAGER.get_spec(model_id)
-        if not spec:
-            raise HTTPException(
-                status_code=404, detail=f"Model '{model_id}' not registered"
-            )
-        if not MODEL_MANAGER.is_downloaded(model_id):
-            raise HTTPException(
-                status_code=404,
-                detail=f"Model '{model_id}' is not downloaded",
-            )
-        if voice not in spec.voices:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Voice '{voice}' not found in model '{model_id}'",
-            )
-
-        # Resolve gender for this voice (needed by edge-tts gender filter)
-        gender = "N"
-        for vm in spec.voices_meta:
-            if vm.name == voice:
-                gender = vm.gender
-                break
-
-        # Import generator helpers lazily to avoid circular imports
-        from scripts.generate_model_samples import (
-            edge_fallback_sample,
-            vox_engine_sample,
-        )
-
-        def _generate_fn(text: str, v: str | None) -> "bytes | None":
-            return vox_engine_sample(text, v, model_id) or edge_fallback_sample(
-                text, v, lang, gender
-            )
-
-        loop = _asyncio.get_event_loop()
-        try:
-            path = await loop.run_in_executor(
-                None,
-                lambda: MODEL_MANAGER.ensure_sample(
-                    model_id, voice, _generate_fn, lang=lang
-                ),
-            )
-        except Exception as exc:
-            log_error(f"{LOG_PREFIX} model_generate_voice_sample error: {exc}")
-            return JSONResponse({"error": str(exc)}, status_code=500)
-
-        if not path:
-            return JSONResponse({"error": "Sample generation failed"}, status_code=500)
-
-        url = MODEL_MANAGER._sample_url(model_id, voice, lang)
-        return JSONResponse(
-            {"url": url, "model_id": model_id, "voice": voice, "lang": lang}
-        )
 
     async def audio_stream_ws_endpoint(
         self, websocket: WebSocket
@@ -5068,6 +4819,27 @@ class SynthWebUIInterface:
             get_call_manager().mark_turn(message, call_session)
 
         log_debug(f"{LOG_PREFIX} message from {session_id}: {text}")
+
+        # The chat commands (/help, /status, /cortex ...) are the Core's, the same in every
+        # chat: here too, and the person at the WebUI is the operator. A "/" that is not a
+        # command is an ordinary message.
+        if call_session is None and text.lstrip().startswith("/"):
+            from core.command_registry import handle_command_message
+
+            try:
+                reply = await handle_command_message(
+                    text.strip(),
+                    user_id=session_id,
+                    interface_id=INTERFACE_NAME,
+                    interface_context={"bot": self, "wrapped": message},
+                    trusted=True,
+                )
+            except Exception as exc:  # noqa: BLE001 - a broken command must not eat the message
+                log_warning(f"{LOG_PREFIX} command failed: {exc}")
+                reply = None
+            if reply:
+                await self.send_message(session_id, text=reply)
+                return
 
         # NOTE: WebUI history is tracked via `_append_history()` which is wired
         # to the centralized context manager deque in `_ensure_session_history_loaded()`.
@@ -6284,6 +6056,67 @@ class SynthWebUIInterface:
                 pass
         return None
 
+    def _skin_of_active_model(self) -> Optional[str]:
+        """The installed skin whose VRM the active model is a copy of, by content.
+
+        Activating a skin copies its VRM into ``vrm_dir`` under a new name, so after a restart
+        neither the marker nor the name says which skin it was. The file does: same size, same
+        SHA-256. ``None`` when the active model is a custom upload (no skin has that file).
+        """
+        import hashlib
+
+        active = getattr(self, "active_vrm", None)
+        if not isinstance(active, str) or not active:
+            return None
+        active_path = self.vrm_dir / Path(active).name
+        try:
+            size = active_path.stat().st_size
+        except OSError:
+            return None
+        skins_dir = Path(__file__).resolve().parent.parent / "skins"
+        digest: Optional[str] = None
+        for skin_dir in sorted(p for p in skins_dir.iterdir() if p.is_dir()):
+            if skin_dir.name == "temp":
+                continue
+            for vrm_file in skin_dir.rglob("*.vrm"):
+                try:
+                    if vrm_file.stat().st_size != size:
+                        continue
+                    if digest is None:
+                        digest = hashlib.sha256(active_path.read_bytes()).hexdigest()
+                    if hashlib.sha256(vrm_file.read_bytes()).hexdigest() == digest:
+                        return skin_dir.name
+                except OSError:
+                    continue
+        return None
+
+    async def sync_avatar_skin_state(self) -> None:
+        """Make the persona know how its skin looks even if the skin was activated before.
+
+        The skin and its look are kept as state when a skin is activated. A model activated
+        before that state existed (or a restart that lost the name) leaves it empty and the
+        persona then describes whatever its profile says. Fills it from the installed skin the
+        active model is a copy of, without announcing a change. Never raises.
+        """
+        try:
+            from core.system_events import get_avatar_skin_block
+
+            if get_avatar_skin_block():
+                return
+            skin = self._derive_skin_from_active_vrm() or self._skin_of_active_model()
+            if not skin:
+                return
+            skin_dir = Path(__file__).resolve().parent.parent / "skins" / skin
+            if not skin_dir.is_dir():
+                return
+            self._current_skin = skin
+            await self._record_skin_change(skin_dir, skin, announce=False)
+            log_info(
+                f"{LOG_PREFIX} avatar skin state filled from the active model: {skin}"
+            )
+        except Exception as exc:
+            log_debug(f"{LOG_PREFIX} avatar skin state not synced: {exc}")
+
     async def get_current_skin(self):
         """Handler for **GET /api/skins/current_skin**.
 
@@ -6525,7 +6358,6 @@ class SynthWebUIInterface:
             "message_chain": "Message handling and outbound action detection rules.",
             "message_send": "Outbound message delivery tuning.",
             "action_safety": "Action execution safety policy settings.",
-            "weather_plugin": "Weather plugin scheduling and delivery settings.",
             "cortex": "Cortex engine selection for base, trainer, agent, Grillo and Rift Vessel scopes.",
             "soul_plugin": "SOUL memory/emotion orchestration: compile, rollup, curator and prompt-injection toggles.",
         }
@@ -7480,7 +7312,15 @@ class SynthWebUIInterface:
             if outcome.model:
                 try:
                     await reg.record_vision_probes(
-                        ep_id, [(outcome.model, outcome.ok, outcome.elapsed_ms)]
+                        ep_id,
+                        [
+                            (
+                                outcome.model,
+                                outcome.ok,
+                                outcome.elapsed_ms,
+                                outcome.blind,
+                            )
+                        ],
                     )
                 except Exception as exc:
                     log_warning(f"{LOG_PREFIX} could not store the vision probe: {exc}")
@@ -7496,6 +7336,9 @@ class SynthWebUIInterface:
                 payload["slow"] = outcome.slow
             else:
                 payload["error"] = outcome.error
+                payload["blind"] = outcome.blind
+                if outcome.description:
+                    payload["description"] = outcome.description
             return JSONResponse(payload)
         except HTTPException:
             raise
@@ -7530,7 +7373,7 @@ class SynthWebUIInterface:
             adapter = get_adapter_for_endpoint(
                 ep, decrypt_api_key(ep.api_key_enc or "")
             )
-            outcomes: list[tuple[str, bool, int]] = []
+            outcomes: list[tuple[str, bool, int, bool]] = []
             summary: list[dict[str, Any]] = []
             for model in candidates:
                 result = await run_vision_probe(
@@ -7539,9 +7382,14 @@ class SynthWebUIInterface:
                     model,
                     timeout_seconds=VISION_BULK_PROBE_TIMEOUT_SECONDS,
                 )
-                outcomes.append((model, result.ok, result.elapsed_ms))
+                outcomes.append((model, result.ok, result.elapsed_ms, result.blind))
                 summary.append(
-                    {"model": model, "ok": result.ok, "elapsed_ms": result.elapsed_ms}
+                    {
+                        "model": model,
+                        "ok": result.ok,
+                        "blind": result.blind,
+                        "elapsed_ms": result.elapsed_ms,
+                    }
                 )
             await reg.record_vision_probes(ep_id, outcomes)
             return JSONResponse(
@@ -8568,167 +8416,6 @@ class SynthWebUIInterface:
             log_error(f"{LOG_PREFIX} Failed to revert self-growth state: {exc}")
             return JSONResponse({"success": False, "error": str(exc)}, status_code=500)
 
-    async def history_grillo(self, request: Request):
-        """Return grillo activity log for the History > Grillo sub-tab - optimized."""
-        params = request.query_params
-
-        def _bounded_int(value: Any, default: int, minimum: int, maximum: int) -> int:
-            try:
-                parsed = int(value)
-            except (TypeError, ValueError):
-                return default
-            return max(minimum, min(maximum, parsed))
-
-        page = _bounded_int(params.get("page"), default=1, minimum=1, maximum=1000)
-        per_page = _bounded_int(
-            params.get("per_page"), default=15, minimum=1, maximum=50
-        )  # Ridotto
-        search = params.get("search", "").strip()
-        beat_type_filter = params.get("beat_type", "").strip()
-        sort = params.get("sort", "desc")
-
-        try:
-            from core.db import get_conn_ctx
-
-            offset = (page - 1) * per_page
-            order = "DESC" if sort == "desc" else "ASC"
-
-            # Build WHERE clause
-            where_conditions = []
-            where_params = []
-
-            if search:
-                where_conditions.append(
-                    "beat_type LIKE %s"
-                )  # Removed prompt_text search for speed
-                where_params.append(f"%{search}%")
-
-            if beat_type_filter:
-                where_conditions.append("beat_type = %s")
-                where_params.append(beat_type_filter)
-
-            where_clause = " AND ".join(where_conditions) if where_conditions else "1=1"
-
-            # Fetch entries WITHOUT expensive LEFT JOIN - load diary content on-demand if needed
-            entries = []
-            async with get_conn_ctx() as conn:
-                async with conn.cursor() as cur:
-                    # Include a lightweight join to ai_diary so the UI can show the actual
-                    # reflective text when response_text is missing/empty.
-                    query = f"""
-                        SELECT g.id,
-                               g.beat_type,
-                               g.prompt_text as prompt_text,
-                               g.response_text as response_text,
-                               g.diary_entry_id,
-                               g.executed_at,
-                               d.content as diary_content
-                        FROM grillo_activity_log g
-                        LEFT JOIN ai_diary d ON g.diary_entry_id = d.id
-                        WHERE {where_clause}
-                        ORDER BY g.executed_at {order}
-                        LIMIT %s OFFSET %s
-                    """
-
-                    await cur.execute(query, where_params + [per_page + 1, offset])
-                    rows = await cur.fetchall()
-
-                    has_more = len(rows) > per_page
-                    if has_more:
-                        rows = rows[:per_page]
-
-                    for row in rows:
-                        # Emit explicit UTC timestamps; naive datetimes are assumed local TZ.
-                        executed_at_str = self._dt_to_utc_iso(row[5])
-
-                        entries.append(
-                            {
-                                "id": row[0],
-                                "beat_type": row[1],
-                                "prompt_text": row[2],  # Truncated for speed
-                                "response_text": row[3],  # Truncated LLM response
-                                "diary_entry_id": row[4],
-                                "executed_at": executed_at_str,
-                                "has_diary": row[4]
-                                is not None,  # Flag instead of content
-                                "diary_content": row[6],
-                            }
-                        )
-
-            # Lazy-load list of available beat types (for populating the UI selector)
-            beat_types = []
-            if page == 1 and not beat_type_filter:
-                async with get_conn_ctx() as conn:
-                    async with conn.cursor() as cur:
-                        # Fetch a large set of distinct beat types for the UI filter
-                        await cur.execute(
-                            "SELECT DISTINCT beat_type FROM grillo_activity_log ORDER BY beat_type LIMIT 1000"
-                        )
-                        rows_bt = await cur.fetchall()
-                        # Normalize by trimming whitespace and ignore NULLs
-                        beat_types = [
-                            row[0].strip()
-                            for row in rows_bt
-                            if row[0] and str(row[0]).strip()
-                        ]
-
-            # Estimate total
-            total_count = offset + len(rows) + (per_page if has_more else 0)
-            total_pages = (total_count + per_page - 1) // per_page
-
-            # Attach per-action execs to entries
-            try:
-                from core.core_initializer import PLUGIN_REGISTRY
-
-                grillo_plugin = None
-                try:
-                    if isinstance(PLUGIN_REGISTRY, dict):
-                        grillo_plugin = PLUGIN_REGISTRY.get(
-                            "grillo_plugin"
-                        ) or PLUGIN_REGISTRY.get("grillo_impl")
-                except Exception:
-                    grillo_plugin = None
-
-                activity_ids = [e["id"] for e in entries]
-                action_map: dict[int, list] = {}
-                if grillo_plugin and hasattr(grillo_plugin, "fetch_action_execs"):
-                    action_map = (
-                        await grillo_plugin.fetch_action_execs(activity_ids)
-                        if activity_ids
-                        else {}
-                    )
-                else:
-                    try:
-                        from plugins.grillo.grillo_impl import GrilloPlugin
-
-                        action_map = (
-                            await GrilloPlugin.fetch_action_execs(activity_ids)
-                            if activity_ids
-                            else {}
-                        )
-                    except Exception as exc:
-                        log_debug(f"[webui] fetch_action_execs failed: {exc}")
-                for e in entries:
-                    e["actions"] = action_map.get(e["id"], [])
-            except Exception as e:
-                log_debug(f"[webui] fetch_action_execs failed: {e}")
-
-            return JSONResponse(
-                {
-                    "success": True,
-                    "entries": entries,
-                    "beat_types": beat_types,
-                    "page": page,
-                    "per_page": per_page,
-                    "total_count": total_count,
-                    "total_pages": total_pages,
-                }
-            )
-
-        except Exception as exc:
-            log_error(f"{LOG_PREFIX} Failed to fetch grillo history: {exc}")
-            return JSONResponse({"success": False, "error": str(exc)}, status_code=500)
-
     async def history_vessel(self, request: Request):
         """Return the Rift Vessel activity log for the History > Vessel sub-tab."""
         params = request.query_params
@@ -8900,6 +8587,111 @@ class SynthWebUIInterface:
             log_error(f"{LOG_PREFIX} Failed to fetch vessel history: {exc}")
             return JSONResponse({"success": False, "error": str(exc)}, status_code=500)
 
+    async def delete_grillo_entry(self, request: Request):
+        """Delete a single grillo_activity_log row by id (Grillo & Dreams sub-tabs)."""
+        entry_id_raw = request.path_params.get("entry_id")
+        try:
+            entry_id = int(entry_id_raw)
+        except (TypeError, ValueError):
+            return JSONResponse(
+                {"success": False, "error": "Invalid entry id"}, status_code=400
+            )
+
+        try:
+            from core.db import get_conn_ctx
+
+            async with get_conn_ctx() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        "DELETE FROM grillo_activity_log WHERE id = %s", (entry_id,)
+                    )
+                    deleted = getattr(cur, "rowcount", 0) or 0
+            return JSONResponse({"success": True, "deleted_count": deleted})
+        except Exception as exc:
+            log_error(f"{LOG_PREFIX} Failed to delete grillo entry: {exc}")
+            return JSONResponse({"success": False, "error": str(exc)}, status_code=500)
+
+    @staticmethod
+    def _with_priority_number(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Add the numeric ``priority`` band next to each card's ``priority_label``."""
+        try:
+            from core.message_queue import priority_value
+        except Exception:
+            return cards
+        for card in cards:
+            if isinstance(card, dict) and card.get("priority") is None:
+                card["priority"] = priority_value(card.get("priority_label"))
+        return cards
+
+    async def turns_live(self, request: Request):
+        """The turns running now, as expandable cards (Activity > Queue).
+
+        Each card is filled in as its turn moves: the message, recon, the body, the
+        corrector turns, the actions, the debrief, emotions and the memories recalled,
+        with the time each piece took. Read-only.
+        """
+        del request
+        try:
+            from core import turn_cards
+
+            return JSONResponse(
+                {
+                    "success": True,
+                    "turns": self._with_priority_number(turn_cards.live()),
+                    "generated_at": self._dt_to_utc_iso(datetime.now(timezone.utc)),
+                }
+            )
+        except Exception as exc:
+            log_error(f"{LOG_PREFIX} Failed to list live turns: {exc}")
+            return JSONResponse({"success": False, "error": str(exc)}, status_code=500)
+
+    async def turns_list(self, request: Request):
+        """The finished turns, newest first (Activity > Turns). Filters: ``status``
+        (``processed`` or ``failed``), ``search`` and ``limit`` (1-500)."""
+        params = request.query_params
+        status = params.get("status", "").strip().lower() or None
+        if status not in (None, "processed", "failed"):
+            return JSONResponse(
+                {"success": False, "error": "status must be processed or failed"},
+                status_code=400,
+            )
+        try:
+            limit = max(1, min(500, int(params.get("limit", "100"))))
+        except ValueError:
+            limit = 100
+        search = params.get("search", "").strip() or None
+        try:
+            from core import turn_cards
+
+            cards = await turn_cards.recent(limit, status=status, search=search)
+            return JSONResponse(
+                {
+                    "success": True,
+                    "turns": self._with_priority_number(cards),
+                    "total_count": len(cards),
+                }
+            )
+        except Exception as exc:
+            log_error(f"{LOG_PREFIX} Failed to list turns: {exc}")
+            return JSONResponse({"success": False, "error": str(exc)}, status_code=500)
+
+    async def turn_detail(self, card_id: str):
+        """One turn's card, running or finished."""
+        try:
+            from core import turn_cards
+
+            card = await turn_cards.get(card_id)
+        except Exception as exc:
+            log_error(f"{LOG_PREFIX} Failed to read a turn: {exc}")
+            return JSONResponse({"success": False, "error": str(exc)}, status_code=500)
+        if card is None:
+            return JSONResponse(
+                {"success": False, "error": "no such turn"}, status_code=404
+            )
+        return JSONResponse(
+            {"success": True, "turn": self._with_priority_number([card])[0]}
+        )
+
     async def history_queue(self, request: Request):
         """Return a snapshot of the message queue: the item being processed, then the backlog.
 
@@ -9004,73 +8796,75 @@ class SynthWebUIInterface:
             return []
 
     @staticmethod
+    def _world_goal_store() -> Any:
+        """The Goals component's module, or ``None`` when it is switched off."""
+        try:
+            from plugins.goals import goals as goals_store
+
+            return goals_store
+        except Exception:
+            return None
+
+    @staticmethod
     def _resolve_world_goal_reader(world: str):
         """Return an ``async (limit) -> list[dict]`` goal reader for ``world``.
 
-        Only worlds that ship a goal store are supported; today that is
-        Minecraft. Returns ``None`` for worlds with no goal store so the caller
-        skips them. Structural dispatch — no keyword/trigger logic.
+        Every world's goals are filed by the Goals component under the Vessel's scope
+        (``vessel`` / ``<world>`` / the server), whoever adapts the world, so any world has
+        them. Returns ``None`` when the Goals component is off. Structural dispatch - no
+        keyword/trigger logic.
         """
-        if world == "minecraft":
-            try:
-                from plugins.rift_vessel.minecraft import goals as mc_goals
+        store = SynthWebUIInterface._world_goal_store()
+        if store is None or not world:
+            return None
 
-                return mc_goals.list_all_goals
-            except Exception:
-                return None
-        return None
+        async def read(limit: int = 50) -> list[dict[str, Any]]:
+            every = await store.list_all_goals(limit=limit)
+            return [
+                g
+                for g in every
+                if g.get("scope") == "vessel" and g.get("game") == world
+            ]
+
+        return read
 
     @staticmethod
     def _resolve_world_goal_deleter(world: str):
         """Return an ``async (goal_id) -> dict`` goal deleter for ``world``.
 
-        Mirrors :meth:`_resolve_world_goal_reader`. Only worlds with a goal
-        store are supported (today: Minecraft). Returns ``None`` otherwise so
-        the caller can respond with a clean error. Structural dispatch — no
-        keyword/trigger logic.
+        Mirrors :meth:`_resolve_world_goal_reader`; ``None`` when Goals is off.
         """
-        if world == "minecraft":
-            try:
-                from plugins.rift_vessel.minecraft import goals as mc_goals
-
-                return mc_goals.delete_goal
-            except Exception:
-                return None
-        return None
+        store = SynthWebUIInterface._world_goal_store()
+        if store is None or not world:
+            return None
+        return store.delete_goal
 
     @staticmethod
     def _resolve_world_goal_clearer(world: str):
         """Return an ``async () -> dict`` abandoned-goal clearer for ``world``.
 
-        Mirrors :meth:`_resolve_world_goal_reader`. Only worlds with a goal
-        store are supported (today: Minecraft). Returns ``None`` otherwise.
+        Mirrors :meth:`_resolve_world_goal_reader`; ``None`` when Goals is off.
         """
-        if world == "minecraft":
-            try:
-                from plugins.rift_vessel.minecraft import goals as mc_goals
-
-                return mc_goals.clear_abandoned_goals
-            except Exception:
-                return None
-        return None
+        store = SynthWebUIInterface._world_goal_store()
+        if store is None or not world:
+            return None
+        return store.clear_abandoned_goals
 
     @staticmethod
     def _resolve_world_goal_clearer_all(world: str):
         """Return an ``async () -> dict`` full goal clearer for ``world``.
 
-        The "clear all" counterpart of :meth:`_resolve_world_goal_clearer`:
-        deletes active, done and abandoned goals alike so Synth gets a
-        completely clean attempt. Returns ``None`` for worlds with no goal
-        store. Structural dispatch — no keyword/trigger logic.
+        The "clear all" counterpart of :meth:`_resolve_world_goal_clearer`: deletes active,
+        done and abandoned goals of the world (every server) so Synth gets a clean attempt.
         """
-        if world == "minecraft":
-            try:
-                from plugins.rift_vessel.minecraft import goals as mc_goals
+        store = SynthWebUIInterface._world_goal_store()
+        if store is None or not world:
+            return None
 
-                return mc_goals.clear_all_goals
-            except Exception:
-                return None
-        return None
+        async def clear() -> dict[str, Any]:
+            return await store.clear_all_goals(scope="vessel", game=world)
+
+        return clear
 
     async def delete_vessel_goal(self, request: Request):
         """Delete a single non-active goal for a world (Goals sub-tab)."""
@@ -9207,7 +9001,7 @@ class SynthWebUIInterface:
                     "scope": scope,
                     "game": game,
                     "world": world,
-                    "player": self._resolve_goal_group_player(game),
+                    "player": "",  # the in-world name is the adapter's, not the Core's
                     "goals": [],
                 }
                 order.append(key)
@@ -9215,37 +9009,6 @@ class SynthWebUIInterface:
 
         groups = [buckets[key] for key in order]
         return JSONResponse({"success": True, "groups": groups})
-
-    @staticmethod
-    def _resolve_goal_group_player(game: str) -> str:
-        """Return the in-world character name for a goal group, or ``""``.
-
-        Embodiment goals belong to Synth playing under an in-world nickname; the
-        Goals card shows it next to the world. The name is a config fact (the
-        bot username), not stored on the goal, so it is resolved here fail-safe
-        and works even when no session is live. Only Minecraft ships a concrete
-        identity today; other games/scopes get an empty name (no player line).
-        Structural dispatch — no keyword/trigger logic.
-        """
-        if game != "minecraft":
-            return ""
-        try:
-            from core.config_manager import config_registry
-
-            override = str(
-                config_registry.get_value(
-                    "MINECRAFT_BOT_USERNAME_OVERRIDE",
-                    "",
-                    group="plugins",
-                    component="minecraft_vessel",
-                )
-                or ""
-            ).strip()
-            if override:
-                return override
-            return str(config_registry.get_value("SYNTH_NAME", "") or "").strip()
-        except Exception:  # pragma: no cover - defensive
-            return ""
 
     async def delete_goal(self, request: Request):
         """Delete a single non-active goal by id (generic Goals view)."""
@@ -9930,30 +9693,6 @@ class SynthWebUIInterface:
             log_error(f"{LOG_PREFIX} Failed to delete diary day: {exc}")
             return JSONResponse({"success": False, "error": str(exc)}, status_code=500)
 
-    async def delete_grillo_entry(self, request: Request):
-        """Delete a single grillo_activity_log row by id (Grillo & Dreams sub-tabs)."""
-        entry_id_raw = request.path_params.get("entry_id")
-        try:
-            entry_id = int(entry_id_raw)
-        except (TypeError, ValueError):
-            return JSONResponse(
-                {"success": False, "error": "Invalid entry id"}, status_code=400
-            )
-
-        try:
-            from core.db import get_conn_ctx
-
-            async with get_conn_ctx() as conn:
-                async with conn.cursor() as cur:
-                    await cur.execute(
-                        "DELETE FROM grillo_activity_log WHERE id = %s", (entry_id,)
-                    )
-                    deleted = getattr(cur, "rowcount", 0) or 0
-            return JSONResponse({"success": True, "deleted_count": deleted})
-        except Exception as exc:
-            log_error(f"{LOG_PREFIX} Failed to delete grillo entry: {exc}")
-            return JSONResponse({"success": False, "error": str(exc)}, status_code=500)
-
     async def delete_vessel_entry(self, request: Request):
         """Delete a single vessel_activity_log row by id (Vessel sub-tab)."""
         entry_id_raw = request.path_params.get("entry_id")
@@ -10395,6 +10134,27 @@ class SynthWebUIInterface:
                             }
                         )
 
+            # Pretty name of each chat (the stored multi-level labels), so the UI can
+            # show it next to the raw path. Best effort: the path itself is the fallback.
+            interface_labels: dict[str, str] = {}
+            try:
+                from core.interface_paths import list_interface_paths
+
+                for known in await list_interface_paths():
+                    known_path = known.get("interface_path")
+                    known_display = known.get("display")
+                    if known_path and known_display and known_display != known_path:
+                        interface_labels[str(known_path)] = str(known_display)
+            except Exception as label_exc:
+                log_debug(
+                    f"{LOG_PREFIX} chat history: no interface labels: {label_exc}"
+                )
+            for message in messages:
+                message["interface_display"] = interface_labels.get(
+                    str(message.get("interface_path") or ""),
+                    message.get("interface_path"),
+                )
+
             # Lazy load interface_paths only when needed (not on every request)
             interface_paths = []
             if page == 1 and not interface_path:  # Only on first load without filter
@@ -10415,6 +10175,7 @@ class SynthWebUIInterface:
                     "success": True,
                     "messages": messages,
                     "interface_paths": interface_paths,
+                    "interface_labels": interface_labels,
                     "page": page,
                     "per_page": per_page,
                     "total_count": total_count,
@@ -10560,57 +10321,6 @@ class SynthWebUIInterface:
         except Exception as exc:
             log_error(f"{LOG_PREFIX} Failed to fetch dead delivery targets: {exc}")
             return JSONResponse({"success": False, "error": str(exc)}, status_code=500)
-
-    async def list_reason_trail(self, request: Request):
-        """Return the per-turn reason trail (Logs > Reason Trail)."""
-        params = request.query_params
-
-        def _bounded_int(value: Any, default: int | None, maximum: int) -> int | None:
-            if value is None:
-                return default
-            try:
-                parsed = int(value)
-            except (TypeError, ValueError):
-                return default
-            return max(1, min(maximum, parsed))
-
-        limit = _bounded_int(params.get("limit"), default=None, maximum=5000)
-        search = params.get("search", "").strip() or None
-
-        try:
-            from core.turn_reason import list_reasons
-
-            entries = await list_reasons(limit=limit, search=search)
-            normalized = []
-            for entry in entries:
-                item = dict(entry)
-                item["created_at"] = self._dt_to_utc_iso(entry.get("created_at"))
-                normalized.append(item)
-            return JSONResponse(
-                {"success": True, "entries": normalized, "total_count": len(normalized)}
-            )
-        except Exception as exc:
-            log_error(f"{LOG_PREFIX} Failed to fetch reason trail: {exc}")
-            return JSONResponse({"success": False, "error": str(exc)}, status_code=500)
-
-    async def delete_reason_trail(self, reason_id: int):
-        """Delete one reason-trail entry."""
-        try:
-            from core.turn_reason import delete_reason
-
-            deleted = await delete_reason(reason_id)
-            if not deleted:
-                raise HTTPException(
-                    status_code=404, detail="Reason trail entry not found"
-                )
-            return JSONResponse({"success": True, "deleted": True, "id": reason_id})
-        except HTTPException:
-            raise
-        except Exception as exc:
-            log_error(
-                f"{LOG_PREFIX} Failed to delete reason trail entry {reason_id}: {exc}"
-            )
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     async def delete_dead_target(self, target_id: int):
         """Revive a dead delivery target (removes the registry entry so the
@@ -10907,12 +10617,13 @@ class SynthWebUIInterface:
     # Synth avatar
     # ------------------------------------------------------------------
     async def get_synth_avatar(self) -> Response:
-        """The stored avatar PNG; the ``?v=`` cache-buster makes it cacheable."""
+        """The avatar PNG (the uploaded one, else the SyntH logo); the ``?v=``
+        cache-buster makes it cacheable."""
         from core import synth_avatar
 
         loaded = synth_avatar.load_avatar()
         if loaded is None:
-            raise HTTPException(status_code=404, detail="No avatar set")
+            raise HTTPException(status_code=404, detail="No avatar available")
         data, version = loaded
         return Response(
             content=data,
@@ -10928,6 +10639,8 @@ class SynthWebUIInterface:
             {
                 "success": True,
                 "exists": version is not None,
+                # True when somebody uploaded one; False means the SyntH logo is shown.
+                "custom": synth_avatar.has_custom_avatar(),
                 "version": version,
                 "size": synth_avatar.AVATAR_SIZE,
                 "interfaces": synth_avatar.interface_support(),
@@ -10973,6 +10686,8 @@ class SynthWebUIInterface:
     async def delete_synth_avatar(self) -> JSONResponse:
         from core import synth_avatar
 
+        # Removing the uploaded picture puts the SyntH logo back: it is pushed to the
+        # interfaces like any other avatar.
         removed = synth_avatar.clear_avatar()
         await synth_avatar.persist_version(None)
         results = await synth_avatar.broadcast_avatar_changed() if removed else {}
@@ -11647,15 +11362,20 @@ class SynthWebUIInterface:
             raise HTTPException(status_code=404, detail="Model not found")
         self._set_active_vrm(candidate.name)
         log_info(f"{LOG_PREFIX} Active VRM set to: {candidate.name}")
+        # A model picked by file is no named skin: stop describing the previous one.
+        self._current_skin = None
+        from core.system_events import forget_avatar_skin
+
+        await forget_avatar_skin()
 
         # Broadcast new VRM model to all connected clients
         try:
             if self.animation_handler:
                 vrm_url = f"/avatars/{candidate.name}"
                 await self.animation_handler.set_vrm_model(vrm_url, candidate.name)
-                log_debug(f"{LOG_PREFIX} Broadcast vrm_model: {candidate.name}")
+                log_debug(f"{LOG_PREFIX} Broadcast avatar_model: {candidate.name}")
         except Exception as vrm_exc:
-            log_warning(f"{LOG_PREFIX} Failed to broadcast vrm_model: {vrm_exc}")
+            log_warning(f"{LOG_PREFIX} Failed to broadcast avatar_model: {vrm_exc}")
 
         # Restart idle animation (broadcast to all sessions)
         try:
@@ -11676,6 +11396,9 @@ class SynthWebUIInterface:
         log_info(f"{LOG_PREFIX} ========== VRM UPLOAD START ==========")
         # uploading a custom model means we're no longer using a named skin
         self._current_skin = None
+        from core.system_events import forget_avatar_skin
+
+        await forget_avatar_skin()
         log_info(
             f"{LOG_PREFIX} VRM upload started: {file.filename if file else 'no file'}"
         )
@@ -11769,7 +11492,7 @@ class SynthWebUIInterface:
                 if self.animation_handler:
                     vrm_url = "/avatars/model.vrm"
                     await self.animation_handler.set_vrm_model(vrm_url, "model.vrm")
-                    log_debug(f"{LOG_PREFIX} Broadcast vrm_model: model.vrm")
+                    log_debug(f"{LOG_PREFIX} Broadcast avatar_model: model.vrm")
                 if self.persona_manager:
                     await self.persona_manager.set_animation_state("idle")
                     log_debug(f"{LOG_PREFIX} Started idle animation after VRM upload")
@@ -11903,46 +11626,6 @@ class SynthWebUIInterface:
             raise
         except Exception as exc:
             log_error(f"{LOG_PREFIX} Unexpected error in upload_exposed_file: {exc}")
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-    async def minecraft_skin_png(self) -> FileResponse:
-        """Serve the uploaded Minecraft skin as a real ``image/png`` (inline).
-
-        Server-side skin providers (SkinRestorer mod, SkinsRestorer plugin)
-        fetch the URL and validate the response as a PNG image. The generic
-        exposed-file endpoint serves ``application/octet-stream`` as an
-        attachment on an extension-less URL, which those providers reject. This
-        dedicated endpoint serves the same uploaded ``MINECRAFT_SKIN_FILE`` with
-        ``Content-Type: image/png`` inline on a ``.png`` path so the skin is
-        accepted out of the box.
-        """
-        try:
-            from core.variables_engine import exposed_vars
-
-            stored = exposed_vars.get_value("MINECRAFT_SKIN_FILE")
-            if not stored:
-                raise HTTPException(status_code=404, detail="No skin uploaded")
-
-            file_path = Path(str(stored))
-            if not file_path.exists() or not file_path.is_file():
-                raise HTTPException(status_code=404, detail="Skin file not found")
-
-            storage_root = Path(_app_paths.exposed_storage_root()).resolve()
-            file_path_resolved = file_path.resolve()
-            try:
-                file_path_resolved.relative_to(storage_root)
-            except Exception:
-                raise HTTPException(status_code=403, detail="Access denied")
-
-            return FileResponse(
-                str(file_path_resolved),
-                media_type="image/png",
-                headers={"Content-Disposition": 'inline; filename="skin.png"'},
-            )
-        except HTTPException:
-            raise
-        except Exception as exc:
-            log_error(f"{LOG_PREFIX} Unexpected error in minecraft_skin_png: {exc}")
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     async def get_exposed_file(self, key: str):
@@ -12328,7 +12011,7 @@ class SynthWebUIInterface:
         """Directory holding bundled per-component icons (``<name>.<ext>``).
 
         Used for legacy components that do not own a dedicated folder with an
-        ``icon.<ext>`` — e.g. single-file interfaces (Ollama) that live in the
+        ``icon.<ext>`` — e.g. single-file interfaces that live in the
         shared ``interface/`` directory. The
         icons shipped here are original, non-branded glyphs. A third-party
         brand/trademark logo may only be committed when its owner's licence or
@@ -12955,6 +12638,11 @@ class SynthWebUIInterface:
             meta = self._get_component_meta(name)
             info = core_initializer.components.get(name)
             iface_enabled = core_initializer._is_interface_enabled(name)
+            # An interface an extension provides has the icon of its package (the Store's
+            # icon route); a built-in one has the icon next to its code.
+            providing_extension = getattr(
+                getattr(interface, "_session", None), "extension_id", None
+            )
             interfaces_data.append(
                 {
                     "name": name,
@@ -12972,9 +12660,17 @@ class SynthWebUIInterface:
                     else self._led_for_status(meta["status"]),
                     "enabled": iface_enabled,
                     "disable_allowed": not core_initializer.is_core_interface(name),
-                    "has_icon": self._plugin_has_icon(info, name),
-                    "icon_url": f"/api/plugins/{name}/icon",
+                    "has_icon": bool(providing_extension)
+                    or self._plugin_has_icon(info, name),
+                    "icon_url": (
+                        f"/api/extensions/store/icon/{providing_extension}"
+                        if providing_extension
+                        else f"/api/plugins/{name}/icon"
+                    ),
                     "guide": self._read_plugin_guide(info, name),
+                    # The extension that provides this interface (None for a built-in
+                    # one): the page offers its update.
+                    "extension_id": providing_extension,
                 }
             )
 
@@ -13038,9 +12734,9 @@ class SynthWebUIInterface:
         canonical_names: Dict[str, str] = {}
         # Every registration alias for a given plugin identity. A plugin can be
         # registered under more than one name (see case 1 above): the core loader
-        # registers it under its module short-name (e.g. ``minecraft``) while the
+        # registers it under its module short-name (e.g. ``weather``) while the
         # plugin author may also call ``register_plugin`` with an explicit name
-        # (e.g. ``minecraft_vessel``). The config registry is keyed on the
+        # (e.g. ``weather_plugin``). The config registry is keyed on the
         # explicit component name, so the WebUI must know EVERY alias to gather
         # this plugin's exposed variables regardless of which alias became the
         # canonical display name.
@@ -13099,7 +12795,7 @@ class SynthWebUIInterface:
             # All registration aliases (canonical + any explicit names). The
             # frontend unions the config items of every alias so a plugin whose
             # config lives under a non-canonical component name (e.g.
-            # ``minecraft_vessel`` while the card is named ``minecraft``) still
+            # ``weather_plugin`` while the card is named ``weather``) still
             # shows its exposed variables and the Advanced section.
             config_components = sorted(set(identity_aliases.get(identity, [name])))
 
@@ -13135,6 +12831,7 @@ class SynthWebUIInterface:
                     "name": name,
                     "display_name": self._get_display_name(name, plugin),
                     "description": description,
+                    "authors": authors_of(plugin),
                     "actions": actions,
                     "status": meta["status"],
                     "details": led_details,
@@ -13147,6 +12844,8 @@ class SynthWebUIInterface:
                     "icon_url": f"/api/plugins/{name}/icon",
                     "guide": self._read_plugin_guide(info, name),
                     "config_components": config_components,
+                    # The extension that provides this plugin (None for a built-in one).
+                    "extension_id": getattr(plugin, "extension_id", None),
                     **capability_flags,
                     **run_meta,
                 }
@@ -13216,6 +12915,89 @@ class SynthWebUIInterface:
         # grouped under the "Interfaces" category (no separate card).
         plugins_data.extend(interfaces_data)
 
+        # Installed extensions are always listed. One that registered nothing (it was
+        # never granted what it needs, or it crashed at start) would otherwise be missing
+        # from the very list where the person looks for it, and each one says what is
+        # waiting for a permission, like the arrow of an update.
+        try:
+            from core.extensions.webui_store import installed_overview
+
+            overview = installed_overview()
+            represented = {p.get("extension_id") for p in plugins_data}
+            for entry in plugins_data:
+                found = overview.get(entry.get("extension_id") or "")
+                if found is not None:
+                    entry["ungranted"] = found["ungranted"]
+                    # What comes from a repository can always be switched off (a Core
+                    # component decides for itself): the Store's state is the truth.
+                    entry["disable_allowed"] = True
+                    entry["enabled"] = found["enabled"]
+                    entry["version"] = found["version"]
+                    if found["vessels"] and not found["interfaces"]:
+                        entry["category"] = "Vessels"
+                    if (
+                        found["led"] == "orange"
+                    ):  # still starting, restarting or stopping
+                        entry["led"] = "orange"
+                        entry["status"] = "loading"
+                        entry["state_text"] = found["state_label"]
+                    # The guide of what is installed, not of a folder the Core reflects.
+                    entry["guide"] = found["guide"] or entry.get("guide") or ""
+                    # Its settings are listed under the extension, whatever name the
+                    # plugin or interface it provides goes by.
+                    entry["config_components"] = sorted(
+                        {
+                            *(entry.get("config_components") or [entry["name"]]),
+                            f"ext:{entry['extension_id']}",
+                        }
+                    )
+            for ext_id, found in sorted(overview.items()):
+                if ext_id in represented:
+                    continue
+                failed = found["led"] == "red"
+                reason = found["error"] or (
+                    "waiting for permissions: " + ", ".join(found["ungranted"])
+                    if found["ungranted"]
+                    else ""
+                )
+                plugins_data.append(
+                    {
+                        "name": f"ext:{ext_id}",
+                        "display_name": found["name"],
+                        "description": found["description"],
+                        "authors": found["authors"],
+                        "actions": [],
+                        "status": "disabled"
+                        if not found["enabled"]
+                        else (
+                            "failed"
+                            if failed
+                            else ("loading" if found["led"] == "orange" else "success")
+                        ),
+                        "details": found["state_label"],
+                        "state_text": found["state_label"],
+                        "error": reason if found["enabled"] else "",
+                        "category": (
+                            "Interfaces"
+                            if found["interfaces"]
+                            else ("Vessels" if found["vessels"] else "Various")
+                        ),
+                        "led": found["led"],
+                        "enabled": found["enabled"],
+                        # An extension is switched on and off like any other plugin: the
+                        # page sends it to the Store's own route (it stops the process).
+                        "disable_allowed": True,
+                        "has_icon": True,
+                        "icon_url": f"/api/extensions/store/icon/{ext_id}",
+                        "guide": found["guide"],
+                        "extension_id": ext_id,
+                        "version": found["version"],
+                        "ungranted": found["ungranted"],
+                    }
+                )
+        except Exception as exc:  # noqa: BLE001
+            log_warning(f"{LOG_PREFIX} unable to list the installed extensions: {exc}")
+
         # Deduplicate plugins by name to avoid duplicates in the UI
         seen_p = set()
         deduped_plugins = []
@@ -13239,13 +13021,6 @@ class SynthWebUIInterface:
                     component_summary["loading"] += 1
         except Exception as exc:
             log_warning(f"{LOG_PREFIX} unable to compile component summary: {exc}")
-
-        # Check if dev components are enabled
-        dev_components_enabled = False
-        try:
-            dev_components_enabled = core_initializer.are_dev_components_enabled()
-        except Exception as exc:
-            log_warning(f"{LOG_PREFIX} unable to check dev components status: {exc}")
 
         # Build a cortex -> engines mapping for the UI (exclude 'live' — shown in its own section)
         by_cortex: dict[str, list[dict]] = {}
@@ -13620,29 +13395,26 @@ class SynthWebUIInterface:
             "iris_default_prompt": (
                 config_registry.get_value(
                     "IRIS_DEFAULT_PROMPT",
-                    "IMPORTANT: Respond in plain conversational text only. "
-                    "Do NOT use JSON, XML or any structured format. "
-                    "Simply describe what you see in the image.",
+                    IRIS_FACTORY_PROMPT,
                     value_type=str,
                     group="plugins",
                     component="iris_plugin",
                 )
                 or ""
             ),
+            # What the Reset button puts back.
+            "iris_default_prompt_factory": IRIS_FACTORY_PROMPT,
             "vox_current_model": (
                 config_registry.get_value("VOX_DEFAULT_MODEL", "") or ""
             ),
-            "auris_current_model": (
-                config_registry.get_value(
-                    "VOSK_MODEL", "", group="plugins", component="auris_plugin"
-                )
-                or ""
-            ),
+            "auris_current_model": "",
             "live": live_data,
+            # The Live section of the Engines tab exists only while an extension has
+            # registered a Live engine ("disabled" is always offered, it is not one).
+            "live_available": any(e.get("name") != "disabled" for e in live_data),
             "interfaces": interfaces_data,
             "plugins": plugins_data,
             "summary": component_summary,
-            "dev_components_enabled": dev_components_enabled,
         }
         return JSONResponse(payload)
 
@@ -13874,20 +13646,6 @@ class SynthWebUIInterface:
             request, lambda: AURIS_REGISTRY, "stt_model", "Auris"
         )
 
-    async def cortex_login(self, request: Request):
-        """Zen-based login is no longer supported.
-
-        The embedded Zen engine has been removed. Use the external
-        zen-llm-engine service and configure it as an external endpoint.
-        """
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "Zen-based login is no longer supported. "
-                "Use the external zen-llm-engine endpoint."
-            ),
-        )
-
     # Cortex endpoints
 
     async def run_component(self, request: Request):
@@ -14022,7 +13780,9 @@ class SynthWebUIInterface:
 
         try:
             if enabled:
-                result = await core_initializer.enable_plugin(name)
+                result = await core_initializer.enable_plugin(
+                    name, with_requirements=bool(data.get("with_requirements"))
+                )
             else:
                 result = await core_initializer.disable_plugin(name)
         except Exception as exc:
@@ -14030,6 +13790,13 @@ class SynthWebUIInterface:
             raise HTTPException(
                 status_code=500, detail=f"Toggle failed: {exc}"
             ) from exc
+
+        if result.get("error") in ("requires_plugins", "required_by_plugins"):
+            # Not a failure the page can only report: it asks the operator whether to
+            # switch the required plugins on too (and retries with ``with_requirements``).
+            return JSONResponse(
+                {"status": "needs_confirmation", **result}, status_code=409
+            )
 
         if not result.get("ok"):
             raise HTTPException(
@@ -14175,43 +13942,6 @@ class SynthWebUIInterface:
             raise HTTPException(
                 status_code=500,
                 detail=f"Failed to reload {component_type} '{component_name}': {str(exc)}",
-            ) from exc
-
-    async def toggle_dev_components(self, request: Request):
-        """Enable or disable dev components discovery (runtime only, not persistent)."""
-        try:
-            data = await request.json()
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail="Invalid JSON payload") from exc
-
-        enabled = data.get("enabled", False)
-
-        try:
-            from core.core_initializer import core_initializer
-            import main
-
-            # Set the flag in both core_initializer AND main.py (so it persists across restart)
-            core_initializer.enable_dev_components(enabled)
-            main.set_dev_components_enabled(enabled)
-
-            status_msg = "enabled" if enabled else "disabled"
-            log_info(
-                f"{LOG_PREFIX} Dev components {status_msg} globally (will persist across restarts)"
-            )
-
-            # Note: This does NOT automatically reload components - user must restart
-            return JSONResponse(
-                {
-                    "status": "ok",
-                    "enabled": enabled,
-                    "message": f"Dev components {status_msg}. Restart required to apply changes.",
-                }
-            )
-
-        except Exception as exc:
-            log_error(f"{LOG_PREFIX} Failed to toggle dev components: {exc}")
-            raise HTTPException(
-                status_code=500, detail=f"Failed to toggle dev components: {str(exc)}"
             ) from exc
 
     async def restart_system(self, request: Request):
@@ -14654,6 +14384,8 @@ class SynthWebUIInterface:
                     )
                     self.persona_manager = None
 
+            await self.sync_avatar_skin_state()
+
             # Start the periodic Karada touch-event cleanup task.
             try:
                 from core.karada_touch_events import start_cleanup_task
@@ -14972,6 +14704,8 @@ class SynthWebUIInterface:
                     "preview_url": preview,
                     "vrm_present": vrm_present,
                     "valid": vrm_present,
+                    "type": "vrm",
+                    **self._skin_origin(entry),
                 }
             )
 
@@ -15000,49 +14734,6 @@ class SynthWebUIInterface:
             log_error(f"{LOG_PREFIX} Error getting suggested locations: {e}")
             return JSONResponse(
                 {"locations": [], "count": 0, "error": str(e)}, status_code=500
-            )
-
-    async def get_current_weather_endpoint(self):
-        """GET /api/weather/current — return the current weather from WeatherPlugin."""
-        from core.core_initializer import PLUGIN_REGISTRY
-
-        weather_plugin = None
-        try:
-            if isinstance(PLUGIN_REGISTRY, dict):
-                weather_plugin = PLUGIN_REGISTRY.get("weather")
-        except Exception as e:
-            log_error(f"{LOG_PREFIX} Error accessing PLUGIN_REGISTRY: {e}")
-
-        if not weather_plugin:
-            return JSONResponse(
-                {
-                    "status": "error",
-                    "message": "Weather plugin not available",
-                },
-                status_code=503,
-            )
-
-        if not hasattr(weather_plugin, "get_current_weather"):
-            return JSONResponse(
-                {
-                    "status": "error",
-                    "message": "Weather plugin does not support current weather endpoint",
-                },
-                status_code=501,
-            )
-
-        try:
-            result = await weather_plugin.get_current_weather()
-            return JSONResponse(result)
-        except Exception as e:
-            log_error(f"{LOG_PREFIX} Error in get_current_weather_endpoint: {e}")
-            return JSONResponse(
-                {
-                    "status": "error",
-                    "message": "Failed to fetch current weather",
-                    "error": str(e),
-                },
-                status_code=500,
             )
 
     async def clear_uploaded_vrm(self):
@@ -15085,7 +14776,11 @@ class SynthWebUIInterface:
         try:
             self._set_active_vrm("model.vrm")
             # after restoring Rei we want the skin hint to reflect that
+            previous_skin = self._current_skin
             self._current_skin = "Rei"
+            await self._record_skin_change(
+                rei_dir, "Rei", announce=previous_skin != "Rei"
+            )
         except Exception:
             pass
 
@@ -15126,6 +14821,7 @@ class SynthWebUIInterface:
             )
             raise HTTPException(status_code=500, detail="Failed to activate skin")
 
+        previous_skin = self._current_skin
         try:
             self._set_active_vrm(target.name)
             # remember which skin we just activated; the active_vrm itself is
@@ -15138,17 +14834,23 @@ class SynthWebUIInterface:
             )
             raise HTTPException(status_code=500, detail="Failed to activate skin")
 
+        # Tell the synth it was dressed differently (system-event window), with how the
+        # skin describes its look, so it can notice and comment on it.
+        await self._record_skin_change(
+            target_skin, skin_name, announce=previous_skin != skin_name
+        )
+
         # Broadcast the new model so connected clients reload it live. Without
         # this only clients that poll (legacy webui's refreshModels) notice the
-        # swap; the stage frontend relies entirely on the vrm_model broadcast.
+        # swap; the stage frontend relies entirely on the avatar_model broadcast.
         try:
             if self.animation_handler:
                 await self.animation_handler.set_vrm_model(
                     f"/avatars/{target.name}", target.name
                 )
-                log_debug(f"{LOG_PREFIX} Broadcast vrm_model: {target.name}")
+                log_debug(f"{LOG_PREFIX} Broadcast avatar_model: {target.name}")
         except Exception as vrm_exc:
-            log_warning(f"{LOG_PREFIX} Failed to broadcast vrm_model: {vrm_exc}")
+            log_warning(f"{LOG_PREFIX} Failed to broadcast avatar_model: {vrm_exc}")
 
         # Trigger skin_change animation so the avatar plays a transition animation
         # after the frontend reloads the VRM model.
@@ -15167,6 +14869,28 @@ class SynthWebUIInterface:
             log_warning(f"{LOG_PREFIX} Failed to trigger skin_change animation: {exc}")
 
         return JSONResponse({"status": "ok", "name": target.name}, status_code=201)
+
+    @staticmethod
+    async def _record_skin_change(
+        skin_dir: Path, skin_name: str, *, announce: bool = True
+    ) -> None:
+        """Log the activation as a system event (when ``announce``) and keep the skin's look.
+
+        The persona sees the skin's name and how it looks on every turn, not only for the
+        few hours the event stays in the window.
+        """
+        from core.system_events import record_skin_change
+
+        name, look = skin_name, None
+        try:
+            persona = json.loads((skin_dir / "persona.json").read_text("utf-8"))
+            name = persona.get("name") or skin_name
+            look = (persona.get("attributes") or {}).get("appearance") or persona.get(
+                "description"
+            )
+        except Exception as exc:
+            log_debug(f"{LOG_PREFIX} no persona.json read for skin {skin_name}: {exc}")
+        await record_skin_change(str(name), look, skin=skin_name, announce=announce)
 
     # ------------------------------------------------------------------
     # Skin editor endpoints
@@ -15337,8 +15061,10 @@ class SynthWebUIInterface:
         import zipfile
 
         if not file.filename or not file.filename.lower().endswith(".zip"):
+            log_warning(f"{LOG_PREFIX} Skin upload rejected: not a .zip file")
             raise HTTPException(status_code=400, detail="Only .zip files are accepted")
 
+        log_info(f"{LOG_PREFIX} Skin pack upload received: {file.filename}")
         skins_dir = Path(__file__).resolve().parent.parent / "skins"
         skins_dir.mkdir(parents=True, exist_ok=True)
 
@@ -15362,24 +15088,27 @@ class SynthWebUIInterface:
                 if not names:
                     raise HTTPException(status_code=400, detail="Empty zip file")
 
-                # Find root folder(s)
-                root_candidates = {n.split("/")[0] for n in names if "/" in n}
-                if len(root_candidates) == 1:
-                    root = root_candidates.pop()
-                else:
+                # A pack is either one top-level folder, or files directly at the
+                # root of the archive (then the folder is named after the zip).
+                tops = {Path(n).parts[0] for n in names if Path(n).parts}
+                flat = not any("/" in n.rstrip("/") for n in names)
+                if flat:
                     root = Path(file.filename).stem
+                elif len(tops) == 1:
+                    root = next(iter(tops))
+                else:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Skin pack must contain a single top-level folder "
+                        "or have its files at the root of the zip",
+                    )
 
-                # Every member must stay inside the (validated) root folder.
+                # Every member must stay inside the archive's own tree.
                 for member in names:
                     parts = Path(member).parts
                     if Path(member).is_absolute() or ".." in parts:
                         raise HTTPException(
                             status_code=400, detail="Invalid zip entry path"
-                        )
-                    if parts and parts[0] != root:
-                        raise HTTPException(
-                            status_code=400,
-                            detail="Skin pack must contain a single top-level folder",
                         )
 
                 dest = self._skin_path(skins_dir, root)
@@ -15392,7 +15121,7 @@ class SynthWebUIInterface:
                         )
                     shutil.rmtree(dest)
 
-                zf.extractall(skins_dir)
+                zf.extractall(dest if flat else skins_dir)
 
                 # Validate: must have at least a persona.json or .vrm
                 has_persona = (dest / "persona.json").exists()
@@ -15418,8 +15147,14 @@ class SynthWebUIInterface:
                     )
 
         except zipfile.BadZipFile:
+            log_warning(
+                f"{LOG_PREFIX} Skin upload rejected: {file.filename} is not a valid zip"
+            )
             raise HTTPException(status_code=400, detail="Invalid zip file")
-        except HTTPException:
+        except HTTPException as exc:
+            log_warning(
+                f"{LOG_PREFIX} Skin upload rejected ({file.filename}): {exc.detail}"
+            )
             raise
         except Exception as exc:
             log_error(f"{LOG_PREFIX} Failed to extract skin zip: {exc}")
@@ -15435,17 +15170,42 @@ class SynthWebUIInterface:
         log_info(f"{LOG_PREFIX} Uploaded skin pack '{root}'")
         return JSONResponse({"status": "ok", "folder": root}, status_code=201)
 
+    @staticmethod
+    def _skin_origin(folder: Path) -> dict[str, Any]:
+        """Where a skin comes from: bundled with SyntH, an extension, or the user's own."""
+        from core.extensions.skins import BUNDLED_SKINS, read_marker
+
+        marker = read_marker(folder)
+        bundled = folder.name in BUNDLED_SKINS
+        return {
+            "bundled": bundled,
+            "extension_id": marker["id"] if marker else None,
+            "removable": not bundled,
+        }
+
     async def delete_skin(self, skin_name: str) -> JSONResponse:
-        """Delete a skin folder. Rei is protected and cannot be deleted."""
+        """Delete a skin folder. The bundled skins (Rei, Zero) cannot be deleted, and a
+        skin that came from an extension is uninstalled through the extension."""
         import shutil
+
+        from core.extensions.skins import BUNDLED_SKINS, read_marker
 
         skins_dir = Path(__file__).resolve().parent.parent / "skins"
         skin_path = self._skin_path(skins_dir, skin_name)
         safe_name = skin_path.name
-        if safe_name == "Rei":
+        if safe_name in BUNDLED_SKINS:
             raise HTTPException(
                 status_code=403,
-                detail="The default skin 'Rei' cannot be deleted",
+                detail=f"The bundled skin '{safe_name}' cannot be deleted",
+            )
+        owner = read_marker(skin_path) if skin_path.is_dir() else None
+        if owner is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"'{safe_name}' is installed by the extension {owner['id']}: "
+                    "uninstall that extension instead"
+                ),
             )
 
         if not skin_path.exists() or not skin_path.is_dir():

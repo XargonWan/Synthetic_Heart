@@ -105,6 +105,19 @@ class ConfigVar:
         return self._get_value()
 
 
+#: How far a setting may be changed without a person looking at it, for the day the synth can
+#: edit its own variables. ``safe``: harmless to change (a place name, a language, a time).
+#: ``unsafe``: it can reach the system or the outside (a credential, an address, a switch that
+#: makes the synth act, a destination). ``""`` (the default): nobody classified it.
+SAFETY_LEVELS = ("safe", "unsafe")
+
+
+def normalize_safety(value: Any) -> str:
+    """``safe``, ``unsafe`` or ``""`` for anything else."""
+    text = str(value or "").strip().lower()
+    return text if text in SAFETY_LEVELS else ""
+
+
 @dataclass
 class ConfigDefinition:
     key: str
@@ -116,6 +129,8 @@ class ConfigDefinition:
     component: str
     advanced: bool = False
     sensitive: bool = False
+    #: ``safe``, ``unsafe`` or ``""`` (not classified): see :data:`SAFETY_LEVELS`.
+    safety: str = ""
     tags: List[str] = field(default_factory=list)
     constraints: Optional[Dict[str, Any]] = None
     getter: Optional[Callable[[], Any]] = None
@@ -217,6 +232,7 @@ class ConfigRegistry:
         component: str = "core",
         advanced: bool = False,
         sensitive: bool = False,
+        safety: str = "",
         tags: Optional[Iterable[str]] = None,
         constraints: Optional[Dict[str, Any]] = None,
         getter: Optional[Callable[[], Any]] = None,
@@ -238,6 +254,7 @@ class ConfigRegistry:
             component=component,
             advanced=advanced,
             sensitive=sensitive,
+            safety=safety,
             tags=tags,
             needs_component_reload=needs_component_reload,
             readonly=readonly,
@@ -249,6 +266,33 @@ class ConfigRegistry:
         )
         if not definition.loaded:
             self._load_definition_sync(definition)
+        return definition.value
+
+    async def get_value_async(self, key: str, default: Any, **kwargs: Any) -> Any:
+        """:meth:`get_value` for code that runs inside the event loop.
+
+        ``get_value`` cannot read the database from a running loop: a key read for the first time
+        there is answered with its default and only recovered by a later sweep (seconds, at
+        start-up). Here the read is awaited, so the first answer is the stored value.
+        """
+        value = self.get_value(key, default, **kwargs)
+        definition = self._definitions.get(key)
+        if (
+            definition is None
+            or definition.getter is not None
+            or definition.env_override
+            or key not in self._deferred_keys
+        ):
+            return value
+        try:
+            raw_value = await self._load_from_db(key)
+        except ConfigStoreUnavailable:
+            return value  # still not readable: the default stays until the sweep
+        self._deferred_keys.pop(key, None)
+        if raw_value is not None:
+            definition.raw_value = raw_value
+            definition.value = self._convert_value(definition, raw_value)
+            definition.loaded = True
         return definition.value
 
     async def get_persisted_value(self, key: str, default: Any) -> Any:
@@ -289,6 +333,7 @@ class ConfigRegistry:
         component: str = "core",
         advanced: bool = False,
         sensitive: bool = False,
+        safety: str = "",
         tags: Optional[Iterable[str]] = None,
         constraints: Optional[Dict[str, Any]] = None,
         getter: Optional[Callable[[], Any]] = None,
@@ -323,6 +368,7 @@ class ConfigRegistry:
             component=component,
             advanced=advanced,
             sensitive=sensitive,
+            safety=safety,
             tags=tags,
             needs_component_reload=needs_component_reload,
             hidden=hidden,
@@ -447,11 +493,11 @@ class ConfigRegistry:
         be called automatically.
 
         Args:
-            component: Component name (e.g., "telegram_bot", "discord_bot")
+            component: Component name (e.g., "example_chat", "telegram_bot")
             handler: Async callable that performs the reload (e.g., reload_interface)
 
         Example:
-            config_registry.register_reload_handler("telegram_bot", reload_interface)
+            config_registry.register_reload_handler("example_chat", reload_interface)
         """
         self._reload_handlers[component] = handler
         log_debug(f"[config] Registered reload handler for component '{component}'")
@@ -548,6 +594,7 @@ class ConfigRegistry:
                     "component": defn.component,
                     "advanced": defn.advanced,
                     "sensitive": defn.sensitive,
+                    "safety": defn.safety,
                     "env_override": defn.env_override,
                     "value_type": self._type_name(defn.value_type),
                     "needs_component_reload": getattr(
@@ -587,6 +634,7 @@ class ConfigRegistry:
         advanced: bool,
         sensitive: bool,
         tags: Optional[Iterable[str]],
+        safety: str = "",
         needs_component_reload: bool = False,
         hidden: bool = False,
         readonly: bool = False,
@@ -627,6 +675,9 @@ class ConfigRegistry:
                 existing.advanced = True
             if sensitive:
                 existing.sensitive = True
+            wanted = normalize_safety(safety)
+            if wanted == "unsafe" or (wanted and not existing.safety):
+                existing.safety = wanted  # a later "unsafe" always wins
             if needs_component_reload:
                 existing.needs_component_reload = True
             if hidden:
@@ -655,6 +706,7 @@ class ConfigRegistry:
             component=component,
             advanced=advanced,
             sensitive=sensitive,
+            safety=normalize_safety(safety),
             tags=list(tags or []),
             constraints=constraints,
             getter=getter,

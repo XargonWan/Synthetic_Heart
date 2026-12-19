@@ -1,4 +1,4 @@
-"""Exploration (plugins/rift_vessel/exploration.py): where to go and when to stop, on a map drawn in the test.
+"""Exploration (synth_sdk/exploration.py): where to go and when to stop, on a map drawn in the test.
 
 No engine, no database: a grid world is the host (it answers probe / walk / look the way an adapter would), and the clock
 is a number the host moves. The old RetroXR ``explore`` (pick a point on a ring, then find out whether there is a way)
@@ -14,10 +14,9 @@ from collections import deque
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
 
-from plugins.rift_vessel import exploration as ex
-from plugins.rift_vessel.exploration import (
+from synth_sdk import exploration as ex
+from synth_sdk.exploration import (
     Candidate,
     ExplorationMemory,
     ExplorationPolicy,
@@ -422,10 +421,9 @@ class Connector(ExplorerMixin):
         self.events: list[Any] = []
         self.journal: list[str] = []
 
-        async def on_event(event):
-            self.events.append(event)
-
-        self._on_event = on_event
+    async def _explore_deliver(self, event):
+        self.events.append(SimpleNamespace(**event))
+        return True
 
     async def explore_probe(self, viewpoints, max_candidates):
         return await self.world.explore_probe(viewpoints, max_candidates)

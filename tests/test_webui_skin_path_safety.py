@@ -54,3 +54,42 @@ def test_upload_zip_with_traversal_entry_is_rejected(client: TestClient) -> None
         files={"file": ("pack.zip", buf.getvalue(), "application/zip")},
     )
     assert resp.status_code == 400
+
+
+def _post_zip(client: TestClient, name: str, members: dict[str, str]):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for member, body in members.items():
+            zf.writestr(member, body)
+    return client.post(
+        "/api/skins/upload",
+        files={"file": (name, buf.getvalue(), "application/zip")},
+    )
+
+
+def test_upload_zip_with_files_at_root_is_named_after_the_zip(
+    client: TestClient,
+) -> None:
+    import shutil
+
+    target = Path(__file__).resolve().parent.parent / "skins" / "zz_flat_pack_test"
+    try:
+        resp = _post_zip(
+            client,
+            "zz_flat_pack_test.zip",
+            {"persona.json": "{}", "preview.png": "x"},
+        )
+        assert resp.status_code == 201
+        assert resp.json()["folder"] == "zz_flat_pack_test"
+        assert (target / "persona.json").exists()
+    finally:
+        shutil.rmtree(target, ignore_errors=True)
+
+
+def test_upload_zip_mixing_root_files_and_folders_is_rejected(
+    client: TestClient,
+) -> None:
+    resp = _post_zip(
+        client, "pack.zip", {"persona.json": "{}", "other/persona.json": "{}"}
+    )
+    assert resp.status_code == 400

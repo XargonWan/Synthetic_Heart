@@ -31,6 +31,7 @@ getting started.
    interfaces
    peer_synths
    bot_ward
+   extensions
    plugins
    plugins/generated_index
    self_growth
@@ -41,6 +42,8 @@ getting started.
    vrm_animations
    animation_system
    webui_controls
+   synth_avatar
+   turn_cards
    call_service
    synth_stage_frontend
    gemini/synth-live-voice-integration
@@ -58,13 +61,13 @@ getting started.
    chat_instructions
    compose_env_vars
    COMPONENT_DEVELOPMENT_GUIDE
-   dev_components
    api_endpoints
    logging
    statistics
    agent_integration
    agentic_tools
    component_pattern
+   plugin_platform/index
    two_phase_init_implementation
    config_management
    prompt_engine_json_prompt

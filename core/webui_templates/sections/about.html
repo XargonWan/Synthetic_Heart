@@ -14,6 +14,20 @@
                     </p>
                 </div>
 
+                <div class="about-section about-support">
+                    <h3>Support the project</h3>
+                    <div class="credits-content">
+                        <div class="kofi-embed" id="kofi-about-embed">
+                            <p class="kofi-embed-text">Synthetic Heart is free and open-source. If it brings you joy, you can support its development on
+                                <a href="https://ko-fi.com/xargon" target="_blank" rel="noopener noreferrer">Ko‑fi</a>.
+                            </p>
+                            <a class="kofi-button" href="https://ko-fi.com/xargon" target="_blank" rel="noopener noreferrer" aria-label="Support the project on Ko‑fi">
+                                <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko‑fi"/>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="stats-grid">
                     <div class="stat-card">
                         <div class="stat-icon">⏱️</div>
@@ -47,9 +61,14 @@
                             <div><dt>Platform</dt><dd id="system-platform">--</dd></div>
                             <div><dt>Database</dt><dd id="system-database">--</dd></div>
                         </dl>
-                        <a class="doc-button" href="https://synthetic-heart.readthedocs.io/" target="_blank" rel="noopener noreferrer">
-                            <span aria-hidden="true">📚</span> Open documentation
-                        </a>
+                        <div class="doc-buttons">
+                            <a class="doc-button" href="https://synthetic-heart.github.io" target="_blank" rel="noopener noreferrer">
+                                <span aria-hidden="true">🌐</span> Visit website
+                            </a>
+                            <a class="doc-button" href="https://synthetic-heart.readthedocs.io/" target="_blank" rel="noopener noreferrer">
+                                <span aria-hidden="true">📚</span> Open documentation
+                            </a>
+                        </div>
                     </div>
 
                     <div class="about-section">
@@ -59,25 +78,11 @@
                             <li><span class="feature-icon">🧠</span> Pluggable LLM cortex engines (Gemini, OpenAI-compatible, …)</li>
                             <li><span class="feature-icon">🤖</span> Agentic runtime with tools, MCP &amp; sub-agents</li>
                             <li><span class="feature-icon">🗣️</span> Voice: TTS (Vox), STT (Auris) &amp; vision (Iris)</li>
-                            <li><span class="feature-icon">🌐</span> Multi-interface: Telegram, Discord, Matrix, Web</li>
+                            <li><span class="feature-icon">🌐</span> Multi-interface: Discord, Matrix, Web, and more through extensions</li>
                             <li><span class="feature-icon">📖</span> Inner life: diary, memory, emotions &amp; autonomy</li>
                             <li><span class="feature-icon">⏰</span> Autonomous background beats (Grillo)</li>
                             <li><span class="feature-icon">🧩</span> Modular plugin architecture</li>
                         </ul>
-                    </div>
-
-                    <div class="about-section">
-                        <h3>Support the project</h3>
-                        <div class="credits-content">
-                            <div class="kofi-embed" id="kofi-about-embed">
-                                <p class="kofi-embed-text">Synthetic Heart is free and open-source. If it brings you joy, you can support its development on
-                                    <a href="https://ko-fi.com/xargon" target="_blank" rel="noopener noreferrer">Ko‑fi</a>.
-                                </p>
-                                <a class="kofi-button" href="https://ko-fi.com/xargon" target="_blank" rel="noopener noreferrer" aria-label="Support the project on Ko‑fi">
-                                    <img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko‑fi"/>
-                                </a>
-                            </div>
-                        </div>
                     </div>
                 </div>
             </div>
@@ -93,7 +98,7 @@
             }
             .about-hero {
                 text-align: center;
-                margin-bottom: 3rem;
+                margin-bottom: 1.5rem;
                 padding: 2rem;
                 background: var(--surface);
                 border-radius: 16px;
@@ -185,6 +190,9 @@
                 border-radius: 12px;
                 padding: 1.5rem;
             }
+            .about-support {
+                margin-bottom: 3rem;
+            }
             .about-section h3 {
                 margin: 0 0 1rem 0;
                 font-size: 1.3rem;
@@ -260,6 +268,15 @@
                 transform: translateY(-2px);
                 box-shadow: 0 14px 30px -18px rgba(114, 137, 218, 1);
                 opacity: 0.97;
+            }
+            .doc-buttons {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 0.75rem;
+                margin-top: 1.25rem;
+            }
+            .doc-buttons .doc-button {
+                margin-top: 0;
             }
 
             /* Ko‑fi inline widget in About (green theme) */

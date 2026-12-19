@@ -8,6 +8,7 @@ from core.logging_utils import log_debug, log_info, log_warning, log_error
 from core.core_initializer import INTERFACE_REGISTRY
 from core.config_manager import config_registry
 from core.beat_utils import is_outbound_beat
+from core.interface_traits import traits_for
 
 
 # Names that mark a cached chat row as the synth's own output. The structural
@@ -42,26 +43,21 @@ class MessagePlugin:
         if INTERFACE_REGISTRY:
             self.supported_interfaces = list(INTERFACE_REGISTRY.keys())
         else:
-            # Default to telegram_bot if no interfaces registered yet
-            self.supported_interfaces = ["telegram_bot"]
+            # Nothing registered yet: the WebUI is the one interface that always exists
+            self.supported_interfaces = ["synth_webui"]
         log_debug("[message_plugin] MessagePlugin initialized")
 
     @property
     def description(self):
         """Return a description of this plugin."""
-        return "Handles text message sending across different interfaces (Telegram, Discord, etc.)"
+        return "Handles text message sending across the registered interfaces"
 
     def get_supported_action_types(self):
         """Return the action types this plugin supports."""
         return [
-            "message_telegram_bot",
             "message_reddit",
-            "message_discord",
-            "message_discord_bot",
             "message_x",
             "message_synth_webui",
-            "message_ollama_serve",
-            "message_matrix_chat",
         ]
 
     @staticmethod
@@ -75,13 +71,9 @@ class MessagePlugin:
         and ensure context (like TTS audio) is passed to interface execution.
         """
         return {
-            "message_telegram_bot": {},
-            "message_discord_bot": {},
             "message_synth_webui": {},
             "message_reddit": {},
             "message_x": {},
-            "message_matrix_chat": {},
-            "message_ollama_serve": {},
         }
 
     def get_prompt_instructions(self, action_name: str) -> dict:
@@ -168,7 +160,7 @@ class MessagePlugin:
         """Reason an internal Grillo beat must not speak into a public chat.
 
         Unchanged behaviour, moved out of the delivery path: for **public** chats
-        (Telegram groups/channels, Discord/Reddit/Matrix rooms) an internal beat
+        (Telegram groups/channels, Reddit/Matrix rooms) an internal beat
         is dropped when the synth spoke last (``GRILLO_SUPPRESS_INACTIVE``) or
         when its text is close to anything already in that chat
         (``GRILLO_DUP_SIMILARITY_THRESHOLD``). Private chats are deliberately not
@@ -195,17 +187,20 @@ class MessagePlugin:
 
         # Check if public chat logic
         is_public = False
-        # Simple heuristic: Telegram negative IDs, or Discord/Reddit/Matrix channels
-        if interface_name == "telegram_bot" and target:
+        # Simple heuristic: an interface whose negative chat ids are groups (it
+        # declares that in its manifest), or Reddit/Matrix channels
+        if (
+            interface_name
+            and target
+            and traits_for(interface_name).negative_chat_id_is_group
+        ):
             try:
                 if int(target) < 0:
                     is_public = True
             except Exception:
                 pass
         elif (
-            interface_name
-            in ["discord", "discord_bot", "reddit", "matrix", "matrix_chat"]
-            and target
+            interface_name in ["reddit", "matrix"] and target
         ):
             is_public = True
 
@@ -366,17 +361,17 @@ class MessagePlugin:
         # Map action types to interface names
         action_type = action.get("type", "")
         interface_map = {
-            "message_telegram_bot": "telegram_bot",
             "message_reddit": "reddit",
-            "message_discord": "discord",
-            "message_discord_bot": "discord_bot",
             "message_x": "x",
             "message_synth_webui": "synth_webui",
-            "message_ollama_serve": "ollama_serve",
-            "message_matrix_chat": "matrix_chat",
         }
 
         interface_name = interface_map.get(action_type)
+        if interface_name is None and action_type.startswith("message_"):
+            # ``message_<interface>`` for any registered interface
+            candidate = action_type[len("message_") :]
+            if candidate in INTERFACE_REGISTRY:
+                interface_name = candidate
 
         # interface_path is validated upstream against real routable targets
         # (e.g. Grillo's ELIGIBLE TARGETS list); the action `type` is free-form
@@ -408,7 +403,7 @@ class MessagePlugin:
             interface_name = (
                 self.supported_interfaces[0]
                 if self.supported_interfaces
-                else "telegram_bot"
+                else "synth_webui"
             )
 
         # openai_compat cortex routing safety: these small local models routinely

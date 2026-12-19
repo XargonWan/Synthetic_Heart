@@ -75,3 +75,15 @@ def test_manual_grammar_suppresses_catalog_fallback(monkeypatch):
     engine = _make_engine({"force_action_grammar": True, "grammar": "root ::= ..."})
 
     assert engine._tool_api_kwargs('{"actions": []}') == {}
+
+
+def test_search_grounding_reaches_gemini_endpoints_only():
+    def kwargs_for(protocol: EndpointProtocol, extra: dict) -> dict:
+        engine = _make_engine(extra)
+        engine._endpoint.protocol = protocol
+        return engine._extra_api_kwargs()
+
+    asked = {"search_grounding": True}
+    assert kwargs_for(EndpointProtocol.GEMINI, asked)["search_grounding"] is True
+    assert "search_grounding" not in kwargs_for(EndpointProtocol.GEMINI, {})
+    assert "search_grounding" not in kwargs_for(EndpointProtocol.OPENAI, asked)

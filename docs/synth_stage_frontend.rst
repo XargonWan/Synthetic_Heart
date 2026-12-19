@@ -4,9 +4,10 @@ SyntH Stage frontend
 **SyntH Stage** is an alternative WebUI: a standalone Vue 3 single-page
 application focused on the avatar stage, chat overlay, and live-voice client
 for SyntH — well suited to OBS browser sources and desktop-companion overlays.
-It lives in the ``frontend/`` directory and is the one Node.js corner of an
-otherwise uv-only Python repository. It is where most new frontend work is
-targeted.
+Its sources live in Scarlet-Raine's plugins repository, inside the extension that serves
+them (``extensions/synth_stage/client/``): it is the one Node.js corner of the project. They were
+in this repository's ``frontend/`` until commit ``07c33bd3`` removed them; ``git log --diff-filter=D --
+frontend/package.json`` finds it, with their history.
 
 The classic WebUI (``core/webui_templates/`` + ``res/synth_webui/js/``) is the
 official interface. It keeps working alongside Stage — both are
@@ -15,26 +16,24 @@ single source of truth (:pyfile:`core/animation_handler.py`).
 
 .. note::
 
-   Stage must be built before it can be served: if ``frontend/dist/`` has not
-   been built, the ``/stage`` route is not mounted and only the official
-   (classic) WebUI remains available. The backend still starts either way.
+   Stage is an **extension** (``scarlet-raine/synth_stage``, :doc:`plugin_platform/extension_runtime`):
+   the Core no longer mounts it. The extension serves the built client at ``/stage/``
+   and lists it in the WebUI's **More** menu. It is on only when the extension is
+   installed, switched on and granted ``web.static`` and ``web.origin`` (Stage keeps the
+   WebUI token in its own storage and calls ``/api`` and ``/ws`` as the person, so it
+   needs the Core's origin).
 
-   - **In Docker** (the default deployment): the image builds Stage
-     automatically (see `Production deployment`_), so ``/stage`` is available
-     out of the box — no manual step required.
-   - **Outside Docker** (running SyntH directly on the host): you must build
-     Stage yourself before it appears at ``/stage``. Once (and again whenever
-     the frontend changes) run:
+   - **Installed from a repository**: Scarlet-Raine's repository is added at the first start and
+     the Stage is one of its defaults, installed and granted on the first start (the image carries
+     no extensions).
+   - **From a checkout**: build the client into the extension's folder, then run it from
+     ``<raine plugins repo>/extensions/``:
 
      .. code-block:: bash
 
-        cd frontend
-        pnpm install        # first time only
-        pnpm build          # emits frontend/dist/
+        extensions/synth_stage/build.sh   # pnpm install + build, into extensions/synth_stage/web/
 
-     Restart the backend afterwards; on startup look for ``Mounted /stage to
-     .../frontend/dist`` in the logs to confirm it was picked up. See
-     `Toolchain`_ for the Node ≥ 22 / pnpm requirements.
+     See `Toolchain`_ for the Node >= 22 / pnpm requirements.
 
 Architecture
 ------------
@@ -59,7 +58,7 @@ Toolchain
 
 .. warning::
 
-   ``frontend/`` uses Node ≥ 22 and **pnpm**. None of the Python tooling rules
+   ``client/`` uses Node ≥ 22 and **pnpm**. None of the Python tooling rules
    apply inside it; conversely, never run ``uv`` or ``pip`` in here.
 
 .. code-block:: bash
@@ -67,7 +66,7 @@ Toolchain
    cd frontend
    pnpm install
    pnpm dev        # http://localhost:5173
-   pnpm build      # emits frontend/dist/
+   pnpm build      # emits client/dist/
    pnpm typecheck
 
 The dev server proxies ``/api``, ``/ws``, ``/skins``, ``/uploads`` and
@@ -82,22 +81,23 @@ Override the target with:
 Production deployment
 ---------------------
 
-``pnpm build`` produces ``frontend/dist/``. The backend
-(:pyfile:`core/webui.py`) mounts it at ``/stage`` on the same origin — no CORS
-involved — whenever the directory exists. Visit ``https://<host>:<port>/stage``
-to load it.
+``pnpm build`` produces ``client/dist/``. ``extensions/synth_stage/build.sh`` copies
+it into ``<raine plugins repo>/extensions/synth_stage/web/``, which the ``scarlet-raine/synth_stage`` extension
+serves at ``/stage/`` on the Core's origin (no CORS involved) through the extension web
+provision (:pyfile:`core/extensions/webui_web.py`). Visit
+``https://<host>:<port>/stage/`` to load it. The WebUI's token gate covers it like every
+other route.
 
 Docker build
 ~~~~~~~~~~~~~
 
 The Dockerfile builds Stage automatically as part of the image build, so no
-manual ``pnpm build`` step is needed for containerized deployments. A dedicated
-``node:22-slim`` build stage (``stage_builder``) runs ``pnpm install
---frozen-lockfile`` and ``pnpm build``, then the resulting ``dist/`` is copied
-into the runtime image at ``/app/frontend/dist``. The Node/pnpm toolchain stays
-in the build stage and never bloats the final Python image. After
-``docker compose up -d --build``, look for ``Mounted /stage to
-/app/frontend/dist`` in the startup logs.
+manual ``pnpm build`` step is needed for containerized deployments. The Core's image does not
+build the Stage client any more: it is an extension, so Scarlet-Raine's plugins repository builds it
+(``extensions/synth_stage/build.sh``, called by that repository's release build) and
+publishes it with the other extensions. The first start downloads it with the defaults. After
+``docker compose up -d --build`` and granting the extension, look for ``serving the Stage
+client at /stage/`` in the extension's log lines.
 
 URL flags
 ~~~~~~~~~
@@ -113,13 +113,13 @@ URL:
 
 - **Classic WebUI → Stage**: the *Settings* tab shows a "SyntH Stage" card with
   an *Open SyntH Stage* button linking to ``/stage/``. The card is only
-  rendered when Stage is actually mounted — the backend exposes a
-  ``STAGE_AVAILABLE`` flag on ``window.__SYNTH_CONFIG`` (set from
-  ``self._stage_mounted`` in :pyfile:`core/webui.py`), and the settings JS hides
-  the card when the flag is false, so the link never 404s.
-- **Stage → Classic WebUI**: the settings drawer has an *Interface* section with
-  an *Open classic WebUI* button linking to ``/``. No flag is needed — the
-  classic WebUI is always served at the root path.
+  rendered when a running extension serves ``/stage/`` — the backend exposes a
+  ``STAGE_AVAILABLE`` flag on ``window.__SYNTH_CONFIG`` (from
+  ``SynthWebUIInterface._stage_available`` in :pyfile:`core/webui.py`), and the
+  settings JS hides the card when the flag is false, so the link never 404s. Stage is
+  also in the **More** menu.
+- **Stage → Classic WebUI**: none. Stage is opened from the WebUI's *More* menu,
+  inside the WebUI itself, so it has no button to go back to it.
 
 Authentication
 --------------
@@ -185,4 +185,4 @@ Attribution
 
 Portions of Stage are ported from
 `Project AIRI <https://github.com/moeru-ai/airi>`_ (MIT). See
-``frontend/NOTICE.md`` for the license text and the per-file port table.
+``client/NOTICE.md`` for the license text and the per-file port table.

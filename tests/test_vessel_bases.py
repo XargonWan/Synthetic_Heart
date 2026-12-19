@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from plugins.rift_vessel.vessel_bases import (
     SCOPE_NONE,
     _clip,
@@ -137,3 +139,87 @@ def test_row_to_base_none_and_defaults() -> None:
     assert minimal["kind"] == "home"
     assert minimal["anchor"] is None
     assert minimal["box"] is None
+
+
+# ---------------------------------------------------------------------------
+# update_base / delete_base — restricted to a scope when one is given
+# ---------------------------------------------------------------------------
+
+
+class _Cursor:
+    def __init__(self, log: list[tuple[str, tuple]]) -> None:
+        self.log, self.rowcount = log, 1
+
+    async def __aenter__(self) -> "_Cursor":
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def execute(self, sql: str, params: tuple = ()) -> None:
+        self.log.append((" ".join(sql.split()), tuple(params)))
+
+
+class _Conn:
+    def __init__(self, log: list[tuple[str, tuple]]) -> None:
+        self.log = log
+
+    async def __aenter__(self) -> "_Conn":
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    def cursor(self) -> _Cursor:
+        return _Cursor(self.log)
+
+    async def commit(self) -> None:
+        return None
+
+
+async def _no_table() -> None:
+    return None
+
+
+def _patched(monkeypatch) -> list[tuple[str, tuple]]:  # type: ignore[no-untyped-def]
+    import plugins.rift_vessel.vessel_bases as bases
+
+    log: list[tuple[str, tuple]] = []
+    monkeypatch.setattr(bases, "get_conn_ctx", lambda: _Conn(log))
+    monkeypatch.setattr(bases, "init_base_table", _no_table)
+    return log
+
+
+@pytest.mark.asyncio
+async def test_a_scoped_update_and_delete_only_reach_a_base_of_that_scope(
+    monkeypatch,
+) -> None:  # type: ignore[no-untyped-def]
+    from plugins.rift_vessel import vessel_bases as bases
+
+    log = _patched(monkeypatch)
+    await bases.update_base(5, note="x", scope="vessel", game="Minecraft", world="s1")
+    await bases.delete_base(5, scope="vessel", game="Minecraft", world="s1")
+    update, delete = log
+    assert update[0].endswith(
+        "WHERE id = %s AND scope = %s AND game = %s AND world = %s"
+    )
+    assert update[1][-4:] == (5, "vessel", "minecraft", "s1")
+    assert delete == (
+        "DELETE FROM vessel_bases WHERE id = %s AND scope = %s AND game = %s AND world = %s",
+        (5, "vessel", "minecraft", "s1"),
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_unscoped_update_and_delete_are_what_they_always_were(
+    monkeypatch,
+) -> None:  # type: ignore[no-untyped-def]
+    from plugins.rift_vessel import vessel_bases as bases
+
+    log = _patched(monkeypatch)
+    await bases.update_base(5, note="x")
+    await bases.delete_base(5)
+    assert log[0][0].endswith("WHERE id = %s") and log[1] == (
+        "DELETE FROM vessel_bases WHERE id = %s",
+        (5,),
+    )

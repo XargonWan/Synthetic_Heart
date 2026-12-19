@@ -327,7 +327,7 @@ CORTEX_FALLBACK_ENGINES = config_registry.get_var(
 
 CORTEX_LOCAL_ENGINES = config_registry.get_var(
     "CORTEX_LOCAL_ENGINES",
-    "zen-llm-engine",
+    "",
     label="Cortex Local Engines",
     description=(
         "Comma-separated registry names of engines considered local (no network)."
@@ -380,7 +380,7 @@ LIVE_SYNC_CHAT_HISTORY = config_registry.get_var(
     True,
     label="Live Sync Chat History",
     description=(
-        "When enabled, text messages sent in Discord are forwarded into an "
+        "When enabled, text messages sent in the chat are forwarded into an "
         "active live voice session and the live prompt includes both the "
         "local live history and the global chat history across interfaces."
     ),
@@ -564,7 +564,7 @@ LIVE_AUDIO_MIN_RMS = config_registry.get_var(
     500,
     label="Live Audio Noise Gate (RMS)",
     description=(
-        "Minimum RMS amplitude required before a Discord audio packet is forwarded "
+        "Minimum RMS amplitude required before a voice audio packet is forwarded "
         "to the Live API. Packets below this threshold are silently discarded, "
         "preventing mic hiss / background noise from triggering activity_start and "
         "causing the model to transcribe garbage. Typical ambient noise sits around "
@@ -577,7 +577,7 @@ LIVE_AUDIO_MIN_RMS = config_registry.get_var(
 
 # --- LogChat configuration (use config_registry so exposed-variable APIs are consistent)
 # The LogChat target is stored as a single canonical interface_path
-# (e.g. "telegram_bot/-28475648/6"), following the same "interface-path"
+# (e.g. "example_chat/-28475648/6"), following the same "interface-path"
 # standard used by other routing config vars. The interface name, chat id
 # and (optional) thread id are derived from this single value.
 _register_exposed_var(
@@ -588,7 +588,7 @@ _register_exposed_var(
     ui_type="interface-path",
     description=(
         "Interface path of the chat used for system/trainer notifications "
-        "(e.g. telegram_bot/-28475648/6)."
+        "(e.g. example_chat/-28475648/6)."
     ),
     scope="core",
     component="logchat",
@@ -1048,7 +1048,7 @@ async def set_scope_cortex(scope: str, name: str, model: str | None = None) -> N
 
 # ---------------------------------------------------------------------------
 # Per-path cortex overrides (in-memory, volatile — reset on restart)
-# Used by LiveSessionManager to route a specific interface_path to a live engine
+# Used by the live-call bridge to route a specific interface_path to a live engine
 # without affecting the global BASE_CORTEX or scope overrides.
 # ---------------------------------------------------------------------------
 _path_cortex_overrides: dict[str, str] = {}
@@ -1199,11 +1199,14 @@ IRIS_FALLBACK_ENGINES_KEY = "IRIS_FALLBACK_ENGINES"
 CORTEX_FALLBACK_ENGINES_KEY = "CORTEX_FALLBACK_ENGINES"
 
 
-def parse_fallback_engines(raw: object) -> list[str]:
-    """Normalise a ``*_FALLBACK_ENGINES`` value into an ordered, unique name list.
+def parse_fallback_entries(raw: object) -> list[tuple[str, str | None]]:
+    """Normalise a ``*_FALLBACK_ENGINES`` value into ordered ``(engine, model)`` pairs.
 
-    Accepts a JSON string or an already-decoded list. Blank names, ``disabled``
-    and duplicates are dropped; anything malformed yields an empty list.
+    The value is a JSON string or an already-decoded list. Each item is an engine
+    name, or an object ``{"engine": ..., "model": ...}`` that also pins the model
+    that engine runs with (``None`` means the endpoint's own default model; the
+    same shape as the Cortex scope overrides). Blank names, ``disabled`` and
+    engines already listed are dropped; anything malformed yields an empty list.
     """
     try:
         data: Any = json.loads(raw) if isinstance(raw, str) and raw.strip() else raw
@@ -1212,12 +1215,39 @@ def parse_fallback_engines(raw: object) -> list[str]:
         return []
     if not isinstance(data, list):
         return []
-    names: list[str] = []
+    entries: list[tuple[str, str | None]] = []
+    seen: set[str] = set()
     for item in data:
-        name = str(item or "").strip()
-        if name and name != "disabled" and name not in names:
-            names.append(name)
-    return names
+        if isinstance(item, dict):
+            name = str(item.get("engine") or "").strip()
+            model = str(item.get("model") or "").strip() or None
+        else:
+            name = str(item or "").strip()
+            model = None
+        if name and name != "disabled" and name not in seen:
+            seen.add(name)
+            entries.append((name, model))
+    return entries
+
+
+def parse_fallback_engines(raw: object) -> list[str]:
+    """The engine names of a ``*_FALLBACK_ENGINES`` value, in order (see :func:`parse_fallback_entries`)."""
+    return [name for name, _model in parse_fallback_entries(raw)]
+
+
+async def get_fallback_entries_async(key: str) -> list[tuple[str, str | None]]:
+    """Return the persisted, ordered ``(engine, model)`` fallbacks stored under *key*.
+
+    Reads the DB value directly (safe inside a running event loop, like
+    :func:`get_vox_language_override_async`). Only called on failure paths,
+    so no cache is needed.
+    """
+    try:
+        raw = await config_registry.get_persisted_value(key, "[]")
+    except Exception as exc:
+        log_warning(f"[config] {key} read failed: {exc}")
+        return []
+    return parse_fallback_entries(raw)
 
 
 async def get_fallback_engines_async(key: str) -> list[str]:
@@ -1253,6 +1283,21 @@ async def get_auris_fallback_engines_async() -> list[str]:
 async def get_iris_fallback_engines_async() -> list[str]:
     """Return the persisted Iris fallback engines."""
     return await get_fallback_engines_async(IRIS_FALLBACK_ENGINES_KEY)
+
+
+async def get_vox_fallback_entries_async() -> list[tuple[str, str | None]]:
+    """Return the persisted Vox fallbacks as ``(engine, model)``."""
+    return await get_fallback_entries_async(VOX_FALLBACK_ENGINES_KEY)
+
+
+async def get_auris_fallback_entries_async() -> list[tuple[str, str | None]]:
+    """Return the persisted Auris fallbacks as ``(engine, model)``."""
+    return await get_fallback_entries_async(AURIS_FALLBACK_ENGINES_KEY)
+
+
+async def get_iris_fallback_entries_async() -> list[tuple[str, str | None]]:
+    """Return the persisted Iris fallbacks as ``(engine, model)``."""
+    return await get_fallback_entries_async(IRIS_FALLBACK_ENGINES_KEY)
 
 
 async def switch_active_cortex_engine(name: str, use_hot_swap: bool = True):
@@ -1366,7 +1411,7 @@ async def switch_active_cortex_engine(name: str, use_hot_swap: bool = True):
 
 
 # The LogChat target is stored as a single canonical interface_path in the
-# `LOG_CHAT_ID` config key (e.g. "telegram_bot/-28475648/6"). The cache holds
+# `LOG_CHAT_ID` config key (e.g. "example_chat/-28475648/6"). The cache holds
 # that raw path; the interface name, chat id and thread id are derived from it.
 _log_chat_path: str | None = None  # cached log chat interface_path
 _log_chat_path_loaded: bool = False  # distinguishes loaded empty value from cache miss
@@ -1474,7 +1519,7 @@ async def set_log_chat_id_and_thread(
     """Compose and persist the LogChat target as a single interface_path.
 
     The interface, chat id and optional thread id are joined into one canonical
-    interface_path (e.g. "telegram_bot/-28475648/6") stored in `LOG_CHAT_ID`.
+    interface_path (e.g. "example_chat/-28475648/6") stored in `LOG_CHAT_ID`.
     """
     global _log_chat_path, _log_chat_path_loaded
 

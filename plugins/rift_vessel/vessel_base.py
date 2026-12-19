@@ -32,6 +32,7 @@ Design constraints (per project decisions):
 
 from __future__ import annotations
 
+import asyncio
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List
@@ -164,7 +165,7 @@ PerceptionCallback = Callable[[PerceptionEvent], Any]
 class VesselConnectorBase(ABC):
     """Abstract base for all Rift Vessel connectors.
 
-    The Vessel core plugin/interface calls these methods and handles everything
+    The Vessel core component/interface calls these methods and handles everything
     else (salience filtering, chain injection, session tracking, activity
     logging, end-of-session diary flush).
     """
@@ -173,7 +174,7 @@ class VesselConnectorBase(ABC):
 
     # Human-readable reason for the most recent failed :meth:`connect`. A
     # connector should set this (and clear it on success / at the start of a
-    # new attempt) so the core plugin can tell Synth — and the requester —
+    # new attempt) so the core component can tell Synth — and the requester —
     # WHY entering the world failed, instead of a generic error. ``None`` when
     # there is no failure to report.
     last_error: str | None = None
@@ -183,6 +184,26 @@ class VesselConnectorBase(ABC):
     #: default is False). :meth:`VesselInterface.end_session` skips the chat purge for a connector that sets it, and
     #: the player clears it by hand (:meth:`forget_memory`). The lived-experience diary is unaffected either way.
     remembers_chat: bool = False
+
+    async def _explore_deliver(self, event: Dict[str, Any]) -> bool:
+        """Hand the event of a finished walk (``synth_sdk.exploration``) to the Vessel as a
+        perception event. ``False``: nobody is listening."""
+        callback = getattr(self, "_on_event", None)
+        if callback is None:
+            return False
+        out = callback(
+            PerceptionEvent(
+                environment=str(event.get("environment") or ""),
+                event_type=str(event.get("event_type") or ""),
+                summary=str(event.get("summary") or ""),
+                actor=event.get("actor"),
+                salience=event.get("salience"),
+                data=dict(event.get("data") or {}),
+            )
+        )
+        if asyncio.iscoroutine(out):
+            await out
+        return True
 
     async def forget_memory(self, environment: str, world: Any = None) -> bool:
         """Clear this world's remembered chat (the in-memory context AND the durable history).
@@ -347,7 +368,7 @@ class VesselConnectorBase(ABC):
         """
         return None
 
-    # Exploration (see plugins/rift_vessel/exploration.py): a connector that mixes in ``ExplorerMixin`` really
+    # Exploration (see synth_sdk/exploration.py): a connector that mixes in ``ExplorerMixin`` really
     # walks; the others answer these two for the interface and do nothing.
     explores: bool = False
 
@@ -418,46 +439,40 @@ class VesselConnectorBase(ABC):
         """
         return {}
 
-    def get_knowledge_sources(self) -> List[Dict[str, Any]]:
-        """Return this world's curated **knowledge base** entries.
+    def describe_world(self) -> Any:
+        """Return this world's **card**: what the Vessel needs to consult what the world knows.
 
-        A world's *knowledge base* is a small curated set of reference facts
-        about how that game/world works (e.g. Minecraft "iron ore must be mined
-        with a stone pickaxe or better"). It exists so Synth can reason about a
-        goal using real game rules instead of hallucinating them, and it is
-        deliberately **reference material, never a script** — it informs
-        cognition but never dictates the actions Synth takes (see the
-        spontaneity rule in AGENTS.md §5c).
+        A :class:`plugins.rift_vessel.knowledge_client.WorldCard` (or the same as a dict): the
+        game and its version, the kinds of thing in it, the sources to consult (``world`` = ask
+        :meth:`inspect`, ``notes`` = curated reference notes, ``mediawiki``, ``web_search``) and a
+        line of style for distilling. The Vessel owns the *how* (order, cache, distilling, network,
+        provenance); the connector only says *what* its world is and *where* its truth is. See
+        ``docs/plugin_platform/vessel_knowledge_design.rst`` (a design still in evolution).
 
-        Each entry is a plain dict with at least a ``title`` and ``text`` and an
-        optional structural ``tags`` list (lowercase game ids / concepts) used
-        for keyword-free matching against a goal's structural fields — the match
-        is on the goal's own ``target_name`` / id tokens, never on free-text
-        natural-language keywords, so it works across languages. An optional
-        ``url`` may point at the upstream wiki page the entry was distilled
-        from.
+        What a card carries is **reference material, never a script**: it informs cognition and
+        never dictates what Synth does (the spontaneity rule, AGENTS.md section 5c).
 
-        Optional override. Defaults to an empty list (no knowledge base).
+        Optional override. Defaults to ``None`` (this world consults nothing).
+        """
+        return None
+
+    async def subject_terms(self, subject: Any) -> List[str]:
+        """The titles to search for ``subject`` when its ``name`` is not one (an id the world
+        spells differently from its wiki). World knowledge, so it is the connector's.
+
+        Optional override. Defaults to no extra terms.
         """
         return []
 
-    def get_knowledge_wiki_sources(self) -> List[Any]:
-        """Return this world's live **wiki knowledge sources**.
+    async def inspect(self, subject: Any) -> Dict[str, Any] | None:
+        """What the game itself says about ``subject`` right now: ``{"title", "text"}`` or ``None``.
 
-        Each entry is a
-        :class:`plugins.rift_vessel.knowledge_client.WikiSource` descriptor that
-        tells the world-agnostic knowledge client *which* wiki(s) to consult for
-        this game (the source URLs are declared per-world here, never hardcoded
-        in the core client). The client drives the local-first precedence
-        ``local cache → per-game wiki(s) → generic web search`` and summarises +
-        caches each page once. This is the modern counterpart of
-        :meth:`get_knowledge_sources` (a static curated list) — a connector
-        typically overrides this instead, and routes :meth:`lookup_knowledge`
-        through :func:`plugins.rift_vessel.knowledge_client.lookup`.
+        The only source for what no wiki knows (a mod), and for real values. Used when the card
+        lists a ``world`` source.
 
-        Optional override. Defaults to an empty list (no wiki sources).
+        Optional override. Defaults to ``None``.
         """
-        return []
+        return None
 
     def get_progression_stage(self) -> Dict[str, Any] | None:
         """Return the current progression stage + a *typical* next milestone.
@@ -471,7 +486,7 @@ class VesselConnectorBase(ABC):
         toward their natural end-game.
 
         The return shape mirrors
-        :func:`plugins.rift_vessel.minecraft.quests.detect_stage`::
+        :func:`detect_stage` of the Minecraft extension (``mc_quests``)::
 
             {
                 "stage_id": str,
@@ -491,48 +506,6 @@ class VesselConnectorBase(ABC):
         no progression context is surfaced).
         """
         return None
-
-    async def lookup_knowledge(
-        self, query: str, limit: int = 5, *, cache_only: bool = False
-    ) -> List[Dict[str, Any]]:
-        """Return knowledge-base entries relevant to ``query``.
-
-        ``query`` is a structural token (a goal ``target_name``, an item/block
-        id, or a whitespace-joined set of such ids) — **not** a natural-language
-        sentence — so matching stays keyword-free and language-agnostic. The
-        default implementation filters :meth:`get_knowledge_sources` by simple
-        structural overlap between the query tokens and each entry's ``tags``
-        (falling back to a substring test on the entry ``title``), and returns
-        at most ``limit`` entries. A connector may override this to consult a
-        live wiki with a local fallback.
-
-        ``cache_only`` is a hint to any live-wiki override that the caller is on
-        the automatic will/action-beat path and must not touch the network or
-        the LLM (serve only already-cached pages). The static-source default
-        implementation is already offline, so it ignores the flag.
-
-        Optional override. Defaults to a structural filter over
-        :meth:`get_knowledge_sources`.
-        """
-        try:
-            sources = self.get_knowledge_sources()
-        except Exception:
-            return []
-        if not sources:
-            return []
-        tokens = {tok for tok in str(query or "").lower().split() if tok}
-        if not tokens:
-            return list(sources)[: max(0, int(limit))]
-        matched: List[Dict[str, Any]] = []
-        for entry in sources:
-            if not isinstance(entry, dict):
-                continue
-            tags = entry.get("tags") or []
-            tag_set = {str(t).lower() for t in tags if t}
-            title = str(entry.get("title") or "").lower()
-            if tokens & tag_set or any(tok in title for tok in tokens):
-                matched.append(entry)
-        return matched[: max(0, int(limit))]
 
     async def motor_step(self, goal: Dict[str, Any] | None) -> Dict[str, Any]:
         """Take **one** fast, reflexive step of the body toward ``goal``.

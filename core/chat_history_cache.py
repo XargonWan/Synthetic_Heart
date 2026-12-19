@@ -113,7 +113,7 @@ async def save_chat_message(
     """Save a message to the chat history cache.
 
     Args:
-        interface_path: The interface path (e.g., telegram_bot/123456/2)
+        interface_path: The interface path (e.g., example_chat/123456/2)
         message_text: The message text
         sender_name: Optional sender name
         sender_id: Optional sender ID
@@ -235,23 +235,17 @@ async def save_chat_message(
                 # from text-side replies and multimodal annotations that happen
                 # outside the voice stream.
                 if (
-                    not interface_path.startswith("discord_live_")
+                    not interface_path.startswith("live_")
                     and not interface_path.startswith("grillo")
                     and not interface_path.startswith("ai_diary")
                     and not interface_path.startswith("diary")
                     and sender_name != "grillo"
                 ):
                     try:
-                        from core.live_session_manager import LiveSessionManager
+                        from core.live_call_bridge import get_live_calls
 
-                        try:
-                            mgr = LiveSessionManager.get_instance()
-                        except Exception:
-                            mgr = LiveSessionManager._instance
-                        if not mgr:
-                            # no live manager has been created yet, nothing to do
-                            pass
-                        else:
+                        calls = get_live_calls()
+                        if calls.active():
                             if sender_name == "self":
                                 context_text = (
                                     f"[assistant reply template synced from {interface_path}] "
@@ -262,10 +256,7 @@ async def save_chat_message(
                                 )
                             else:
                                 context_text = f"[context update from {interface_path}] {message_text}"
-                            for gid in mgr.get_active_sessions():
-                                asyncio.create_task(
-                                    mgr.send_context_update(gid, context_text)
-                                )
+                            asyncio.create_task(calls.tell_all(context_text))
                     except Exception as e:
                         log_debug(
                             f"[chat_history_cache] live context update failed: {e}"
@@ -355,16 +346,16 @@ async def load_chat_history(
     """Load chat history from cache for a specific interface path.
 
     Args:
-        interface_path: The interface path (e.g., telegram_bot/123456/2)
+        interface_path: The interface path (e.g., example_chat/123456/2)
         limit: Optional explicit row limit. When omitted, uses the configured
             history limit for the calling subsystem.
         match_chat_level: When False (default), matches ``interface_path``
             exactly -- byte-identical to the original query, so all existing
             callers are unaffected. When True, also includes rows whose
             ``interface_path`` is a thread-suffixed variant of the same chat
-            (e.g. ``telegram_bot/123/456`` when loading
-            ``telegram_bot/123``). Some messages in a conversation -- e.g. a
-            Telegram reply-in-thread -- get persisted with a thread-ID suffix
+            (e.g. ``example_chat/123/456`` when loading
+            ``example_chat/123``). Some messages in a conversation -- e.g. a
+            reply-in-thread -- get persisted with a thread-ID suffix
             appended to the bare chat path, so an exact match alone silently
             drops otherwise-legitimate turns from that conversation. Uses the
             same chat-level key convention as ``peer_policy._chat_key``
@@ -478,16 +469,16 @@ async def load_chat_history(
 
 
 def _normalize_interface_path(path: str) -> str:
-    """Collapse duplicate trailing segments produced by the old Telegram DM path format.
+    """Collapse duplicate trailing segments produced by an old private-chat path format.
 
-    Old code stored private Telegram chats as ``telegram_bot/<chat_id>/<user_id>``
+    Old code stored private chats as ``example_chat/<chat_id>/<user_id>``
     where for DMs ``chat_id == user_id``, giving a redundant final segment.  The
-    current format is ``telegram_bot/<chat_id>`` with no thread suffix.  When both
+    current format is ``example_chat/<chat_id>`` with no thread suffix.  When both
     formats coexist in the DB, normalising here ensures history_engine treats old
     entries as belonging to the same conversation as new entries.
 
     Only collapses when the last two path segments are identical, e.g.:
-        telegram_bot/5551234567/5551234567 → telegram_bot/5551234567
+        example_chat/5551234567/5551234567 → example_chat/5551234567
     Leaves all other paths untouched.
     """
     if not path:
@@ -558,7 +549,7 @@ async def load_global_chat_history_since(
 ) -> list[dict[str, Any]]:
     """Load recent global chat history excluding live-session paths.
 
-    Returns messages from all interfaces *except* ``discord_live_*`` paths
+    Returns messages from all interfaces *except* ``live_*`` paths
     (those are already replicated into the live session context).  The result
     is ordered chronologically (oldest first) and optionally filtered to
     messages newer than ``since``.
@@ -578,7 +569,7 @@ async def load_global_chat_history_since(
                 query = """
                     SELECT sender_name, sender_id, message_text, created_at, interface_path
                     FROM chat_history_cache
-                    WHERE interface_path NOT LIKE 'discord_live_%%'
+                    WHERE interface_path NOT LIKE 'live_%%'
                 """
                 params: list[Any] = []
                 if since:
@@ -629,7 +620,7 @@ async def load_chat_history_for_guild(
     since: str | None = None,
     limit: int = 100,
 ) -> deque:
-    """Load chat history for all interface paths belonging to a Discord guild.
+    """Load chat history for all interface paths belonging to a server (guild).
 
     This is used by the live sync feature to fetch *text* messages posted in
     the guild, regardless of channel. The returned messages are ordered
@@ -637,7 +628,7 @@ async def load_chat_history_for_guild(
     :func:`load_chat_history`.
 
     Args:
-        guild_id: Discord guild ID
+        guild_id: The server's id
         since: Optional ISO timestamp string. When provided, only messages
             newer than ``since`` are returned.
         limit: Maximum number of messages to retrieve.
@@ -654,7 +645,7 @@ async def load_chat_history_for_guild(
                     FROM chat_history_cache
                     WHERE interface_path LIKE %s
                 """
-                params: list[Any] = [f"discord_{guild_id}_%"]
+                params: list[Any] = [f"live_text_{guild_id}_%"]
                 if since:
                     query += "\n AND created_at > %s"
                     params.append(since)
@@ -698,7 +689,7 @@ async def clear_chat_history(interface_path: str) -> None:
     """Clear all messages for a specific interface path.
 
     Args:
-        interface_path: The interface path to clear (e.g., telegram_bot/123456/2)
+        interface_path: The interface path to clear (e.g., example_chat/123456/2)
     """
     if not interface_path:
         return

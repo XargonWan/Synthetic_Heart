@@ -46,12 +46,13 @@ that a responsive synth is the newest speaker in every chat and so the guard
 matched every conversation, which is a property of an unbounded window rather
 than of the gate itself.
 
-Every conversation that clears both gates is offered to the model, and reaching
-out to one of them is what the run is for: what has to be genuine is the
-*content* (a new, grounded message — never a canned opener, never a restatement
-of its own last message), not the fact of speaking. "I have nothing new to say
-here" is a reason to write something else, not a reason to stay silent while a
-target is offered. Speaking last is not itself a reason to stay silent — the
+Every conversation that clears both gates is offered to the model as an
+opportunity, never an obligation: it may reach out or return `{"actions": []}`,
+and both are successful runs. What has to be genuine is the *content* (a new,
+grounded message — never a canned opener, never a restatement of what it already
+said, in other words or another language). The diary entry is independent of the
+message in both directions: none is needed to justify a message, and a message is
+not needed to justify one. Speaking last is not itself a reason to stay silent — the
 distinction the target list draws is between a thread marked `AWAITING-REPLY`
 and one that is merely idle. Cadence belongs to `GRILLO_OBSERVER_INTERVAL`; the
 last run is tracked in `GRILLO_OBSERVER_LAST_RUN_TS`. Discovery is automatic via
@@ -60,9 +61,14 @@ the plugin registry.
 Independently of where a snippet came from, `message_plugin` refuses at delivery
 any beat message whose text repeats the synth's own recent line in that chat
 (`GRILLO_DUP_SIMILARITY_THRESHOLD`), for every beat type and every chat type,
-private DMs included. Outbound beats stay exempt from the *public-chat* gates —
-reaching out is their purpose — but never from that repeat gate: a duplicate is a
+private DMs included. Outbound beats stay exempt from the *public-chat* gates,
+but never from that repeat gate: a duplicate is a
 duplicate wherever it lands.
+
+All three gates (awaiting-reply, `own_lines`, the repeat guard) read the chat
+history, and the Core writes the persona's delivered lines into it
+(`core/action_parser.py::_persist_outbound_message`), so they hold for every
+interface, extensions included. See "Cognitive homeostasis" in `AGENTS.md`.
 
 Freshness is judged in wall-clock terms, not against the last-run cursor. A run
 that finds a message newer than its cursor but older than one full interval is

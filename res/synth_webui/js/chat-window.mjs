@@ -171,13 +171,13 @@ function createChatTemplate() {
 
 // ---------------------------------------------------------------------------
 // Auto-resize the WinBox chat window to fit content, anchored to the bottom.
-// Grows upward until 65% viewport height; only then enables scroll in body.
+// Grows upward until 75% viewport height; only then enables scroll in body.
 // ---------------------------------------------------------------------------
 function _attachChatAutoResize(winbox, mount) {
     if (!winbox || !mount) return;
 
     const TITLE_BAR_H = 44; // approximate WinBox title-bar height in px
-    const getMaxH = () => Math.floor(window.innerHeight * 0.65);
+    const getMaxH = () => Math.floor(window.innerHeight * 0.75);
     let _rafId = null;
 
     // Once the user manually resizes the chat window (or a saved size was
@@ -222,8 +222,8 @@ function _attachChatAutoResize(winbox, mount) {
             const targetH = Math.min(contentH + TITLE_BAR_H + 8, maxH);
             // Floor for a chat nobody has resized yet: with a short or empty
             // history the content-fit height is tiny and the user had to enlarge
-            // the window on every load. Never above the 65% cap.
-            const comfortH = Math.min(maxH, Math.max(320, Math.floor(window.innerHeight * 0.45)));
+            // the window on every load. Never above the 75% cap.
+            const comfortH = _chatComfortHeight();
             const minH = Math.max(headerH + footerH + TITLE_BAR_H + 24, comfortH);
             const finalH = Math.max(minH, targetH);
 
@@ -260,11 +260,23 @@ function _attachChatAutoResize(winbox, mount) {
     setTimeout(_schedule, 120);
 }
 
-// A chat window below this height is not usable. The comfortable height is 45%
-// of the viewport (at least 320 px), never above the 65% auto-fit cap.
+// A chat window below this height is not usable. The comfortable height is 70%
+// of the viewport (at least 320 px), never above the 75% auto-fit cap.
 function _chatComfortHeight() {
     const vh = window.innerHeight || 0;
-    return Math.min(Math.floor(vh * 0.65), Math.max(320, Math.floor(vh * 0.45)));
+    return Math.min(Math.floor(vh * 0.75), Math.max(320, Math.floor(vh * 0.7)));
+}
+
+// The chat opens on the newest message, also after the window changed size.
+function _scrollChatToEnd() {
+    const go = () => {
+        try {
+            const body = document.querySelector('#chat .synth-chat-body');
+            if (body) body.scrollTop = body.scrollHeight;
+        } catch (e) { /* ignore */ }
+    };
+    go();
+    try { requestAnimationFrame(go); } catch (e) { /* ignore */ }
 }
 
 // On load the window can come back tiny: the auto-fit is content-sized (a thin
@@ -274,6 +286,7 @@ function _chatComfortHeight() {
 function _enforceChatMinHeight(winbox) {
     try {
         if (!winbox || winbox.min || winbox.max || winbox.full) return;
+        _scrollChatToEnd();
         const winEl = winbox.window || winbox.dom || winbox.g || null;
         const current = winEl && winEl.getBoundingClientRect
             ? Math.round(winEl.getBoundingClientRect().height)
@@ -369,7 +382,10 @@ export async function createChatWindow() {
                 dockLabel: 'Chat',
                 dockButton: chatToggleBtn || null,
                 dockClass: 'chat-toggle-btn',
-                className: 'synth-winbox no-close'
+                className: 'synth-winbox no-close',
+                // Opened from the dock (it was minimised, with the size it had saved):
+                // same minimum height and the newest message in view.
+                onrestored: () => { _enforceChatMinHeight(winbox); _scrollChatToEnd(); }
             });
 
             // Auto-grow the WinBox when messages are added (anchored to bottom)

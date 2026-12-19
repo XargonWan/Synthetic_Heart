@@ -4,10 +4,21 @@ Synth Avatar
 Core owns a single profile picture for the synth. Interfaces that can set an
 account avatar use it as their own, and are updated whenever it changes.
 
+The default
+-----------
+
+With nothing uploaded, the avatar is the **SyntH logo** (the heart with the eye, the
+WebUI's app icon, ``res/synth_webui/static/synth_icon_512.png``). It is not special-cased
+anywhere: it is the avatar the Core hands to every interface and extension, its version is
+the hash of the file, and it is pushed to the interfaces that opt in like an uploaded one (the
+start-up catch-up gives a fresh interface its first avatar). ``GET /api/synth_avatar`` serves
+it, and ``GET /api/synth_avatar/info`` says ``"custom": false``. The Telegram user account
+stays off by default (its picture is visible to every contact).
+
 Setting it
 ----------
 
-WebUI → Settings → **Synth Avatar** (``SYNTH_AVATAR``, ``ui_type="avatar"``):
+WebUI → **Persona** → **Avatar** (``SYNTH_AVATAR``, ``ui_type="avatar"``):
 
 1. Choose an image (PNG, JPEG, WebP or GIF, up to 10 MB).
 2. Drag it and zoom (wheel or slider) to frame it. The editor dims everything
@@ -17,11 +28,12 @@ WebUI → Settings → **Synth Avatar** (``SYNTH_AVATAR``, ``ui_type="avatar"``)
    re-encodes it (Pillow; centered square crop, EXIF rotation applied, metadata
    dropped), stores it as ``<data root>/avatar/synth_avatar.png`` and pushes it
    to the interfaces. The per-interface result is shown next to the buttons.
-   **Remove avatar** clears it and notifies the interfaces too.
+   **Remove avatar** deletes the uploaded picture, puts the SyntH logo back and pushes it to the
+   interfaces too (it is disabled while the logo is what is shown).
    **Resend avatar** pushes the stored picture to every opted-in interface again,
    ignoring the "already applied" shortcut: use it to bring back an account whose
    picture was changed elsewhere, to repair a push that failed, or to give a
-   newly switched-on interface its first avatar. Under the buttons each interface
+   newly switched-on interface its avatar at once. Under the buttons each interface
    shows **up to date**, **not applied yet** or **not enabled**.
 
 All three buttons, and the browser's "Choose file" button, use the same
@@ -64,10 +76,12 @@ Core remembers, per interface, the version it last applied successfully
 again (providers rate-limit profile changes; Discord allows only a few a hour). A
 failed push records nothing, so it is retried on the next change.
 
-Twenty seconds after start-up, and after an interface is switched on, core runs a
-**catch-up**: it updates only interfaces that already received an avatar from here
-and are now out of date. It never makes a *first* change to an account — that
-takes an upload or **Resend avatar**.
+Twenty seconds after start-up, when an extension's interface connects (a restart of the
+extension, an update, the first time it comes online) and after an interface is switched
+on, core runs a **catch-up**: it brings every interface whose picture is out of date up to
+date, a first avatar included. The per-interface ``<INTERFACE>_USE_SYNTH_AVATAR`` option
+is the consent: with it off the interface refuses and nothing changes on the account.
+**Resend avatar** is for when the picture was changed elsewhere or a push failed.
 
 Interface support
 -----------------
@@ -89,7 +103,7 @@ except the Telegram user account, whose picture is visible to all contacts.
      - ``ClientUser.edit(avatar=bytes)``; a refused change (rate limit) is
        logged and retried on the next change or resend.
      - **Implemented**, ``DISCORD_BOT_USE_SYNTH_AVATAR``.
-   * - ``matrix_chat`` (matrix-nio 0.24)
+   * - ``matrix`` (matrix-nio 0.24)
      - ``AsyncClient.upload`` then ``set_avatar(mxc://...)``. Removal is not
        applied (Matrix has no portable "no avatar").
      - **Implemented**, ``MATRIX_CHAT_USE_SYNTH_AVATAR``.
@@ -106,6 +120,6 @@ except the Telegram user account, whose picture is visible to all contacts.
    * - ``synth_webui``
      - Reads ``GET /api/synth_avatar`` directly.
      - Not applicable.
-   * - ``openai_api_server``, ``vessel_interface``, ``interface_dev/*``
+   * - ``openai_api``, ``vessel_interface``, ``interface_dev/*``
      - No account/profile concept.
      - Not applicable.

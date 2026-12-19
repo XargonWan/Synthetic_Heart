@@ -46,18 +46,21 @@ GRILLO_OBLIGATIONS = {
 # incident each one answers.
 OBSERVER_OBLIGATIONS = {
     # A quiet network is the reason the beat runs — it must not read as "stay silent".
-    "quiet network is the point": "you are not a passive logger",
-    "quiet network framing kept": "exactly the situation this run is for",
+    "not a passive logger": "you are not a passive logger",
+    "reaching out is an opportunity, not an obligation": (
+        "an OPPORTUNITY to start a conversation, never an obligation"
+    ),
+    "silence is an equally successful outcome": "equally successful outcomes",
     # Content must be genuine, not scripted.
     "content over speaking": "what must stay genuine is the CONTENT",
     "no scripted opener": "never a canned or scripted opener",
     "no repeatable message": "would look the same tomorrow",
     "never announces itself": "checking in",
-    "reaching out is the purpose of the beat": (
-        "reaching out to it is the purpose of the beat"
-    ),
-    # The initiative must be grounded in an internal state.
-    "grounded in a diary entry": "create_personal_diary_entry",
+    # The diary is independent of speaking, in both directions.
+    "diary independent of speaking": "DIARY (independent of speaking)",
+    "diary only for something of its own": "genuinely yours",
+    "no diary receipt for a message": "Never write one just to log",
+    "no skipping a real thought": "do not skip it",
     # Routing: the snippet's own path, verbatim.
     "reply to the snippet's own path": "copy that snippet's own interface_path verbatim",
     "default target is the first/active chat": "DEFAULT TARGET",
@@ -78,6 +81,7 @@ OBSERVER_OBLIGATIONS = {
         "is NOT marked AWAITING-REPLY or LIVE-CONVERSATION"
     ),
     "silence is not the goal": "silence is not",
+    "rewording is not new": "is not new just because you can put it in other words",
     # Stale context.
     "stale context section present": "STALE CONTEXT",
     "no fabricated reply id": "never fabricate a reply_message_id",

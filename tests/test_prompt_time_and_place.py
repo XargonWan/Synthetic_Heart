@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from types import SimpleNamespace
 from typing import Any
 
 from core import time_zone_utils as tzu
@@ -68,61 +67,3 @@ def test_the_configured_location_wins_over_the_zone(monkeypatch: Any) -> None:
     monkeypatch.setattr(tzu, "_TZ", "UTC")
     monkeypatch.setattr(tzu, "_PROMPT_LOCATION", "Dragonja valley,Slovenia")
     assert tzu.get_local_location() == "Dragonja valley,Slovenia"
-
-
-# -- the [House] block: rough place instead of the pinpoint -----------------
-
-HOUSE = {
-    "location_name": "home",
-    "latitude": 45.4723,
-    "longitude": 13.6732,
-    "country": "SI",
-    "time_zone": "Europe/Ljubljana",
-    "elevation": 20,
-}
-
-
-def _bare_plugin(core_config: dict[str, Any] | None = None) -> Any:
-    """A plugin instance with no boot side effects, just what the block needs."""
-    from plugins.home_assistant.home_assistant import HomeAssistantPlugin
-
-    plugin = object.__new__(HomeAssistantPlugin)
-    plugin._core_config = dict(core_config or {})
-    plugin._client = SimpleNamespace(states={})
-    plugin.is_enabled = lambda: True
-    return plugin
-
-
-def _with_label(monkeypatch: Any, label: str) -> None:
-    from core.config_manager import config_registry
-
-    real = config_registry.get_value
-    monkeypatch.setattr(
-        config_registry,
-        "get_value",
-        lambda key, default=None, **kw: (
-            label if key == "HASS_LOCATION_LABEL" else real(key, default, **kw)
-        ),
-    )
-
-
-def test_the_house_block_names_the_rough_location(monkeypatch: Any) -> None:
-    _with_label(monkeypatch, "the Dragonja valley")
-    line = _bare_plugin(HOUSE)._render_location()
-
-    assert "the Dragonja valley" in line
-    assert "45.4723" not in line and "13.6732" not in line, "no pinpoint"
-    assert "SI" in line, "the country still places the household"
-    assert "timezone Europe/Ljubljana" in line, "the clock is still stated"
-
-
-def test_without_a_label_the_coordinates_are_kept(monkeypatch: Any) -> None:
-    _with_label(monkeypatch, "")
-    assert "45.4723, 13.6732" in _bare_plugin(HOUSE)._render_location()
-
-
-def test_a_house_with_no_coordinates_still_renders_its_place(monkeypatch: Any) -> None:
-    _with_label(monkeypatch, "")
-    line = _bare_plugin({"location_name": "home", "country": "SI"})._render_location()
-    assert line.startswith("home")
-    assert " at " not in line

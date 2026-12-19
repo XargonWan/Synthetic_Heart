@@ -1114,9 +1114,9 @@ def _voiceover_harness(monkeypatch, engine_reply):
             {
                 "engine": engine_name,
                 "native_tools": native_tools,
-                "system": (prompt.get("input") or {})
-                .get("payload", {})
-                .get("system", ""),
+                # The persona of a chat prompt is in ``instructions``.
+                "system": prompt.get("instructions", ""),
+                "agent_mode": prompt.get("agent_mode"),
                 "text": (prompt.get("input") or {}).get("payload", {}).get("text", ""),
             }
         )
@@ -1132,13 +1132,12 @@ def _voiceover_harness(monkeypatch, engine_reply):
     async def fake_build_prompt_request(
         message, context_memory, interface_name=None, **kw
     ):
+        # The shape of the real chat prompt: persona in ``instructions``, the
+        # conversation in ``context``, the message in ``input.payload.text``.
         return {
-            "input": {
-                "payload": {
-                    "system": "FULL PERSONA SYSTEM PROMPT",
-                    "text": getattr(message, "text", ""),
-                }
-            }
+            "instructions": "FULL PERSONA SYSTEM PROMPT",
+            "context": {"history_current_chat": ["Jay: ciao"]},
+            "input": {"payload": {"text": getattr(message, "text", "")}},
         }
 
     monkeypatch.setattr(
@@ -1165,6 +1164,7 @@ async def test_persona_voiceover_prose_success(monkeypatch):
     # The full persona system prompt was used, and the instruction carries
     # both the agent result and the goal.
     assert call["system"] == "FULL PERSONA SYSTEM PROMPT"
+    assert not call["agent_mode"]
     assert "E:/Media/Music/unsorted" in call["text"]
     assert "pull the song" in call["text"]
 

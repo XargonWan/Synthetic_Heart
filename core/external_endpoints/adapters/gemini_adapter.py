@@ -369,11 +369,17 @@ class GeminiAdapter(BaseProtocolAdapter):
             config_kwargs: dict[str, Any] = {}
             raw_tools = kwargs.pop("tools", None)
             raw_tool_choice = kwargs.pop("tool_choice", None)
+            search_grounding = kwargs.pop("search_grounding", False) is True
             if system_instruction:
                 config_kwargs["system_instruction"] = system_instruction
             # Enforce JSON output — SyntH action parser requires structured JSON.
             config_kwargs["response_mime_type"] = "application/json"
             sdk_tools = _normalize_gemini_tools_for_sdk(raw_tools, types)
+            if search_grounding:
+                sdk_tools = [
+                    *(sdk_tools or []),
+                    types.Tool(google_search=types.GoogleSearch()),
+                ]
             if sdk_tools:
                 config_kwargs["tools"] = sdk_tools
 

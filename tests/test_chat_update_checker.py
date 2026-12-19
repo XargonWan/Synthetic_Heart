@@ -3,7 +3,6 @@ import asyncio
 from datetime import UTC, datetime
 
 from core import chat_update_checker as cuc
-from core import recent_chats
 
 
 @pytest.mark.asyncio
@@ -67,11 +66,12 @@ async def test_db_unavailable_fallback(monkeypatch):
     # start from empty state
     checker._last_count = 0
 
-    async def fake_get_last_active_chats():
-        return [1, 2]
+    async def fake_list_interface_paths():
+        return [{"interface_path": "a/1"}, {"interface_path": "a/2"}]
 
+    # the fallback counts the registered interface paths (core.interface_paths)
     monkeypatch.setattr(
-        recent_chats, "get_last_active_chats", fake_get_last_active_chats
+        "core.interface_paths.list_interface_paths", fake_list_interface_paths
     )
 
     res = await checker.check_for_updates()

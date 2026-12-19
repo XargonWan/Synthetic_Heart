@@ -1,7 +1,7 @@
 """The recursive plugin scan must never import a plugin's own test tree.
 
-Importing ``plugins/<plugin>/tests/conftest.py`` (upstream's retroxr plugin
-ships one) runs ``from tests.conftest import ...``, which imports the
+Importing ``plugins/<plugin>/tests/conftest.py`` (a world plugin may ship one)
+runs ``from tests.conftest import ...``, which imports the
 repository's ``tests`` package. That package installs stand-ins for
 ``telegram``, ``telegram.error`` and ``telegram.ext`` into ``sys.modules`` and
 imports pytest, so a live process binds the stub ``ApplicationBuilder`` and
@@ -41,17 +41,14 @@ def test_no_test_file_is_ever_a_plugin_candidate() -> None:
     assert offenders == []
 
 
-def test_the_retroxr_plugin_loads_while_its_own_tests_do_not() -> None:
-    plugin = REPO_ROOT / "plugins" / "rift_vessel" / "retroxr" / "retroxr.py"
-    conftest = (
-        REPO_ROOT / "plugins" / "rift_vessel" / "retroxr" / "tests" / "conftest.py"
-    )
+def test_a_plugin_loads_while_its_own_tests_do_not(tmp_path: Path) -> None:
+    """The case that caused an outage: a plugin folder's ``tests/conftest.py`` was imported as a plugin."""
+    root = tmp_path / "plugins"
+    plugin = root / "world" / "world.py"
+    conftest = root / "world" / "tests" / "conftest.py"
 
-    assert plugin.exists(), "the retroxr plugin itself must keep loading"
-    assert conftest.exists(), "the case that caused the outage must stay in the tree"
-
-    assert is_plugin_candidate(plugin) is True
-    assert is_plugin_candidate(conftest) is False
+    assert is_plugin_candidate(plugin, root) is True
+    assert is_plugin_candidate(conftest, root) is False
 
 
 def test_a_checkout_under_a_tests_directory_still_loads_its_plugins(

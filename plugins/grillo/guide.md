@@ -26,6 +26,16 @@ four recovery loops and recover one failed turn four times. The plugin class is
 also loaded from two module files (this one and the `plugins/grillo_plugin.py`
 shim), which the loader now collapses to a single instance.
 
+## Open outcome
+
+A beat is an opportunity, not a quota. The reflective beats (`tag_elaboration`,
+`self_reflection`, `curiosity`, `relationship`, `temporal_reflection`) get
+`BEAT_OPEN_OUTCOME` (in `common_instructions.py`) appended where they are
+enqueued: the diary entry is written only when something is genuinely the
+persona's own, and `{"actions": []}` is a successful beat. The consolidation beats
+do not get it, because they must produce their output. This keeps a beat with
+nothing new from minting a fresh memory that starts without recall fatigue.
+
 ## Beat types
 
 Each beat sub-plugin lives in its own sub-folder under `plugins/grillo/` with a

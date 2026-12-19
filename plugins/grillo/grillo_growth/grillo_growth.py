@@ -32,6 +32,7 @@ Alongside the growth reflection, SyntH may also rewrite her likes and dislikes
 from __future__ import annotations
 
 import asyncio
+import math
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -572,7 +573,9 @@ class GrilloGrowthPlugin:
         delta = (
             target.astimezone(timezone.utc) - now_utc.astimezone(timezone.utc)
         ).total_seconds()
-        return max(0, int(delta))
+        # ceil, not int(): a wake-up truncated to the second lands a fraction
+        # early, the due time is still ahead, and the beat would fire again in a loop.
+        return max(0, math.ceil(delta))
 
     # -------------------------------------------------------- reflection build
 
@@ -758,11 +761,7 @@ class GrilloGrowthPlugin:
                 log_error(
                     f"[grillo_growth] Could not load Cortex engine '{active_cortex}': {e}"
                 )
-                try:
-                    engine = registry.load_engine("manual")
-                except Exception as e2:
-                    log_error(f"[grillo_growth] Manual fallback failed: {e2}")
-                    return None
+                return None
 
         parsed = await self._generate_and_parse(engine, prompt)
 
@@ -1396,11 +1395,7 @@ class GrilloGrowthPlugin:
                 log_error(
                     f"[grillo_growth] Could not load Cortex engine '{active_cortex}': {e}"
                 )
-                try:
-                    engine = registry.load_engine("manual")
-                except Exception as e2:
-                    log_error(f"[grillo_growth] Manual fallback failed: {e2}")
-                    return None
+                return None
 
         parsed = await self._generate_and_parse(engine, prompt)
         if parsed is None:

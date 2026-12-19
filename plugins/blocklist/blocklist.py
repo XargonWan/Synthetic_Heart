@@ -136,6 +136,65 @@ async def get_blocked_users() -> List[Dict]:
             return []
 
 
+async def block_command(*args: str) -> str:
+    """Block a user by ID."""
+    try:
+        user_id = int(args[0])
+        await block_user(user_id)
+        return f"🚫 User {user_id} blocked."
+    except (ValueError, IndexError):
+        return "❌ Use: `/block <user_id>`"
+    except Exception as e:
+        return f"❌ Error blocking user: {e}"
+
+
+async def unblock_command(*args: str) -> str:
+    """Unblock a user by ID."""
+    try:
+        user_id = int(args[0])
+        await unblock_user(user_id)
+        return f"✅ User {user_id} unblocked."
+    except (ValueError, IndexError):
+        return "❌ Use: `/unblock <user_id>`"
+    except Exception as e:
+        return f"❌ Error unblocking user: {e}"
+
+
+async def block_list_command(*args: str) -> str:
+    """List all blocked users."""
+    try:
+        blocked = await get_blocked_users()
+        if not blocked:
+            return "✅ No users blocked."
+        return "🚫 Blocked users:\n" + "\n".join(map(str, blocked))
+    except Exception as e:
+        return f"❌ Error getting blocked users: {e}"
+
+
+def register_blocklist_commands() -> None:
+    """Announce ``/block``, ``/unblock`` and ``/block_list`` (and tell ``/help``)."""
+    from core.command_registry import register_command
+
+    register_command(
+        "block",
+        block_command,
+        usage="/block <user_id>",
+        description="Block a user",
+    )
+    register_command(
+        "unblock",
+        unblock_command,
+        usage="/unblock <user_id>",
+        description="Unblock a user",
+    )
+    register_command(
+        "block_list",
+        block_list_command,
+        usage="/block_list",
+        description="List blocked users",
+    )
+
+
 class BlocklistPlugin:
     """Plugin for user blocking and management."""
 
@@ -144,6 +203,7 @@ class BlocklistPlugin:
     def __init__(self):
         register_plugin("blocklist", self)
         log_info("[blocklist] BlocklistPlugin initialized and registered")
+        register_blocklist_commands()
 
     def get_supported_action_types(self):
         return ["block_user", "unblock_user", "is_user_blocked", "get_blocked_users"]

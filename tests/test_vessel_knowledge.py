@@ -1,525 +1,689 @@
-"""Tests for the Rift Vessel game knowledge base (Minecraft adapter).
+"""How the Vessel consults what a world knows (``plugins/rift_vessel/knowledge_client.py``).
 
-The knowledge base is *reference material only* (AGENTS.md §5c — the spontaneity
-rule): it never scripts what Synth does, it only tells cognition/the
-goal-expansion Drone how the world works so sub-steps get ordered correctly
-(gather the prerequisite tool before the ore that needs it).
+The Vessel owns the *how* (order of the sources, cache, distilling, network, provenance); a
+connector says *what* its world is, as data: a :class:`WorldCard`, a :class:`Subject`, and, for what
+only the game can tell, ``inspect``. The design is in
+``docs/plugin_platform/vessel_knowledge_design.rst`` (it is still evolving).
 
-The KB is now backed by the **live minecraft.wiki** via
-:mod:`plugins.rift_vessel.minecraft.wiki_client`, with an incremental on-disk
-cache and a one-time LLM summary per page. These tests exercise the pieces
-**without any network or LLM**:
-
-* :func:`wiki_client.lookup` — cache hit, offline fallback, and the
-  ``cache_only`` (will-beat) path that must never fetch or summarise;
-* ``MinecraftConnector.lookup_knowledge`` delegates to the client and stays
-  fail-safe on odd input;
-* the ``lookup_knowledge`` world verb is exposed with a keyword-free schema and
-  declares **no** ``external_effects`` (Fast Lane only, constraint #1);
-* the ``_act_lookup_knowledge`` handler returns a well-formed
-  ``VesselActionResult`` and never raises into the chain.
-
-``wiki_client._CACHE_DIR`` is redirected to a ``tmp_path`` and the live API
-functions are monkeypatched, so nothing here touches disk state, the network,
-or the Cortex engine.
+No network, no model, no database: the wiki, the web and the distilling are stubs.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
-from plugins.rift_vessel.minecraft import wiki_client
-from plugins.rift_vessel.minecraft.minecraft import MinecraftConnector
-from plugins.rift_vessel.vessel_base import VesselActionResult
+from plugins.rift_vessel import knowledge_client as kc
+from plugins.rift_vessel.knowledge_client import (
+    KnowledgeSource,
+    Subject,
+    WorldCard,
+    consult,
+    consult_for,
+    subjects_from_query,
+)
+
+WIKI = KnowledgeSource(
+    type="mediawiki",
+    name="wiki",
+    api_url="https://wiki.example/api.php",
+    page_url="https://wiki.example/w/",
+)
+WEB = KnowledgeSource(type="web_search", name="web", site="example.org")
+WORLD = KnowledgeSource(type="world")
 
 
-# ---------------------------------------------------------------------------
-# Fixtures — isolate the on-disk cache and block the network/LLM
-# ---------------------------------------------------------------------------
+def card(*sources: KnowledgeSource, version: str = "1.0", style: str = "") -> WorldCard:
+    return WorldCard(
+        game="Tiny", version=version, kinds=("item",), sources=sources, style=style
+    )
+
+
+class Net:
+    """The wiki, the web and the distilling, as stubs that record what they were asked."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.searched: list[str] = []
+        self.fetched: list[str] = []
+        self.web: list[str] = []
+        self.pages: dict[str, str] = {}
+        self.hits: dict[str, list[str]] = {}
+        self.web_hits: list[dict[str, str]] = []
+        monkeypatch.setattr(kc, "search_wiki", self._search)
+        monkeypatch.setattr(kc, "fetch_page_plaintext", self._fetch)
+        monkeypatch.setattr(kc, "web_search", self._web)
+        monkeypatch.setattr(kc, "summarize", self._summarize)
+
+    async def _search(
+        self, source: KnowledgeSource, query: str, limit: int = 3
+    ) -> list[str]:
+        self.searched.append(query)
+        return self.hits.get(query, [])[:limit]
+
+    async def _fetch(
+        self, source: KnowledgeSource, title: str, max_chars: int = 6000
+    ) -> str:
+        self.fetched.append(title)
+        return self.pages.get(title, "")
+
+    async def _web(self, query: str, limit: int = 3) -> list[dict[str, str]]:
+        self.web.append(query)
+        return self.web_hits
+
+    async def _summarize(self, card: WorldCard, title: str, extract: str) -> str:
+        return f"summary of {title}"
 
 
 @pytest.fixture
-def cache_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Redirect the wiki cache to a temp dir so tests never touch real cache."""
-    d = tmp_path / "wiki" / "cache"
-    monkeypatch.setattr(wiki_client, "_CACHE_DIR", d)
-    return d
+def net(monkeypatch: pytest.MonkeyPatch) -> Net:
+    return Net(monkeypatch)
 
 
-def _seed_cache(cache_dir: Path, title: str, summary: str) -> None:
-    """Write a cached page record the way ``_write_cache`` would."""
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    slug = wiki_client._slug(title)
-    (cache_dir / f"{slug}.json").write_text(
-        json.dumps(
-            {
-                "title": title,
-                "url": wiki_client._PAGE_URL + title.replace(" ", "_"),
-                "raw_extract": "raw " + summary,
-                "summary": summary,
-                "fetched_at": 0.0,
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+@pytest.fixture
+def cache(tmp_path: Path) -> Path:
+    return tmp_path / "cache"
+
+
+def seed(
+    cache: Path, world: WorldCard, title: str, summary: str, source: str = "wiki"
+) -> None:
+    kc.write_cache(
+        kc.version_dir(cache, world),
+        {"title": title, "summary": summary, "url": "u", "source": source},
     )
 
 
-# ---------------------------------------------------------------------------
-# wiki_client.lookup — cache hit (no network/LLM)
-# ---------------------------------------------------------------------------
+# ------------------------------------------------------------------ the card
+
+
+def test_a_card_keeps_only_what_is_well_formed_and_bounded() -> None:
+    parsed = WorldCard.from_dict(
+        {
+            "game": "Skyrim",
+            "version": "1.6",
+            "kinds": ["Weapon", "SPELL", ""] + ["k"] * 100,
+            "sources": [
+                {"type": "world"},
+                {
+                    "type": "mediawiki",
+                    "api_url": "https://en.uesp.net/w/api.php",
+                    "page_url": "https://en.uesp.net/wiki/",
+                },
+                {"type": "mediawiki", "api_url": "http://insecure.example/api.php"},
+                {"type": "mediawiki"},
+                {"type": "ftp", "api_url": "ftp://x"},
+                {"type": "web_search", "site": "uesp.net"},
+                {
+                    "type": "notes",
+                    "notes": [
+                        {"title": "Iron", "text": "A metal.", "tags": ["Iron"]},
+                        {"title": "", "text": "x"},
+                    ],
+                },
+            ],
+            "style": "effects, where it is found",
+        }
+    )
+    assert (
+        parsed is not None
+        and parsed.game == "Skyrim"
+        and len(parsed.kinds) <= kc.MAX_KINDS
+    )
+    assert parsed.kinds[:2] == ("weapon", "spell")
+    assert [s.type for s in parsed.sources] == [
+        "world",
+        "mediawiki",
+        "web_search",
+        "notes",
+    ]
+    assert parsed.sources[3].notes == (
+        {"title": "Iron", "text": "A metal.", "url": "", "tags": ["iron"]},
+    )
+    assert parsed.hosts() == {"en.uesp.net"}
+    assert (
+        WorldCard.from_dict(parsed.to_dict()) == parsed
+    )  # it travels as JSON and comes back whole
+
+
+@pytest.mark.parametrize("raw", [None, "x", {}, {"game": ""}, {"sources": []}])
+def test_something_that_is_not_a_card_is_no_card(raw: Any) -> None:
+    assert WorldCard.from_dict(raw) is None
+
+
+def test_a_card_never_makes_the_vessel_hold_more_than_the_bounds_allow() -> None:
+    parsed = WorldCard.from_dict(
+        {"game": "G", "sources": [{"type": "web_search"}] * 50, "style": "s" * 5000}
+    )
+    assert (
+        parsed is not None
+        and len(parsed.sources) == kc.MAX_SOURCES
+        and len(parsed.style) <= 300
+    )
+
+
+def test_the_summary_prompt_says_how_the_world_works_never_what_to_do() -> None:
+    prompt = card(WIKI, style="Effects and requirements.").build_summary_prompt(
+        "Iron", "text", 300
+    )
+    assert (
+        "Tiny" in prompt
+        and "Do NOT suggest goals" in prompt
+        and "Effects and requirements." in prompt
+    )
+
+
+def test_a_subject_needs_a_name_and_a_query_is_split_without_being_read() -> None:
+    assert Subject.from_dict({"id": "0001"}) == Subject(name="0001", id="0001")
+    assert Subject.from_dict({"kind": "item"}) is None and Subject.from_dict(3) is None
+    assert [
+        s.name for s in subjects_from_query("iron ore, stone pickaxe\nfurnace", "ITEM")
+    ] == [
+        "iron ore",
+        "stone pickaxe",
+        "furnace",
+    ]
+    assert (
+        subjects_from_query("a, b, c, d, e, f, g")[-1].name == "e"
+    )  # a handful at a time
+
+
+# ----------------------------------------------------------------- the chain
 
 
 @pytest.mark.asyncio
-async def test_lookup_serves_cached_summary_without_fetch(
-    cache_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _seed_cache(cache_dir, "Iron Ore", "Iron ore needs a stone pickaxe.")
-
-    async def _boom_fetch(*_a: object, **_k: object) -> str:  # pragma: no cover
-        raise AssertionError("fetch_page_plaintext must not be called on a cache hit")
-
-    async def _boom_summary(*_a: object, **_k: object) -> str:  # pragma: no cover
-        raise AssertionError("_summarize must not be called on a cache hit")
-
-    # Search resolves to the cached title; fetch/summarise must not run.
-    async def _search(_q: str, limit: int = 3) -> list[str]:
-        return ["Iron Ore"]
-
-    monkeypatch.setattr(wiki_client, "search_wiki", _search)
-    monkeypatch.setattr(wiki_client, "fetch_page_plaintext", _boom_fetch)
-    monkeypatch.setattr(wiki_client, "_summarize", _boom_summary)
-
-    notes = await wiki_client.lookup("iron_ore", limit=3)
+async def test_the_cache_answers_first_and_asks_nobody(net: Net, cache: Path) -> None:
+    world = card(WIKI, WEB, WORLD)
+    seed(cache, world, "Iron Ore", "Mine it with a stone pickaxe.")
+    notes = await consult(cache, world, [Subject("Iron Ore")], 3)
     assert notes == [
         {
             "title": "Iron Ore",
-            "text": "Iron ore needs a stone pickaxe.",
-            "url": wiki_client._PAGE_URL + "Iron_Ore",
+            "text": "Mine it with a stone pickaxe.",
+            "url": "u",
+            "source": "wiki",
         }
     ]
-
-
-# ---------------------------------------------------------------------------
-# wiki_client.lookup — miss => fetch + summarise + cache (mocked)
-# ---------------------------------------------------------------------------
+    assert net.searched == [] and net.web == []
 
 
 @pytest.mark.asyncio
-async def test_lookup_fetches_summarises_and_caches_on_miss(
-    cache_dir: Path, monkeypatch: pytest.MonkeyPatch
+async def test_a_miss_is_fetched_distilled_cached_and_served_from_the_cache_next_time(
+    net: Net, cache: Path
 ) -> None:
-    async def _search(_q: str, limit: int = 3) -> list[str]:
-        return ["Diamond"]
-
-    async def _fetch(_title: str, max_chars: int = 6000) -> str:
-        return "Diamond ore requires an iron pickaxe."
-
-    async def _summary(_title: str, _extract: str) -> str:
-        return "Mine diamond ore with an iron pickaxe or better."
-
-    monkeypatch.setattr(wiki_client, "search_wiki", _search)
-    monkeypatch.setattr(wiki_client, "fetch_page_plaintext", _fetch)
-    monkeypatch.setattr(wiki_client, "_summarize", _summary)
-
-    notes = await wiki_client.lookup("diamond_ore", limit=1)
-    assert notes == [
+    world = card(WIKI)
+    net.hits["Diamond Ore"] = ["Diamond"]
+    net.pages["Diamond"] = "long page"
+    first = await consult(cache, world, [Subject("Diamond Ore")], 1)
+    assert first == [
         {
             "title": "Diamond",
-            "text": "Mine diamond ore with an iron pickaxe or better.",
-            "url": wiki_client._PAGE_URL + "Diamond",
+            "text": "summary of Diamond",
+            "url": "https://wiki.example/w/Diamond",
+            "source": "wiki",
         }
     ]
-    # The summary was cached to disk for next time.
-    cached = json.loads((cache_dir / "diamond.json").read_text(encoding="utf-8"))
-    assert cached["summary"] == "Mine diamond ore with an iron pickaxe or better."
-
-
-# ---------------------------------------------------------------------------
-# wiki_client.lookup — offline fallback to cached pages
-# ---------------------------------------------------------------------------
+    again = await consult(cache, world, [Subject("Diamond")], 1, cache_only=True)
+    assert again[0]["text"] == "summary of Diamond"
+    assert net.fetched == ["Diamond"]
 
 
 @pytest.mark.asyncio
-async def test_lookup_offline_falls_back_to_cache(
-    cache_dir: Path, monkeypatch: pytest.MonkeyPatch
+async def test_the_automatic_path_never_touches_the_network_the_game_or_the_model(
+    net: Net, cache: Path
 ) -> None:
-    _seed_cache(cache_dir, "Stone Pickaxe", "Crafted from cobblestone and sticks.")
+    async def inspect(subject: Subject) -> dict[str, Any]:
+        raise AssertionError("the game was asked")
 
-    # Simulate offline: search returns nothing.
-    async def _empty_search(_q: str, limit: int = 3) -> list[str]:
-        return []
-
-    async def _boom_fetch(*_a: object, **_k: object) -> str:  # pragma: no cover
-        raise AssertionError("no fetch when falling back to cache")
-
-    monkeypatch.setattr(wiki_client, "search_wiki", _empty_search)
-    monkeypatch.setattr(wiki_client, "fetch_page_plaintext", _boom_fetch)
-
-    notes = await wiki_client.lookup("stone_pickaxe", limit=3)
-    assert len(notes) == 1
-    assert notes[0]["title"] == "Stone Pickaxe"
-    assert notes[0]["text"] == "Crafted from cobblestone and sticks."
-
-
-# ---------------------------------------------------------------------------
-# wiki_client.lookup — cache_only never touches network/LLM
-# ---------------------------------------------------------------------------
+    world = card(WIKI, WEB, WORLD)
+    assert (
+        await consult(
+            cache, world, [Subject("wood")], 3, cache_only=True, inspect=inspect
+        )
+        == []
+    )
+    assert net.searched == [] and net.web == []
 
 
 @pytest.mark.asyncio
-async def test_lookup_cache_only_serves_cache_and_never_fetches(
-    cache_dir: Path, monkeypatch: pytest.MonkeyPatch
+async def test_offline_it_gives_what_is_cached_and_never_raises(
+    net: Net, cache: Path
 ) -> None:
-    _seed_cache(cache_dir, "Wood", "Punch trees to get logs; craft planks.")
-
-    async def _boom_search(*_a: object, **_k: object) -> list[str]:  # pragma: no cover
-        raise AssertionError("cache_only must not search the wiki")
-
-    async def _boom_fetch(*_a: object, **_k: object) -> str:  # pragma: no cover
-        raise AssertionError("cache_only must not fetch pages")
-
-    monkeypatch.setattr(wiki_client, "search_wiki", _boom_search)
-    monkeypatch.setattr(wiki_client, "fetch_page_plaintext", _boom_fetch)
-
-    notes = await wiki_client.lookup("wood", limit=3, cache_only=True)
-    assert len(notes) == 1
-    assert notes[0]["title"] == "Wood"
+    world = card(WIKI)
+    seed(cache, world, "Stone Pickaxe", "Needs wood and cobblestone.")
+    assert (await consult(cache, world, [Subject("Stone Pickaxe")], 3))[0][
+        "title"
+    ] == "Stone Pickaxe"
+    assert await consult(cache, world, [Subject("Unknown Thing")], 3) == []
+    assert await consult(cache, world, [], 3) == []
 
 
 @pytest.mark.asyncio
-async def test_lookup_cache_only_empty_cache_returns_nothing(
-    cache_dir: Path, monkeypatch: pytest.MonkeyPatch
+async def test_a_new_game_version_does_not_read_the_notes_of_the_old_one(
+    net: Net, cache: Path
 ) -> None:
-    async def _boom_search(*_a: object, **_k: object) -> list[str]:  # pragma: no cover
-        raise AssertionError("cache_only must not search the wiki")
-
-    monkeypatch.setattr(wiki_client, "search_wiki", _boom_search)
-
-    notes = await wiki_client.lookup("anything", limit=3, cache_only=True)
-    assert notes == []
-
-
-@pytest.mark.asyncio
-async def test_lookup_empty_query_returns_nothing(cache_dir: Path) -> None:
-    assert await wiki_client.lookup("", limit=3) == []
-
-
-# ---------------------------------------------------------------------------
-# MinecraftConnector.lookup_knowledge — delegates + fail-safe
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_connector_lookup_knowledge_delegates(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    captured: dict[str, object] = {}
-
-    async def _lookup(query: str, limit: int = 3, *, cache_only: bool = False):
-        captured["query"] = query
-        captured["limit"] = limit
-        captured["cache_only"] = cache_only
-        return [{"title": "T", "text": "fact", "url": "u"}]
-
-    monkeypatch.setattr(wiki_client, "lookup", _lookup)
-
-    connector = MinecraftConnector()
-    results = await connector.lookup_knowledge("iron_ore", limit=3)
-    assert results == [{"title": "T", "text": "fact", "url": "u"}]
-    assert captured == {"query": "iron_ore", "limit": 3, "cache_only": False}
-
-
-@pytest.mark.asyncio
-async def test_connector_lookup_knowledge_passes_cache_only(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    captured: dict[str, object] = {}
-
-    async def _lookup(query: str, limit: int = 3, *, cache_only: bool = False):
-        captured["cache_only"] = cache_only
-        return []
-
-    monkeypatch.setattr(wiki_client, "lookup", _lookup)
-
-    connector = MinecraftConnector()
-    await connector.lookup_knowledge("iron_ore", limit=5, cache_only=True)
-    assert captured["cache_only"] is True
-
-
-@pytest.mark.asyncio
-async def test_connector_lookup_knowledge_bad_limit_is_fail_safe(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def _lookup(query: str, limit: int = 3, *, cache_only: bool = False):
-        assert isinstance(limit, int)
-        return []
-
-    monkeypatch.setattr(wiki_client, "lookup", _lookup)
-
-    connector = MinecraftConnector()
-    # A garbage limit must not raise — it falls back to the default.
-    results = await connector.lookup_knowledge("iron_ore", limit="nope")  # type: ignore[arg-type]
-    assert isinstance(results, list)
-
-
-@pytest.mark.asyncio
-async def test_connector_lookup_knowledge_never_raises(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def _boom(*_a: object, **_k: object):
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(wiki_client, "lookup", _boom)
-
-    connector = MinecraftConnector()
-    # A client failure degrades to an empty list, never propagates.
-    assert await connector.lookup_knowledge("iron_ore") == []
-
-
-# ---------------------------------------------------------------------------
-# Verb schema — exposed, keyword-free, Fast-Lane only (constraint #1)
-# ---------------------------------------------------------------------------
-
-
-def test_lookup_knowledge_verb_is_exposed_and_fast_lane() -> None:
-    connector = MinecraftConnector()
-    actions = connector.get_world_actions()
-    assert "lookup_knowledge" in actions
-    schema = actions["lookup_knowledge"]
-    assert schema["required_fields"] == ["query"]
-    assert "limit" in schema["optional_fields"]
-    assert schema["security_level"] == "low"
-    # Constraint #1: vessel verbs never declare external_effects (Fast Lane).
-    assert "external_effects" not in schema
-
-
-def test_climb_verbs_are_exposed_and_fast_lane() -> None:
-    """dig_staircase / return_surface are Fast-Lane world verbs (constraint #1).
-
-    They let Synth go underground while keeping a walkable way back up — a
-    Minecraft-specific ability mineflayer does not provide — so they live on the
-    connector, not the vessel core, and never declare ``external_effects``.
-    """
-    connector = MinecraftConnector()
-    actions = connector.get_world_actions()
-
-    for verb, optional in (
-        ("dig_staircase", {"depth", "yaw"}),
-        ("return_surface", {"height", "target_y", "item"}),
-    ):
-        assert verb in actions, f"{verb} should be an exposed world verb"
-        schema = actions[verb]
-        # Both are self-directed: nothing is strictly required.
-        assert schema["required_fields"] == []
-        assert optional.issubset(set(schema["optional_fields"]))
-        assert schema["security_level"] == "low"
-        # Constraint #1: vessel verbs never declare external_effects (Fast Lane).
-        assert "external_effects" not in schema
-
-
-# ---------------------------------------------------------------------------
-# _act_lookup_knowledge — handler returns a well-formed result, never raises
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_act_lookup_knowledge_returns_notes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def _lookup(query: str, limit: int = 3, *, cache_only: bool = False):
-        return [{"title": "Iron Ore", "text": "needs a stone pickaxe", "url": "u"}]
-
-    monkeypatch.setattr(wiki_client, "lookup", _lookup)
-
-    connector = MinecraftConnector()
-    result = await connector._act_lookup_knowledge({"query": "iron_ore"})
-    assert isinstance(result, VesselActionResult)
-    assert result.ok is True
-    notes = result.data.get("notes")
-    assert isinstance(notes, list)
-    assert notes, "iron_ore should yield at least one note"
-    # Each note is the compact {title, text, url} projection.
-    for note in notes:
-        assert set(note.keys()) == {"title", "text", "url"}
-
-
-@pytest.mark.asyncio
-async def test_act_lookup_knowledge_empty_payload_is_ok(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def _lookup(query: str, limit: int = 3, *, cache_only: bool = False):
-        return []
-
-    monkeypatch.setattr(wiki_client, "lookup", _lookup)
-
-    connector = MinecraftConnector()
-    # No query at all is not an error — it degrades to an ok empty-ish result.
-    result = await connector._act_lookup_knowledge({})
-    assert isinstance(result, VesselActionResult)
-    assert result.ok is True
-    assert result.data.get("query") == ""
-
-
-# ---------------------------------------------------------------------------
-# Per-game wiki sources — the source URLs are declared by the adapter, not the
-# core client (TODO - Rift Vessel.md §9 item 1)
-# ---------------------------------------------------------------------------
-
-
-def test_minecraft_declares_its_own_wiki_source() -> None:
-    """The connector supplies a WikiSource; the core client is not hardcoded."""
-    from plugins.rift_vessel.knowledge_client import WikiSource
-
-    connector = MinecraftConnector()
-    sources = connector.get_knowledge_wiki_sources()
-    assert len(sources) == 1
-    src = sources[0]
-    assert isinstance(src, WikiSource)
-    assert src.api_url == wiki_client._API_URL
-    assert src.page_url == wiki_client._PAGE_URL
-    assert src.game == "Minecraft"
-
-
-def test_vessel_base_has_no_wiki_sources_by_default() -> None:
-    """The world-agnostic base declares no wiki source (each world opts in)."""
-    from plugins.rift_vessel.vessel_base import VesselConnectorBase
-
-    # A bare subclass inherits the empty default.
-    class _Dummy(VesselConnectorBase):
-        async def connect(self, *_a: object, **_k: object) -> bool:  # type: ignore[override]
-            return True
-
-        async def disconnect(self) -> None:  # type: ignore[override]
-            return None
-
-        async def act(self, *_a: object, **_k: object):  # type: ignore[override]
-            return None
-
-        async def get_world_state(self):  # type: ignore[override]
-            return None
-
-        @property
-        def is_connected(self) -> bool:  # type: ignore[override]
-            return False
-
-    assert _Dummy().get_knowledge_wiki_sources() == []
-
-
-# ---------------------------------------------------------------------------
-# knowledge_client.lookup — core client drives multi-source + web fallback
-# (TODO - Rift Vessel.md §9 items 2 & 3)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_core_client_local_first_precedence(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A cached page satisfies the quota before any wiki is searched.
-
-    The local cache is Tier 1: when it already fills ``limit`` notes, the
-    client returns without ever hitting the network.
-    """
-    from plugins.rift_vessel import knowledge_client as kc
-
-    cache = tmp_path / "cache"
-    kc.write_cache(
-        cache,
-        {
-            "title": "Iron Ore",
-            "url": "https://minecraft.wiki/w/Iron_Ore",
-            "raw_extract": "raw",
-            "summary": "Iron ore needs a stone pickaxe.",
-            "fetched_at": 0.0,
-        },
+    seed(cache, card(WIKI, version="1.0"), "Iron Sword", "Old values.")
+    assert (
+        await consult(
+            cache,
+            card(WIKI, version="2.0"),
+            [Subject("Iron Sword")],
+            3,
+            cache_only=True,
+        )
+        == []
+    )
+    assert (
+        len(
+            await consult(
+                cache,
+                card(WIKI, version="1.0"),
+                [Subject("Iron Sword")],
+                3,
+                cache_only=True,
+            )
+        )
+        == 1
     )
 
-    async def _boom_search(*_a: object, **_k: object) -> list[str]:  # pragma: no cover
-        raise AssertionError("a full cache hit must not search the wiki")
 
-    monkeypatch.setattr(kc, "search_wiki", _boom_search)
+@pytest.mark.asyncio
+async def test_the_game_itself_is_asked_first_and_its_answer_is_marked_and_kept(
+    net: Net, cache: Path
+) -> None:
+    asked: list[Subject] = []
 
-    src = kc.WikiSource(name="mc", api_url="http://x/api.php", page_url="http://x/w/")
-    notes = await kc.lookup(cache, [src], "iron_ore", limit=1)
-    assert notes == [
-        {
-            "title": "Iron Ore",
-            "text": "Iron ore needs a stone pickaxe.",
-            "url": "https://minecraft.wiki/w/Iron_Ore",
-        }
-    ]
+    async def inspect(subject: Subject) -> dict[str, Any]:
+        asked.append(subject)
+        return {"title": "Iron Sword", "text": "Damage 7, weight 9."}
+
+    world = card(WORLD, WIKI)
+    notes = await consult(
+        cache,
+        world,
+        [Subject("Iron Sword", kind="weapon", id="0001397E")],
+        1,
+        inspect=inspect,
+    )
+    assert notes[0]["source"] == "world" and notes[0]["text"] == "Damage 7, weight 9."
+    assert asked[0].id == "0001397E" and net.searched == []
+    # kept: the next automatic beat reads it from the cache, marked as the game's own
+    cached = await consult(cache, world, [Subject("Iron Sword")], 1, cache_only=True)
+    assert cached[0]["source"] == "world"
 
 
 @pytest.mark.asyncio
-async def test_core_client_web_fallback_when_no_wiki_match(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_a_game_that_cannot_answer_leaves_the_wiki_to_do_it(
+    net: Net, cache: Path
 ) -> None:
-    """When no declared wiki knows the answer, the generic web search is used."""
-    from plugins.rift_vessel import knowledge_client as kc
+    async def inspect(subject: Subject) -> None:
+        raise RuntimeError("the bridge is gone")
 
-    cache = tmp_path / "cache"
-
-    async def _empty_search(*_a: object, **_k: object) -> list[str]:
-        return []
-
-    async def _web(_q: str, limit: int = 3) -> list[dict[str, str]]:
-        return [{"title": "Redstone", "text": "raw redstone facts", "url": "http://w"}]
-
-    async def _summary(_src: object, _title: str, _extract: str) -> str:
-        return "Redstone powers contraptions."
-
-    monkeypatch.setattr(kc, "search_wiki", _empty_search)
-    monkeypatch.setattr(kc, "web_search", _web)
-    monkeypatch.setattr(kc, "summarize", _summary)
-
-    src = kc.WikiSource(name="mc", api_url="http://x/api.php", page_url="http://x/w/")
-    notes = await kc.lookup(cache, [src], "redstone", limit=3)
-    assert notes == [
-        {
-            "title": "Redstone",
-            "text": "Redstone powers contraptions.",
-            "url": "http://w",
-        }
-    ]
-    # The web result was cached like a wiki page.
-    cached = json.loads((cache / "redstone.json").read_text(encoding="utf-8"))
-    assert cached["summary"] == "Redstone powers contraptions."
+    net.hits["Sword"] = ["Sword"]
+    net.pages["Sword"] = "page"
+    notes = await consult(
+        cache, card(WORLD, WIKI), [Subject("Sword")], 1, inspect=inspect
+    )
+    assert notes[0]["source"] == "wiki"
 
 
 @pytest.mark.asyncio
-async def test_core_client_cache_only_skips_web_fallback(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_a_world_without_an_inspect_never_lists_it_in_vain(
+    net: Net, cache: Path
 ) -> None:
-    """cache_only must never reach the wiki or the web fallback."""
-    from plugins.rift_vessel import knowledge_client as kc
-
-    cache = tmp_path / "cache"
-
-    async def _boom_search(*_a: object, **_k: object) -> list[str]:  # pragma: no cover
-        raise AssertionError("cache_only must not search the wiki")
-
-    async def _boom_web(*_a: object, **_k: object):  # pragma: no cover
-        raise AssertionError("cache_only must not fall back to the web")
-
-    monkeypatch.setattr(kc, "search_wiki", _boom_search)
-    monkeypatch.setattr(kc, "web_search", _boom_web)
-
-    src = kc.WikiSource(name="mc", api_url="http://x/api.php", page_url="http://x/w/")
-    assert await kc.lookup(cache, [src], "unknown", limit=3, cache_only=True) == []
+    net.hits["Sword"] = ["Sword"]
+    net.pages["Sword"] = "page"
+    assert (await consult(cache, card(WORLD, WIKI), [Subject("Sword")], 1))[0][
+        "source"
+    ] == "wiki"
 
 
-def test_wikisource_summary_prompt_is_reference_not_a_script() -> None:
-    """The default summary prompt frames facts as reference, never a script."""
-    from plugins.rift_vessel.knowledge_client import WikiSource
+@pytest.mark.asyncio
+async def test_curated_notes_in_the_card_are_matched_by_tags_and_title_not_by_meaning(
+    net: Net, cache: Path
+) -> None:
+    notes_source = KnowledgeSource.from_dict(
+        {
+            "type": "notes",
+            "notes": [
+                {
+                    "title": "Smelting",
+                    "text": "Ore needs a furnace.",
+                    "tags": ["iron_ore"],
+                }
+            ],
+        }
+    )
+    assert notes_source is not None
+    got = await consult(cache, card(notes_source), [Subject("Iron_Ore")], 3)
+    assert got == [
+        {
+            "title": "Smelting",
+            "text": "Ore needs a furnace.",
+            "url": "",
+            "source": "notes",
+        }
+    ]
+    assert (
+        await consult(cache, card(notes_source), [Subject("something else")], 3) == []
+    )
 
-    src = WikiSource(name="mc", game="Minecraft")
-    prompt = src.build_summary_prompt("Iron Ore", "some extract", 600)
-    assert "Minecraft" in prompt
-    assert "Iron Ore" in prompt
-    # Reference, not a script: it must not tell the agent what to do.
-    assert "how the game works" in prompt
-    assert "Do NOT suggest goals" in prompt
+
+@pytest.mark.asyncio
+async def test_the_connector_says_how_its_world_names_a_thing(
+    net: Net, cache: Path
+) -> None:
+    async def terms(subject: Subject) -> list[str]:
+        return ["Oak Log"]
+
+    net.hits["Oak Log"] = ["Log"]
+    net.pages["Log"] = "page"
+    notes = await consult(cache, card(WIKI), [Subject("oak_log")], 1, terms=terms)
+    assert notes[0]["title"] == "Log" and net.searched[0] == "Oak Log"
+
+
+@pytest.mark.asyncio
+async def test_the_web_is_the_last_resort_and_asked_once(net: Net, cache: Path) -> None:
+    net.web_hits = [
+        {"title": "A guide", "text": "how it works", "url": "https://example.org/g"}
+    ]
+    other = KnowledgeSource(type="web_search", name="again")
+    notes = await consult(cache, card(WIKI, WEB, other), [Subject("furnace")], 1)
+    assert notes[0]["source"] == "web" and notes[0]["url"] == "https://example.org/g"
+    assert net.web == ["Tiny furnace site:example.org"], "one web source is enough"
+
+
+@pytest.mark.asyncio
+async def test_the_wiki_wins_over_the_web_when_it_has_the_page(
+    net: Net, cache: Path
+) -> None:
+    net.hits["furnace"] = ["Furnace"]
+    net.pages["Furnace"] = "page"
+    net.web_hits = [{"title": "Blog", "text": "x", "url": "u"}]
+    notes = await consult(cache, card(WIKI, WEB), [Subject("furnace")], 1)
+    assert [n["source"] for n in notes] == ["wiki"] and net.web == []
+
+
+@pytest.mark.asyncio
+async def test_the_limit_and_the_order_of_the_subjects_are_kept_and_no_note_repeats(
+    net: Net, cache: Path
+) -> None:
+    world = card(WIKI)
+    for title in ("Alpha", "Beta", "Gamma"):
+        seed(cache, world, title, f"about {title}")
+    notes = await consult(
+        cache,
+        world,
+        [Subject("Beta"), Subject("Alpha"), Subject("Beta"), Subject("Gamma")],
+        2,
+        cache_only=True,
+    )
+    assert [n["title"] for n in notes] == ["Beta", "Alpha"]
+
+
+# ---------------------------------------------------- what an extension may reach
+
+
+@pytest.mark.asyncio
+async def test_an_extension_reaches_only_the_hosts_its_manifest_declares(
+    net: Net, cache: Path
+) -> None:
+    net.hits["Sword"] = ["Sword"]
+    net.pages["Sword"] = "page"
+    world = card(WIKI)
+    assert (
+        await consult(
+            cache, world, [Subject("Sword")], 1, allowed_hosts={"other.example"}
+        )
+        == []
+    )
+    assert net.searched == []
+    assert (
+        await consult(
+            cache, world, [Subject("Sword")], 1, allowed_hosts={"wiki.example"}
+        )
+    )[0]["source"] == "wiki"
+    assert (
+        await consult(
+            cache / "w", world, [Subject("Sword")], 1, allowed_hosts={"*.example"}
+        )
+    )[0]["source"] == "wiki"
+
+
+@pytest.mark.asyncio
+async def test_a_connector_of_the_core_is_not_held_to_a_manifest(
+    net: Net, cache: Path
+) -> None:
+    net.hits["Sword"] = ["Sword"]
+    net.pages["Sword"] = "page"
+    assert (
+        len(await consult(cache, card(WIKI), [Subject("Sword")], 1, allowed_hosts=None))
+        == 1
+    )
+
+
+# ------------------------------------------------------ the Vessel's side of a connector
+
+
+class Connector:
+    def __init__(self, world: Any, hosts: set[str] | None = None) -> None:
+        self._world, self.knowledge_hosts = world, hosts
+        self.inspected: list[Any] = []
+
+    def describe_world(self) -> Any:
+        return self._world
+
+    async def inspect(self, subject: Subject) -> dict[str, Any]:
+        self.inspected.append(subject)
+        return {"title": subject.name, "text": "live"}
+
+
+@pytest.mark.asyncio
+async def test_the_vessel_consults_the_world_of_a_connector_with_its_own_cache(
+    net: Net, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kc, "cache_root", lambda: tmp_path / "k")
+    connector = Connector({"game": "Tiny", "sources": [{"type": "world"}]})
+    notes = await consult_for("tiny", connector, [{"name": "Torch"}], limit=2)
+    assert notes[0]["source"] == "world" and connector.inspected[0].name == "Torch"
+    assert (tmp_path / "k" / "tiny").is_dir(), "one folder per connector"
+
+
+@pytest.mark.asyncio
+async def test_a_connector_with_no_card_or_no_source_consults_nothing(
+    net: Net, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kc, "cache_root", lambda: tmp_path / "k")
+    assert await consult_for("t", Connector(None), [{"name": "x"}]) == []
+    assert (
+        await consult_for("t", Connector({"game": "G", "sources": []}), [{"name": "x"}])
+        == []
+    )
+    assert await consult_for("t", SimpleNamespace(), [{"name": "x"}]) == []
+    assert (
+        await consult_for(
+            "t",
+            Connector({"game": "G", "sources": [{"type": "world"}]}),
+            [{"kind": "item"}, 3],
+        )
+        == []
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_extension_connector_is_held_to_its_declared_hosts(
+    net: Net, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kc, "cache_root", lambda: tmp_path / "k")
+    net.hits["Sword"] = ["Sword"]
+    net.pages["Sword"] = "page"
+    wiki = {"type": "mediawiki", "api_url": "https://wiki.example/api.php"}
+    held = Connector({"game": "G", "sources": [wiki]}, hosts={"elsewhere.example"})
+    assert await consult_for("t", held, [{"name": "Sword"}]) == []
+    allowed = Connector({"game": "G", "sources": [wiki]}, hosts={"wiki.example"})
+    assert len(await consult_for("t", allowed, [{"name": "Sword"}])) == 1
+
+
+# ------------------------------------------------------- the Vessel's verb and its prompt
+
+
+def _plugin(monkeypatch: pytest.MonkeyPatch, world: str, connector: Any) -> Any:
+    from tests.test_vessel_world_verbs import _plugin_in
+
+    return _plugin_in(monkeypatch, world, connector)
+
+
+def _consulting(sources: list[dict[str, Any]], core_verbs: Any = None) -> Any:
+    return SimpleNamespace(
+        core_verbs=core_verbs,
+        get_world_actions=lambda: {},
+        core_verb_descriptions={},
+        describe_world=lambda: {"game": "Tiny", "sources": sources},
+    )
+
+
+def test_the_verb_is_offered_to_a_world_with_something_to_consult_and_to_no_other(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.test_vessel_world_verbs import _offered
+
+    consulting = _plugin(monkeypatch, "tiny", _consulting([{"type": "world"}]))
+    offered = _offered(consulting, "tiny")
+    assert "lookup_knowledge" in offered
+    assert offered["lookup_knowledge"]["required_fields"] == ["query"]
+    assert "tiny world" in offered["lookup_knowledge"]["description"]
+    # a world that restricts itself to a few verbs still gets it: it is the Vessel's own
+    narrow = _plugin(
+        monkeypatch,
+        "tiny",
+        _consulting([{"type": "world"}], core_verbs=frozenset({"say"})),
+    )
+    assert "lookup_knowledge" in _offered(narrow, "tiny")
+    for connector in (
+        _consulting([]),
+        SimpleNamespace(
+            core_verbs=None, get_world_actions=lambda: {}, core_verb_descriptions={}
+        ),
+    ):
+        assert "lookup_knowledge" not in _offered(
+            _plugin(monkeypatch, "tiny", connector), "tiny"
+        )
+
+
+@pytest.mark.asyncio
+async def test_the_verb_is_the_vessels_and_never_reaches_the_connector(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from plugins.rift_vessel import vessel_plugin as plugin_mod
+
+    connector = _consulting([{"type": "world"}])
+    connector.act = lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("the connector was asked to act")
+    )
+    plugin = _plugin(monkeypatch, "tiny", connector)
+    asked: list[tuple[Any, ...]] = []
+
+    async def fake(
+        name: str,
+        conn: Any,
+        subjects: list[Any],
+        limit: int = 3,
+        *,
+        cache_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        asked.append(
+            (
+                name,
+                [s.name for s in subjects],
+                [s.kind for s in subjects],
+                limit,
+                cache_only,
+            )
+        )
+        return [
+            {"title": "Torch", "text": "Gives light.", "url": "", "source": "world"}
+        ]
+
+    async def no_log(*a: Any, **k: Any) -> None:
+        return None
+
+    monkeypatch.setattr(kc, "consult_for", fake)
+    monkeypatch.setattr(plugin, "_log_outbound_action", no_log)
+    monkeypatch.setattr(
+        plugin_mod.VesselPlugin, "_active_connector_name", "tiny", raising=False
+    )
+    result = await plugin.act(
+        "lookup_knowledge",
+        {"query": "Torch, Bow", "kind": "item", "limit": 2},
+        connector_name="tiny",
+    )
+    assert (
+        result.ok
+        and result.data["notes"][0]["source"] == "world"
+        and result.data["query"] == "Torch, Bow"
+    )
+    assert asked == [("tiny", ["Torch", "Bow"], ["item", "item"], 2, False)], (
+        "live, not cache-only"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_failing_consultation_is_an_answer_not_a_crash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plugin = _plugin(monkeypatch, "tiny", _consulting([{"type": "world"}]))
+
+    async def boom(*a: Any, **k: Any) -> list[Any]:
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(kc, "consult_for", boom)
+    result = await plugin._act_lookup_knowledge("tiny", object(), {"query": "x"})
+    assert not result.ok and result.detail == "knowledge lookup failed"
+
+
+@pytest.mark.asyncio
+async def test_the_world_state_is_filled_from_the_cache_with_the_subjects_the_connector_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from plugins.rift_vessel import vessel_plugin as plugin_mod
+
+    plugin = _plugin(monkeypatch, "tiny", _consulting([{"type": "world"}]))
+    calls: list[tuple[Any, ...]] = []
+
+    async def fake(
+        name: str,
+        conn: Any,
+        subjects: list[Any],
+        limit: int = 3,
+        *,
+        cache_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        calls.append((name, subjects, limit, cache_only))
+        return [{"title": "Torch", "text": "light", "url": "", "source": "wiki"}]
+
+    monkeypatch.setattr(kc, "consult_for", fake)
+    values = {"VESSEL_KNOWLEDGE_ENABLED": True, "VESSEL_KNOWLEDGE_MAX_SNIPPETS": 3}
+    monkeypatch.setattr(
+        plugin_mod.config_registry,
+        "get_value",
+        lambda key, default=None, **kw: values.get(key, default),
+    )
+    state = SimpleNamespace(
+        extra={
+            "subjects": [{"name": "torch"}],
+            "knowledge": [{"title": "Stage", "text": "s"}],
+        }
+    )
+    await plugin._add_knowledge("tiny", object(), state)
+    assert [n["title"] for n in state.extra["knowledge"]] == ["Stage", "Torch"], (
+        "the connector's own facts stay, first"
+    )
+    assert calls == [("tiny", [{"name": "torch"}], 3, True)], "cache only, capped"
+    # switched off, or nothing named: left as it was
+    values["VESSEL_KNOWLEDGE_ENABLED"] = False
+    off = SimpleNamespace(extra={"subjects": [{"name": "torch"}]})
+    await plugin._add_knowledge("tiny", object(), off)
+    await plugin._add_knowledge("tiny", object(), SimpleNamespace(extra={}))
+    assert "knowledge" not in off.extra and len(calls) == 1

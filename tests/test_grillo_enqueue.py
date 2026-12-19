@@ -32,7 +32,8 @@ async def test_grillo_uses_enqueue_low_priority(monkeypatch):
 
     assert "args" in called
     assert called["args"]["interface_id"] == "grillo"
-    assert called["args"]["message"].text == "Test beat prompt"
+    # A reflective beat carries the open-outcome line after its own prompt.
+    assert called["args"]["message"].text.startswith("Test beat prompt")
     assert called["args"]["context_memory"]["allowed_action_types"] == [
         "create_personal_diary_entry"
     ]

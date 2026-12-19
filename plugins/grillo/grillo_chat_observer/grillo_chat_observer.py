@@ -1360,10 +1360,10 @@ class GrilloChatObserverPlugin:
         decay_note = ""
         if decay_driven:
             decay_note = (
-                "\n\nNOTE: There is no fresh incoming traffic right now — that is what this run is for. "
-                "Reach out to one of the eligible targets above (skipping any marked LIVE-CONVERSATION or AWAITING-REPLY): say something new to someone who is not live, "
+                "\n\nNOTE: There is no fresh incoming traffic right now, which leaves this run free for your own initiative. "
+                "You may reach out to one of the eligible targets above (skipping any marked LIVE-CONVERSATION or AWAITING-REPLY): if you do, say something new to someone who is not live, "
                 "grounded in what was last said there or in something you are actually carrying. Do not repeat a recent message and do not open with a canned line. "
-                'Return {"actions": []} only if every listed target is off-limits, or if you genuinely have nothing that is not a repeat.\n'
+                'Returning {"actions": []} is just as good an outcome: choose it when every listed target is off-limits, or when you have nothing that is not a repeat of what you already said.\n'
             )
 
         # Ask the LLM to think like a helpful participant: choose which recent message(s) you'd naturally reply to and propose short, human replies.
