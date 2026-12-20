@@ -250,8 +250,9 @@ lists it in ``interfaces.inbound``. The Core:
 
 The media storage is **one for every interface together** (``MEDIA_STORAGE_QUOTA_MB``,
 500 MB by default, a setting of the Core; ``0`` accepts no file at all), not a limit per file or per extension. Received
-files expire (two weeks), and when a new one does not fit the oldest copies are deleted to
-make room. Only a file **larger than the whole storage** is not kept: the message still goes
+files are kept as long as the storage has room, with no expiry by age; when a new one does
+not fit, the copies used least recently (a file the synth opens again counts as used) are
+deleted to make room. Only a file **larger than the whole storage** is not kept: the message still goes
 through, with that file reported to the synth as ``too_large`` (see below) so it can tell the
 person, who can raise the setting. An extension learns the room with ``core.info``
 (``media_quota_bytes``) so it does not download what the Core would refuse; a Core that does
@@ -287,8 +288,8 @@ extension's delivery call returns**, also if it fails. The original is never tou
 Limits (``MediaLimits``): what the Core sends out is limited to 25 MiB per file, 8 files and
 50 MiB per message. What comes in has no limit per file or per extension: it is the one shared
 media storage described under *Inbound* (``MEDIA_STORAGE_QUOTA_MB``, 500 MB by default). Inbound
-copies older than 14 days, and staged files a crash left behind, are removed when the runtime
-starts. Copies run in a worker thread, so a
+copies have no expiry by age (only the quota removes them, least recently used first); staged
+files a crash left behind are removed when the runtime starts. Copies run in a worker thread, so a
 large file does not stall the event loop.
 
 An extension that does not declare ``send_file``/``send_audio``/``send_voice`` gets no

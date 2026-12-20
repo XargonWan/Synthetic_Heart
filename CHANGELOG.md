@@ -1,3 +1,11 @@
+### fix(media): received files stay until the storage needs room, the least recently used leave first
+
+**Before.** Inbound media copies expired after 14 days (`inbound_ttl_seconds`), whatever the free space, so a file the synth was still working on could vanish while the 500 MB storage was nearly empty.
+
+**Now.** No expiry by age: only the shared quota (`MEDIA_STORAGE_QUOTA_MB`) removes copies, least recently used first. Reading a stored copy again counts as use (`MediaBridge.touch`, and the attachment staging in `core/plugin_instance.py` refreshes the original's mtime), so a file in use is the last to go. Staged outbound files a crash left behind are still removed at start.
+
+**Location.** `core/extensions/media.py`, `core/plugin_instance.py`, `docs/plugin_platform/extension_runtime.rst`, `tests/test_extensions_media.py`.
+
 ### fix(beats): a beat's send_message passes the repeat and public-chat gates again
 
 **Symptom.** An observer beat re-sent, word for word, the persona's own line from three hours earlier into an Italian Telegram group ("Did Alonza or Din ever mention which movie it was after that?", 09:45 and 12:45 UTC, live on the .42 server, 2026-12-20).

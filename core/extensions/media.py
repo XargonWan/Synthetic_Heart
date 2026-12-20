@@ -20,8 +20,9 @@ only as **copies made by the Core**, and the Core never trusts a path it was giv
 
 Limits apply to every transfer: a number of files per message and, for what comes in,
 **one storage quota shared by every extension** (``MEDIA_STORAGE_QUOTA_MB``, 500 MB by
-default) instead of a limit per file. Inbound copies expire; when a new file does not fit,
-the oldest copies are removed to make room. Only a file larger than the whole quota is
+default) instead of a limit per file. When a new file does not fit,
+the copies used least recently are removed to make room (a copy is never dropped for its
+age alone; reading it again counts as use, see :meth:`MediaBridge.touch`). Only a file larger than the whole quota is
 refused (:class:`MediaTooLarge`), so the synth can tell the person, who may raise it.
 
 The file system calls are blocking and may copy tens of megabytes, so every public
@@ -92,8 +93,6 @@ class MediaLimits:
     #: is refused; a smaller one that does not fit pushes the oldest copies out.
     inbound_quota_bytes: int = 500 * 1024 * 1024
     max_name_length: int = 100
-    #: Inbound copies older than this are removed by :meth:`MediaBridge.prune`.
-    inbound_ttl_seconds: float = 14 * 86400
     #: Staged outbound copies left behind (crash) are removed after this.
     outbox_ttl_seconds: float = 3600.0
 
@@ -508,17 +507,8 @@ class MediaBridge:
     def _prune(self, extension_ids: Sequence[str]) -> dict[str, int]:
         now = self._clock()
         removed = {"inbound": 0, "outbox": 0}
-        for path in self._inbound_root.rglob("*"):
-            try:
-                if (
-                    path.is_file()
-                    and not path.is_symlink()
-                    and now - path.stat().st_mtime > self.limits.inbound_ttl_seconds
-                ):
-                    path.unlink()
-                    removed["inbound"] += 1
-            except OSError:
-                continue
+        # Inbound copies are never expired by age: only the quota removes them, least
+        # recently used first (see ``_make_room``), so a file stays until space is needed.
         for extension_id in extension_ids:
             outbox = self._data_dir(extension_id) / "outbox"
             if not outbox.is_dir():
@@ -533,8 +523,20 @@ class MediaBridge:
         self._used.clear()
         return removed
 
+    @staticmethod
+    def touch(path: str | os.PathLike[str]) -> None:
+        """Mark an inbound copy as used now, so quota eviction keeps it longer.
+
+        Eviction orders copies by modification time, which an explicit ``utime`` keeps
+        meaningful on file systems mounted ``noatime``/``relatime``. Fail-safe.
+        """
+        try:
+            os.utime(path, None)
+        except OSError:
+            pass
+
     async def prune(self, extension_ids: Sequence[str] = ()) -> dict[str, int]:
-        """Remove expired inbound copies and staged files a crash left behind."""
+        """Remove staged files a crash left behind (inbound copies leave only by quota)."""
         return await asyncio.to_thread(self._prune, list(extension_ids))
 
 

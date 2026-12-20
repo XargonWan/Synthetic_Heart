@@ -2320,6 +2320,12 @@ def _stage_unopened_attachments(message: Any) -> list[dict[str, Any]]:
                 target_dir.mkdir(parents=True, exist_ok=True)
                 target = target_dir / _short_staged_name(filename or origin.name)
                 shutil.copyfile(origin, target)
+                try:
+                    # Reading the stored copy counts as use: the media quota evicts
+                    # the least recently used file first, never by age alone.
+                    os.utime(origin, None)
+                except OSError:
+                    pass
                 staged.append(
                     {
                         "filename": filename or origin.name,

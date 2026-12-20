@@ -599,12 +599,12 @@ class TestStageOutbound:
 
 class TestPrune:
     @pytest.mark.asyncio
-    async def test_expired_inbound_copies_and_stale_outbox_are_removed(
+    async def test_old_inbound_copies_stay_and_stale_outbox_is_removed(
         self, rig: Rig
     ) -> None:
         [old] = await rig.bridge.import_inbound(EXT, [item(rig.inbox("old.png"))])
         [fresh] = await rig.bridge.import_inbound(EXT, [item(rig.inbox("new.png"))])
-        long_ago = time.time() - 30 * 86400
+        long_ago = time.time() - 365 * 86400
         os.utime(old["path"], (long_ago, long_ago))
         stale = rig.data / "outbox" / "stale"
         stale.mkdir(parents=True)
@@ -613,9 +613,27 @@ class TestPrune:
         live = rig.data / "outbox" / "live"
         live.mkdir()
         removed = await rig.bridge.prune([EXT])
-        assert removed == {"inbound": 1, "outbox": 1}
-        assert not Path(old["path"]).exists() and Path(fresh["path"]).exists()
+        assert removed == {"inbound": 0, "outbox": 1}
+        assert Path(old["path"]).exists() and Path(fresh["path"]).exists()
         assert not stale.exists() and live.exists()
+
+    @pytest.mark.asyncio
+    async def test_the_copy_used_last_survives_when_the_quota_is_full(
+        self, tmp_path: Path
+    ) -> None:
+        r = Rig(tmp_path, MediaLimits(inbound_quota_bytes=100))
+        (r.data / "a.bin").write_bytes(b"a" * 60)
+        (r.data / "b.bin").write_bytes(b"b" * 30)
+        (r.data / "c.bin").write_bytes(b"c" * 30)
+        [a] = await r.bridge.import_inbound(EXT, [item(r.data / "a.bin")])
+        [b] = await r.bridge.import_inbound(EXT, [item(r.data / "b.bin")])
+        long_ago = time.time() - 1000
+        os.utime(a["path"], (long_ago, long_ago))
+        os.utime(b["path"], (long_ago + 10, long_ago + 10))
+        r.bridge.touch(a["path"])  # a is read again: b is now the least recently used
+        [c] = await r.bridge.import_inbound(EXT, [item(r.data / "c.bin")])
+        assert Path(a["path"]).exists() and Path(c["path"]).exists()
+        assert not Path(b["path"]).exists()
 
     @pytest.mark.asyncio
     async def test_pruning_with_nothing_there_is_fine(self, tmp_path: Path) -> None:
