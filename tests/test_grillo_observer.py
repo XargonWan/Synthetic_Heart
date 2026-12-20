@@ -1788,3 +1788,54 @@ async def test_a_lookback_that_fails_writes_nothing(monkeypatch):
     )
 
     assert written == []
+
+
+_ITALIAN_GROUP = [
+    {
+        "text": "Which movie did you end up discovering? Curious what caught your eye.",
+        "sender_name": "self",
+        "timestamp": "2026-12-19T14:52:00Z",
+    },
+    {
+        "text": "mi ero perso questo, non sapevo che fosse uscito",
+        "sender_name": "Din",
+        "timestamp": "2026-12-19T14:12:00Z",
+    },
+    {
+        "text": "Pure io non sapevo niente e l'ho scoperto l'altro giorno di questo film",
+        "sender_name": "Alonza",
+        "timestamp": "2026-12-19T14:17:00Z",
+    },
+]
+
+
+def test_a_chat_language_is_read_from_its_people_not_from_the_synth():
+    """Live 2026-12-19: an English line into an Italian group, copied by the next
+    beat. The synth's own line must not decide the chat's language."""
+    assert gco.GrilloChatObserverPlugin._chat_language(_ITALIAN_GROUP) == "it"
+    only_self = [m for m in _ITALIAN_GROUP if m["sender_name"] == "self"]
+    assert gco.GrilloChatObserverPlugin._chat_language(only_self) is None
+    assert gco.GrilloChatObserverPlugin._chat_language([]) is None
+
+
+@pytest.mark.asyncio
+async def test_snippets_and_targets_say_the_language_of_their_chat(monkeypatch):
+    import core.chat_history_cache as chat_history_cache
+    import core.interface_paths as interface_paths
+
+    async def recent(n):
+        return [{"interface_path": "telegram/-100", "last_used": None}]
+
+    async def history(path):
+        return list(_ITALIAN_GROUP)
+
+    monkeypatch.setattr(interface_paths, "get_recent_interface_paths", recent)
+    monkeypatch.setattr(chat_history_cache, "load_chat_history", history)
+    plugin = gco.GrilloChatObserverPlugin()
+
+    snippets, _ = await plugin._collect_recent_snippets(4)
+    assert snippets and all("(chat:telegram/-100 | lang:it |" in s for s in snippets)
+    targets = await plugin._collect_eligible_targets(4)
+    assert targets[0]["language"] == "it"
+    prompt = plugin._build_observer_prompt(snippets, targets, True)
+    assert "interface_path=telegram/-100 | lang:it |" in prompt

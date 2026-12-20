@@ -210,6 +210,13 @@ def _detect_language_locally(text: str | None) -> str | None:
         return None
 
 
+def detect_language_locally(text: str | None) -> str | None:
+    """ISO 639-1 code of ``text`` by the local statistical detector (lingua), or
+    ``None`` when the text is empty, ambiguous or lingua is unavailable. No model
+    call; callers use it to tell which language a chat is written in."""
+    return _detect_language_locally(text)
+
+
 def _get_hint_cache_ttl_seconds() -> int:
     try:
         ttl = int(

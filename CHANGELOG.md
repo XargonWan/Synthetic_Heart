@@ -1,3 +1,17 @@
+### fix(grillo): an outbound beat writes each message in the language of the chat it goes to
+
+**Symptom.** In an Italian Telegram group the persona answered in English, twice ("Which movie did you end up discovering?", then a follow-up the next morning), although every human line there was Italian (live on the .42 server, 2026-12-19/20).
+
+**Root cause.** The observer beat is one turn that may write into several chats, run under the synthetic `grillo/-1` path. Recon reads the language from that path's local history, which is empty, so it returned `en` for the beat's own English prompt, and `build_prompt_request` told the model "Use en language for the assistant replies." The snippets carried no language of their own, and the synth's earlier English line in the group reinforced the wrong language on the next beat.
+
+**Fix.**
+- `plugins/grillo/grillo_chat_observer`: each snippet and each eligible target carries `lang:<code>`, read by the local statistical detector (lingua, `core.recon.detect_language_locally`) from that chat's recent lines of other people. The synth's own lines are left out, so a wrong-language line cannot decide the chat's language.
+- `core/prompt_engine.py`: an outbound beat that runs under a synthetic scope gets "write each message in the language its destination chat is written in (the lang: tag on that chat)" instead of a single language. A beat addressed to one real chat (a reminder, an extension delivery) keeps Recon's language, which is read from that chat.
+
+**Deterministic vs probabilistic.** Deterministic (`tests/test_grillo_observer.py`, `tests/test_prompt_recon_injection.py`): the tag is computed from other people's lines only, it is rendered on snippets and targets, and the instruction changes only for synthetic-scope outbound beats. Probabilistic: the model follows the tag. Check it live.
+
+**Location.** `core/recon.py`, `core/prompt_engine.py`, `plugins/grillo/grillo_chat_observer/grillo_chat_observer.py`, the two tests.
+
 ### fix(logging): expected startup and capability notices are no longer warnings
 
 **Symptom.** Every start logged 8 `Action 'send_message' / 'message_*' is already registered … Overwriting` warnings, Vessel turns logged `VesselInterface does not support add_reaction` (17 a day), and `Look Around.fbx` warned that `play_once` is ignored (live on the .42 server, 2026-12-19). None was a fault, so they hid the warnings that are.

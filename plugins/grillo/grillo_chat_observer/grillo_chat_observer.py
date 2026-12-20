@@ -122,6 +122,10 @@ register_exposed_var(
 )
 
 
+#: Recent lines of the other people a chat's language is read from.
+_LANGUAGE_SAMPLE_LINES = 8
+
+
 class GrilloChatObserverPlugin:
     display_name = "G.R.I.L.L.O. Chat Observer"
 
@@ -749,6 +753,38 @@ class GrilloChatObserverPlugin:
             f"answered this, not a reply target) {snippet}"
         )
 
+    @classmethod
+    def _chat_language(cls, messages: Any) -> Optional[str]:
+        """The language a chat is written in, from the other people's recent lines.
+
+        One beat writes into several chats, so each needs its own language: the
+        beat's own input is an internal prompt and the synth's own lines may be in
+        the wrong language already (live 2026-12-19: an English line into an
+        Italian group was then copied by the next beat). The synth's lines are
+        therefore left out. Statistical detection (lingua) over the joined lines,
+        no keyword list; ``None`` when unknown.
+        """
+        lines: List[str] = []
+        for msg in reversed(list(messages or [])):
+            if not isinstance(msg, dict):
+                continue
+            sender = msg.get("sender_name") or msg.get("sender_id") or ""
+            if cls._is_self_sender(sender) or sender == "-1":
+                continue
+            text = msg.get("text")
+            if isinstance(text, str) and text.strip():
+                lines.append(text.strip())
+            if len(lines) >= _LANGUAGE_SAMPLE_LINES:
+                break
+        if not lines:
+            return None
+        try:
+            from core.recon import detect_language_locally
+
+            return detect_language_locally("\n".join(reversed(lines)))
+        except Exception:
+            return None
+
     async def _collect_recent_snippets(self, limit: int) -> tuple[List[str], List[str]]:
         """Collect ``(snippets from other people, context lines)``.
 
@@ -817,6 +853,7 @@ class GrilloChatObserverPlugin:
                     continue
                 try:
                     messages = await load_chat_history(chat_path)
+                    chat_lang = self._chat_language(messages)
                     # No chat-level "the synth spoke last, so ignore the whole
                     # chat" rule: for a responsive synth that matches every
                     # conversation, which left the observer with no live
@@ -914,8 +951,9 @@ class GrilloChatObserverPlugin:
                             if len(snippet) > 300:
                                 snippet = snippet[:300] + "..."
                             age_label = self._relative_age_label(timestamp)
+                            lang_tag = f" | lang:{chat_lang}" if chat_lang else ""
                             snippets.append(
-                                f"(chat:{chat_path} | sender:{sender} | {age_label}) {snippet}"
+                                f"(chat:{chat_path}{lang_tag} | sender:{sender} | {age_label}) {snippet}"
                             )
                     if own_line and len(own_lines) < limit:
                         own_lines.append(own_line)
@@ -1078,6 +1116,7 @@ class GrilloChatObserverPlugin:
                 targets.append(
                     {
                         "interface_path": chat_path,
+                        "language": self._chat_language(messages),
                         "last_sender": last_sender,
                         "last_from_self": last_from_self,
                         "age_seconds": age_seconds,
@@ -1353,7 +1392,8 @@ class GrilloChatObserverPlugin:
                 else:
                     cd = "ok"
                 last = t.get("last_sender") or "?"
-                targets_block += f"- interface_path={path} | idle={age_h} | last_sender={last} | cooldown={cd}\n"
+                lang = f" | lang:{t['language']}" if t.get("language") else ""
+                targets_block += f"- interface_path={path}{lang} | idle={age_h} | last_sender={last} | cooldown={cd}\n"
         else:
             targets_block = "\n\nELIGIBLE TARGETS: (none currently eligible — do NOT reach out to anyone)\n"
 

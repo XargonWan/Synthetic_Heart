@@ -3433,7 +3433,24 @@ async def build_prompt_request(
     # Recon-derived instructions (language, tone, plugin hints)
     try:
         recon_prefixes: list[str] = []
-        if resolved_language:
+        _beat_head = str(interface_path or "").split("/", 1)[0].strip()
+        if (
+            _is_grillo_beat
+            and is_outbound_beat(_beat_type)
+            and (not _beat_head or _beat_head in _OUTBOUND_SYNTHETIC_INTERFACES)
+        ):
+            # An outbound beat that runs under a synthetic scope (no chat of its
+            # own) may write into several chats, and its input is an internal
+            # prompt (in English) with no history, so the language Recon resolves
+            # for it is the prompt's, not the chats'. Each message follows the chat
+            # it goes to. A beat addressed to one real chat keeps Recon's language,
+            # read from that chat.
+            recon_prefixes.append(
+                "Write each message in the language its destination chat is "
+                "written in (the lang: tag on that chat), never in the language of "
+                "these instructions."
+            )
+        elif resolved_language:
             recon_prefixes.append(
                 f"Use {resolved_language} language for the assistant replies."
             )
