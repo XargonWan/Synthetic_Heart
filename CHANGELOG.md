@@ -1,3 +1,15 @@
+### fix(beats): a beat's send_message passes the repeat and public-chat gates again
+
+**Symptom.** An observer beat re-sent, word for word, the persona's own line from three hours earlier into an Italian Telegram group ("Did Alonza or Din ever mention which movie it was after that?", 09:45 and 12:45 UTC, live on the .42 server, 2026-12-20).
+
+**Root cause.** The two beat gates (public-chat: `GRILLO_SUPPRESS_INACTIVE` / `GRILLO_DUP_SIMILARITY_THRESHOLD`; repeat of the synth's own line) lived only in `plugins/message_plugin`, on the legacy `message_*` path. Beats now deliver through the unified `send_message` (`core.action_parser._dispatch_send_message`), which never called them, so the repeat gate written for exactly this case was skipped.
+
+**Fix.** The gates moved, unchanged, to `core/beat_delivery_guard.py` (`beat_block_reason`), called by both delivery paths. A held message returns `{"ok": True, "delivered": False, "suppressed": <reason>}` (no correction retry). The beat owner records suppressions through `register_suppression_recorder` (GRILLO registers its activity-log annotation); the Core names no plugin. Fail-open as before: a history-read error lets the message through.
+
+**Deterministic.** `tests/test_cognitive_homeostasis.py::TestBeatRepeatGateOnSendMessage`: a beat repeating its own line is held and recorded; a new line and a person's turn are delivered. It fails on the old dispatch.
+
+**Location.** `core/beat_delivery_guard.py`, `core/action_parser.py`, `plugins/message_plugin/message_plugin.py`, `plugins/grillo/grillo_impl.py`.
+
 ### fix(grillo): an outbound beat writes each message in the language of the chat it goes to
 
 **Symptom.** In an Italian Telegram group the persona answered in English, twice ("Which movie did you end up discovering?", then a follow-up the next morning), although every human line there was Italian (live on the .42 server, 2026-12-19/20).

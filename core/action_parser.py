@@ -1501,6 +1501,28 @@ async def _dispatch_send_message(
         except Exception:
             pass
 
+    # A background beat's line passes the same two gates on every delivery path
+    # (public-chat and repeat-of-own-line); before, only the legacy ``message_*``
+    # path had them and a beat re-sent its own line verbatim into a group.
+    try:
+        from core.beat_delivery_guard import beat_block_reason
+        from core.interface_path_utils import parse_interface_path
+
+        _target_path = str(interface_path or "").strip()
+        _, _levels = parse_interface_path(_target_path)
+        _held = await beat_block_reason(
+            context=context,
+            interface_name=iface_name,
+            target=_levels[0] if _levels else None,
+            target_interface_path=_target_path,
+            text=str(payload.get("text") or ""),
+        )
+    except Exception as e:
+        log_debug(f"[action_parser] beat delivery guard failed (sending): {e}")
+        _held = None
+    if _held:
+        return {"ok": True, "delivered": False, "suppressed": _held}
+
     # Grillo beat bookkeeping (best-effort).
     try:
         await _maybe_record_grillo_outbound_message("send_message", payload, context)

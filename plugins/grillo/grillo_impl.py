@@ -1056,4 +1056,18 @@ class GrilloPlugin(AIPluginBase):
             return []
 
 
+async def _record_beat_suppression(activity_log_id: Any, reason: str) -> None:
+    await GrilloPlugin.record_suppressed_event(
+        activity_log_id=activity_log_id, reason=reason
+    )
+
+
+try:
+    from core.beat_delivery_guard import register_suppression_recorder
+
+    register_suppression_recorder(_record_beat_suppression)
+except Exception as _exc:  # noqa: BLE001 - the guard is optional for this plugin
+    log_debug(f"[grillo] beat suppression recorder not registered: {_exc}")
+
+
 PLUGIN_CLASS = GrilloPlugin

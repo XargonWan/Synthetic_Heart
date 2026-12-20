@@ -265,7 +265,9 @@ class TestAwaitingReplyClosesAfterOwnOutreach:
         plugin.activity_window_days = 30
         plugin.self_last_window_minutes = 720
 
-        out = {t["interface_path"]: t for t in await plugin._collect_eligible_targets(5)}
+        out = {
+            t["interface_path"]: t for t in await plugin._collect_eligible_targets(5)
+        }
         assert out["telegram/1"]["eligible"] is False
         assert out["discord_bot/2"]["eligible"] is True
 
@@ -368,3 +370,75 @@ class TestWording:
         for block in (OBSERVER_PROACTIVE_INSTRUCTIONS, BEAT_OPEN_OUTCOME):
             assert "keyword" not in block.lower()
             assert "regex" not in block.lower()
+
+
+# --------------------------------------------------------------------------- #
+# Deterministic: a beat's send_message passes the repeat gate (live 2026-12-20:
+# the unified path skipped it and a beat re-sent its own line into a group)
+# --------------------------------------------------------------------------- #
+class TestBeatRepeatGateOnSendMessage:
+    LINE = "Did Alonza or Din ever mention which movie it was after that?"
+
+    @pytest.fixture
+    def chat(self, monkeypatch):
+        import core.chat_history_cache as chc
+        import core.chat_context_manager as ccm
+        import core.core_initializer as ci
+
+        async def history(path):
+            return [
+                {"text": "mi ero perso questo", "sender_name": "Din"},
+                {"text": self.LINE, "sender_name": "self", "sender_id": "self"},
+            ]
+
+        async def no_save(*_a, **_k):
+            return None
+
+        sent: list[str] = []
+
+        class Iface:
+            async def send_message(self, payload, original_message=None):
+                sent.append(payload["text"])
+                return True
+
+        monkeypatch.setattr(chc, "load_chat_history", history)
+        monkeypatch.setattr(ccm, "save_response_message", no_save)
+        monkeypatch.setitem(ci.INTERFACE_REGISTRY, "tg_bot", Iface())
+        return sent
+
+    async def _send(self, text: str, context: dict) -> dict:
+        return await ap._dispatch_send_message(
+            {
+                "type": "send_message",
+                "payload": {"text": text, "interface_path": "tg_bot/-100"},
+            },
+            context=context,
+            bot=None,
+            original_message=None,
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_beat_repeating_its_own_line_is_held_and_recorded(
+        self, monkeypatch, chat
+    ) -> None:
+        import core.beat_delivery_guard as guard
+
+        recorded: list[tuple] = []
+
+        async def recorder(activity_log_id, reason):
+            recorded.append((activity_log_id, reason))
+
+        monkeypatch.setattr(guard, "_recorders", [recorder])
+        ctx = {"grillo_beat": True, "beat_type": "observer", "activity_log_id": 7}
+        result = await self._send(self.LINE, ctx)
+        assert result["delivered"] is False and "repeat" in result["suppressed"]
+        assert chat == []
+        assert recorded and recorded[0][0] == 7
+
+    @pytest.mark.asyncio
+    async def test_a_new_line_and_an_ordinary_reply_are_delivered(self, chat) -> None:
+        ctx = {"grillo_beat": True, "beat_type": "observer"}
+        assert (await self._send("Alla fine l'avete visto?", ctx))["ok"] is True
+        # Not a beat: a person's turn is never held by the beat gates.
+        assert (await self._send(self.LINE, {}))["ok"] is True
+        assert chat == ["Alla fine l'avete visto?", self.LINE]
