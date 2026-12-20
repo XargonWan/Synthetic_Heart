@@ -1,3 +1,11 @@
+### fix(logging): expected startup and capability notices are no longer warnings
+
+**Symptom.** Every start logged 8 `Action 'send_message' / 'message_*' is already registered … Overwriting` warnings, Vessel turns logged `VesselInterface does not support add_reaction` (17 a day), and `Look Around.fbx` warned that `play_once` is ignored (live on the .42 server, 2026-12-19). None was a fault, so they hid the warnings that are.
+
+**Fix.** `core/core_initializer.py::register_action`: the same handler registered twice says nothing, and a delivery action (`send_message`, `message_*`, routed per `interface_path`) taken over by another interface is logged at debug; two owners of any other action still warn. `core/reaction_handler.py`: an interface without `add_reaction` is logged at debug. `skins/Rei/animations/skin_change/Look Around.fbx.json`: `play_once` removed (intro/outro already took precedence, behaviour unchanged).
+
+**Location.** `core/core_initializer.py`, `core/reaction_handler.py`, the skin descriptor, `tests/test_action_registration_log.py`, `tests/test_animation_descriptors_api.py`.
+
 ### fix(sdk): goals, bases and quests calls with no world reach the gateway
 
 **Symptom.** On the .42 server every RetroXR goal call failed: `official/retroxr invalid_params: goals.active world must be a string`, and `vessel_retroxr_set_goal` answered `goals_unavailable: world must be a string` (10 refusals in 13 h, 2026-12-19). The persona could neither set nor read an aim in that world.

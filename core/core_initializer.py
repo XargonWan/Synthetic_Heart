@@ -3338,8 +3338,14 @@ def register_action(action_type: str, handler: Any) -> None:
             )
     else:
         # Normal handling for other actions
-        if existing is not None:
-            log_warning(
+        if existing is not None and existing is not handler:
+            from core.message_registry import is_message_action
+
+            # A delivery action (``send_message``, ``message_*``) is declared by every
+            # chat interface and routed per ``interface_path``, so another interface
+            # taking the registry slot is the design, not a clash.
+            log = log_debug if is_message_action(action_type) else log_warning
+            log(
                 f"[core_initializer] Action '{action_type}' is already registered by {existing.__class__.__name__}. Overwriting with {handler.__class__.__name__}."
             )
         ACTION_REGISTRY[action_type] = handler
