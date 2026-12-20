@@ -1502,11 +1502,11 @@ class Goals(_Namespace):
     async def _ask(
         self, method: str, name: str, world: str | None, **fields: Any
     ) -> Any:
+        # An absent world is left out, never sent as null: the gateway checks the type of
+        # every parameter that is present, so ``world=None`` was refused on every call.
+        given: dict[str, Any] = {"world": world, **fields}
         return await self._ctx.call(
-            method,
-            name=name,
-            world=world,
-            **{k: v for k, v in fields.items() if v is not None},
+            method, name=name, **{k: v for k, v in given.items() if v is not None}
         )
 
     async def active(
@@ -1641,11 +1641,11 @@ class Bases(_Namespace):
     async def _ask(
         self, method: str, name: str, world: str | None, **fields: Any
     ) -> Any:
+        # An absent world is left out, never sent as null: the gateway checks the type of
+        # every parameter that is present, so ``world=None`` was refused on every call.
+        given: dict[str, Any] = {"world": world, **fields}
         return await self._ctx.call(
-            method,
-            name=name,
-            world=world,
-            **{k: v for k, v in fields.items() if v is not None},
+            method, name=name, **{k: v for k, v in given.items() if v is not None}
         )
 
     async def all(
@@ -1738,11 +1738,11 @@ class Quests(_Namespace):
     async def _ask(
         self, method: str, name: str, world: str | None, **fields: Any
     ) -> Any:
+        # An absent world is left out, never sent as null: the gateway checks the type of
+        # every parameter that is present, so ``world=None`` was refused on every call.
+        given: dict[str, Any] = {"world": world, **fields}
         return await self._ctx.call(
-            method,
-            name=name,
-            world=world,
-            **{k: v for k, v in fields.items() if v is not None},
+            method, name=name, **{k: v for k, v in given.items() if v is not None}
         )
 
     async def register(

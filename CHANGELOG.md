@@ -1,3 +1,15 @@
+### fix(sdk): goals, bases and quests calls with no world reach the gateway
+
+**Symptom.** On the .42 server every RetroXR goal call failed: `official/retroxr invalid_params: goals.active world must be a string`, and `vessel_retroxr_set_goal` answered `goals_unavailable: world must be a string` (10 refusals in 13 h, 2026-12-19). The persona could neither set nor read an aim in that world.
+
+**Root cause.** `Goals._ask`, `Bases._ask` and `Quests._ask` in `synth_sdk/runtime.py` always sent `world=world`, so a caller that names no world sent `null`. The gateway treats a parameter as absent only when the key is missing, and type-checks a present `null` against `str`. The extension's own tests use a fake context, so they never went through the gateway.
+
+**Fix.** The three wrappers leave `world` out when it is `None`, the same way they already treated the other optional fields. The gateway's validation is unchanged.
+
+**Deterministic.** `tests/test_extensions_goals.py` and `tests/test_extensions_vessel_records.py` now call the SDK wrappers through the real gateway with no world (they fail with `world must be a string` on the old code).
+
+**Location.** `synth_sdk/runtime.py`.
+
 ### refactor(webui): Turns and Queue are one tab
 
 The Activity sub-tabs Turns and Queue had the same scope (what the Synth is handling now and what it handled). Queue is gone as a tab: **Turns** shows the queue on top (agent tasks running, turns running, what waits) and the past turns below, told apart only by a faint small label. One search box drives both; the priority filter applies to the queue and the status filter to past turns. The queue still refreshes every 3 s while the tab is open; past turns reload on open, on search/filter and on the refresh button.

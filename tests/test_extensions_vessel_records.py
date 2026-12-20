@@ -229,3 +229,17 @@ def test_the_core_store_only_forwards_the_operations_of_the_two_stores() -> None
     with pytest.raises(RpcError) as other:
         asyncio.run(CoreRecordStore().call("goals", "list_bases"))
     assert other.value.code == ErrorCode.METHOD_NOT_FOUND
+
+
+@pytest.mark.asyncio
+async def test_the_sdk_bases_and_quests_reach_the_gateway_without_a_world(
+    rig: tuple[Env, FakeStore],
+) -> None:
+    """Same rule as the goals: an absent world is left out, never sent as null."""
+    from synth_sdk.runtime import Bases, Quests
+
+    env, store = rig
+    client = await connect(env)
+    await Bases(client)._ask("bases.list", "tinyworld", None, limit=5)  # type: ignore[arg-type]
+    await Quests(client).active("tinyworld")  # type: ignore[arg-type]
+    assert [c[0] for c in store.calls] == ["bases", "quests"]

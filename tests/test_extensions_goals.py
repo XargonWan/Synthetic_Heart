@@ -218,3 +218,25 @@ async def test_an_aim_can_say_where_the_body_heads_from_the_start(
         "target_kind": "block",
         "target_name": "iron_ore",
     }
+
+
+@pytest.mark.asyncio
+async def test_the_sdk_goals_reach_the_gateway_without_a_world(
+    rig: tuple[Env, FakePort],
+) -> None:
+    """The SDK wrapper, through the real gateway: no world means the key is left out
+    (``world=None`` used to be refused as "world must be a string" on every call)."""
+    from synth_sdk.runtime import Goals
+
+    env, port = rig
+    goals = Goals(await connect(env))  # type: ignore[arg-type]
+    await goals.active("tinyworld")
+    await goals.add("tinyworld", "look at the machine", note="first")
+    await goals.complete("tinyworld")
+    assert [c[:3] for c in port.calls] == [
+        ("get_active_goal", "tinyworld", "none"),
+        ("add_goal", "tinyworld", "none"),
+        ("complete_goal", "tinyworld", "none"),
+    ]
+    await goals.active("tinyworld", world="house")
+    assert port.calls[-1][2] == "house"
