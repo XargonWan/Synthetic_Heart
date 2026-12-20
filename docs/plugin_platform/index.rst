@@ -94,6 +94,7 @@ Contents
    karada_renderer_design
    vessel_knowledge_design
    document_study_design
+   media_intake_design
    manifest_proposal
    repository_architecture
    security_analysis
