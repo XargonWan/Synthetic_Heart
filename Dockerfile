@@ -20,6 +20,11 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 ENV UV_PROJECT_ENVIRONMENT=/app/venv \
     UV_LINK_MODE=copy
+# glcontext/moderngl ship no Linux aarch64 wheel, so on arm64 uv builds them from source:
+# that needs a C++ compiler and the GL headers. Builder stage only, not in the final image.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential libgl1-mesa-dev libegl1-mesa-dev \
+    && rm -rf /var/lib/apt/lists/*
 # --frozen: the exact versions of uv.lock. --no-dev: no pytest, ruff, sphinx. The project
 # itself is not installed: the code is on PYTHONPATH.
 RUN uv sync --frozen --no-dev --no-install-project --no-cache
