@@ -9,7 +9,7 @@ Vessel changes.
 
 The Vessel calls a connector in two ways, and a remote one has to answer both:
 
-* **Questions that take a moment** (``connect``, ``act``, ``motor_step``, the goal and quest
+* **Questions that take a moment** (``connect``, ``act``, ``motor_step``, ``passive_step``, the goal and quest
   lookups...) are coroutines. They become one ``vessel.call`` request to the extension.
 * **Questions that are answered at once** (``is_connected``, ``idle_busy``,
   ``describe_surroundings``, the action table...) are plain methods called from synchronous
@@ -57,6 +57,7 @@ TIMEOUTS = {
     "act": 130.0,
     "act_deliberate": 130.0,
     "motor_step": 20.0,
+    "passive_step": 20.0,
     "inspect": 20.0,
     "subject_terms": 10.0,
     "get_embodiment_assets": 60.0,
@@ -77,6 +78,7 @@ CALLABLE_METHODS = frozenset(
         "subject_terms",
         "inspect",
         "motor_step",
+        "passive_step",
         "evaluate_goal_completion",
         "evaluate_goal_completion_from_history",
         "get_active_goal",
@@ -406,6 +408,18 @@ def connector_class() -> type:
                 dict(result)
                 if isinstance(result, dict)
                 else {"acted": False, "reason": "no_motorics"}
+            )
+
+        async def passive_step(self, lease: dict[str, Any]) -> dict[str, Any]:
+            result = await self._answer(
+                "passive_step",
+                {"lease": lease},
+                {"acted": False, "reason": "no_passive_activity"},
+            )
+            return (
+                dict(result)
+                if isinstance(result, dict)
+                else {"acted": False, "reason": "no_passive_activity"}
             )
 
         # ----------------------------------------- what the world tells about itself

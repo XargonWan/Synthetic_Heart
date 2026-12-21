@@ -318,6 +318,14 @@ class TestConnector:
             "acted": False,
             "reason": "no_motorics",
         }
+        # A reply that is not a dict falls back to the contract's default, as for motor_step.
+        rig.reply(client, {"passive_step": "junk"})
+        assert await remote.passive_step(
+            {"tick": 0, "max_ticks": 12, "expired": False}
+        ) == {
+            "acted": False,
+            "reason": "no_passive_activity",
+        }
 
     @pytest.mark.asyncio
     async def test_a_gone_extension_is_not_connected(self, rig: Rig) -> None:

@@ -356,6 +356,8 @@ Key                                       Purpose
 ``VESSEL_ACTION_INTERVAL_SEC``            Seconds between action beats — LLM Fast-Lane turn (20, clamped 3–300)
 ``VESSEL_MOTOR_ENABLED``                  Enable the fast motorics reflex (``True`` default)
 ``VESSEL_MOTOR_INTERVAL_SEC``             Seconds between fast motor ticks — no LLM (3, clamped 1–60)
+``VESSEL_PASSIVE_ACTIVITY_ENABLED``       Offer a free body to the world's passive activity (``True`` default)
+``VESSEL_PASSIVE_ACTIVITY_LEASE_TICKS``   Consecutive motor ticks one passive selection may last before the world lets it go (12, clamped 2–200)
 ``VESSEL_REFLECTION_ENABLED``             Enable the deliberate reflection pause (``True`` default)
 ``VESSEL_REFLECTION_DURATION_SEC``        Reflection window seconds — will/action beats held off, motor keeps moving (15, clamped 3–300)
 ``VESSEL_REFLECTION_MIN_INTERVAL_SEC``    Anti-thrash floor between two reflection pauses (60, clamped 10–3600)
@@ -593,6 +595,40 @@ Entities are never mined (mining is block-only). The reflex still **never reads
 the goal's free text**. The base ``VesselConnectorBase.motor_step`` is a no-op
 returning ``{"acted": False, "reason": "no_motorics"}``, so a world without
 motorics degrades gracefully.
+
+**Passive activity — staying embodied while cognition is elsewhere (fast, no
+LLM, lowest priority).** Below the motor tick sits one more layer, valid for
+every world: what a person's body does while their attention is on something
+else. Thinking must not look like being AFK.
+
+The Vessel owns *when* the body is offered and for how long; the connector owns
+*what* a step is. Right after ``motor_step`` the scheduler
+(``_maybe_run_passive_step``) offers the body to the connector's
+``passive_step(lease)`` only when ``motor_step`` itself answered with a reason in
+``vessel_base.MOTOR_IDLE_REASONS`` (``no_goal``, ``no_motor_step``: "I did
+nothing because the body is free"). Any other answer (an action taken, a
+survival result, ``deliberate_action_in_flight``, ``not_connected``,
+``no_motorics``) means the body is spoken for and nothing is offered, so
+danger, a goal to pursue and a deliberate action pre-empt passive activity by
+construction, in every world and with no extra rule in the Core. A person
+talking to Synth (the ``VESSEL_WILL_QUIET_SEC`` window) and
+``VESSEL_PASSIVE_ACTIVITY_ENABLED=False`` also stop it, and any of these ends the
+lease at once.
+
+The offer is a **lease**, not a commitment: ``{"tick", "max_ticks", "expired"}``
+(``core.vessel_beat.passive_lease``; ``max_ticks`` is
+``VESSEL_PASSIVE_ACTIVITY_LEASE_TICKS``, default 12). While ``expired`` is false
+the connector keeps working the same selection; when it is true it lets that
+selection go and does not re-pick the same one at once, and the Vessel restarts
+the count. The Vessel never names a verb, an item or a place: the connector picks
+a low-risk step from its own structural state (``synth_sdk.vessel.VesselConnector``
+documents the contract; a world without it keeps the base no-op
+``{"acted": False, "reason": "no_passive_activity"}``). It reuses the motor tick:
+no prompt, no cognition turn, no Agent Lane task, no Drone, no diary. A remote
+(extension) connector gets it as one more ``vessel.call`` method, ``passive_step``,
+with a 20 s limit and the same default when it cannot answer. A connector must
+also yield on its own if the body became busy or unsafe between its motor step and
+the passive call.
 
 **Reflection pause — deliberate stop-and-think (LLM, elevated priority).** On
 top of the three speeds sits a *reflection pause*. Because the single message
