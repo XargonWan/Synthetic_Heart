@@ -607,6 +607,36 @@ config_registry.get_value(
     advanced=True,
 )
 config_registry.get_value(
+    "VESSEL_PASSIVE_ACTIVITY_ENABLED",
+    True,
+    value_type=bool,
+    label="Passive Activity (body stays alive while idle)",
+    description=(
+        "When the fast motor tick finds the body free (nothing to pursue, no danger, no deliberate "
+        "action running), the Vessel offers the body to the world's passive activity: a low-risk "
+        "step such as walking about or handling something within reach, so thinking does not look "
+        "like being AFK. It is the lowest layer: danger, a goal, a deliberate action and a person "
+        "talking to Synth all pre-empt it, and it never starts a turn. Only used when Autonomous "
+        "In-World Play and Autonomous Motorics are enabled and the world supports it."
+    ),
+    group="plugins",
+    component="vessel_plugin",
+    advanced=True,
+)
+config_registry.get_value(
+    "VESSEL_PASSIVE_ACTIVITY_LEASE_TICKS",
+    12,
+    value_type=int,
+    label="Passive Activity Lease (motor ticks)",
+    description=(
+        "How many consecutive motor ticks one passive selection may last before the world lets it go "
+        "and picks something else (clamped to 2-200). Keeps the body from pursuing one thing forever."
+    ),
+    group="plugins",
+    component="vessel_plugin",
+    advanced=True,
+)
+config_registry.get_value(
     "VESSEL_REFLECTION_ENABLED",
     True,
     value_type=bool,

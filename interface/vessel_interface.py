@@ -217,6 +217,8 @@ class VesselInterface:
             self._turn_latency = None
         self._idle_hold_logged: dict[str, float] = {}
         self._last_motor_tick_at: float = 0.0
+        # Consecutive passive-activity steps per world (the lease the connector is handed).
+        self._passive_ticks: dict[str, int] = {}
         # Action beat (the middle "concrete-doing" cognition turn that maps the
         # free-text goal onto a real verb — gather/craft/place — since the
         # reflex must never read the goal text). Paced faster than volition,
@@ -3547,6 +3549,17 @@ class VesselInterface:
         except Exception as exc:
             log_debug(f"[vessel_interface] motor_step failed: {exc}")
             return
+        player_active = False
+        try:
+            from core import vessel_beat as _vb0
+
+            _quiet = _vb0.resolve_will_quiet_sec(_cfg)
+            player_active = _quiet > 0 and now - self._last_player_activity_at < _quiet
+        except Exception:  # pragma: no cover - defensive
+            player_active = False
+        await self._maybe_run_passive_step(
+            connector, world, result, player_active=player_active, cfg=_cfg
+        )
         if isinstance(result, dict) and result.get("acted"):
             log_debug(
                 f"[vessel_interface] motor tick: {result.get('action')} "
@@ -3585,6 +3598,67 @@ class VesselInterface:
         # En-route element collection: surface anything new the body can see as
         # it moves, so a chance encounter mid-trip can change Synth's plans.
         await self._collect_en_route_sightings(world, world_state)
+
+    async def _maybe_run_passive_step(
+        self,
+        connector: Any,
+        world: str | None,
+        motor_result: Any,
+        *,
+        player_active: bool,
+        cfg: Any,
+    ) -> dict[str, Any] | None:
+        """Offer a free body to the connector's passive activity (lowest layer, no LLM).
+
+        Runs right after ``motor_step`` and only when the connector itself answered with a
+        reason in ``MOTOR_IDLE_REASONS`` ("I did nothing because the body is free"), so the
+        survival reflex, a deliberate action in flight and a goal to pursue have all had first
+        refusal by construction. The Vessel decides nothing about *what* the body does: it
+        counts the consecutive passive steps (the lease) and hands that count to the connector,
+        which picks a low-risk step from its own structural state. A person talking to Synth
+        (``player_active``), anything the motor tick did, or a disabled layer ends the lease.
+        Fully guarded; never a prompt, a turn, an Agent Lane task, a Drone or a diary entry.
+        """
+        key = str(world or "")
+        try:
+            from core import vessel_beat
+            from plugins.rift_vessel.vessel_base import MOTOR_IDLE_REASONS
+        except Exception:
+            self._passive_ticks.pop(key, None)
+            return None
+        idle = (
+            isinstance(motor_result, dict)
+            and not motor_result.get("acted")
+            and motor_result.get("reason") in MOTOR_IDLE_REASONS
+        )
+        if (
+            not idle
+            or player_active
+            or not vessel_beat.is_passive_activity_enabled(cfg)
+            or not hasattr(connector, "passive_step")
+        ):
+            self._passive_ticks.pop(key, None)
+            return None
+        lease = vessel_beat.passive_lease(
+            self._passive_ticks.get(key, 0),
+            vessel_beat.resolve_passive_lease_ticks(cfg),
+        )
+        try:
+            result = await connector.passive_step(lease)
+        except Exception as exc:
+            log_debug(f"[vessel_interface] passive_step failed: {exc}")
+            self._passive_ticks.pop(key, None)
+            return None
+        if not isinstance(result, dict) or not result.get("acted"):
+            self._passive_ticks.pop(key, None)
+            return result if isinstance(result, dict) else None
+        # An expired lease restarts the count: the connector let its selection go.
+        self._passive_ticks[key] = 0 if lease["expired"] else lease["tick"] + 1
+        log_debug(
+            f"[vessel_interface] passive step: {result.get('action')} "
+            f"target={result.get('target')} lease={lease['tick']}/{lease['max_ticks']}"
+        )
+        return result
 
     async def _active_connector(self) -> Any | None:
         """Return the live, connected connector instance, or ``None``.

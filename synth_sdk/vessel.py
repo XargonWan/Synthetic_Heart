@@ -114,6 +114,18 @@ class VesselConnector:
     async def motor_step(self, goal: dict[str, Any] | None) -> dict[str, Any]:
         return {"acted": False, "reason": "no_motorics"}
 
+    async def passive_step(self, lease: dict[str, Any]) -> dict[str, Any]:
+        """One low-risk step so the body stays alive while the synth's attention is elsewhere.
+
+        Asked only right after ``motor_step`` answered with reason ``no_goal`` or ``no_motor_step``
+        (the body is free), when the Vessel's passive activity is on and nobody is talking to her.
+        ``lease`` is ``{"tick", "max_ticks", "expired"}``: keep working the same selection while
+        ``expired`` is false; when it is true let it go and do not re-pick the same one at once.
+        Decide from structure, never from a goal's text; no prompt, no turn. Answer
+        ``{"acted": True, "action": ..., "reason": "passive_activity"}`` or ``{"acted": False, ...}``.
+        Yield on your own if the body became busy or unsafe since the motor step. Optional."""
+        return {"acted": False, "reason": "no_passive_activity"}
+
     async def subject_terms(self, subject: dict[str, Any]) -> list[str]:
         """The titles to search for ``subject`` (``{"name", "kind", "id", "origin"}``) when its
         name is not one: how your world spells a thing in its wiki. Optional."""

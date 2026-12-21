@@ -752,7 +752,7 @@ The contract has two halves, because the Core's connector contract mixes corouti
 plain methods called from synchronous code:
 
 * **Awaited questions** (``connect``, ``disconnect``, ``act``, ``act_deliberate``,
-  ``motor_step``, ``get_world_state``, the goal, base and quest lookups,
+  ``motor_step``, ``passive_step``, ``get_world_state``, the goal, base and quest lookups,
   ``lookup_knowledge``, ``get_embodiment_assets``, ``probe_external_liveness``) become one
   ``vessel.call`` request each. A failed ``act`` comes back as ``ok=False``, never as an
   exception; the others fall back to the contract's default.

@@ -162,6 +162,11 @@ def is_ephemeral_event(event_type: str | None) -> bool:
 PerceptionCallback = Callable[[PerceptionEvent], Any]
 
 
+#: ``motor_step`` reasons that mean "I did nothing because the body is free" (as opposed to busy,
+#: in danger or broken). Only then does the Vessel offer the body to ``passive_step``.
+MOTOR_IDLE_REASONS: frozenset[str] = frozenset({"no_goal", "no_motor_step"})
+
+
 class VesselConnectorBase(ABC):
     """Abstract base for all Rift Vessel connectors.
 
@@ -532,8 +537,56 @@ class VesselConnectorBase(ABC):
             ``{"acted": False, "reason": "no_goal"}``. Optional override;
             defaults to a no-op so a connector without motorics never breaks the
             scheduler.
+
+            A connector that did nothing *because the body is free* (no danger,
+            no deliberate action in flight, nothing to pursue) answers with a
+            reason in :data:`MOTOR_IDLE_REASONS`. That is the one signal the
+            scheduler reads to offer the body to :meth:`passive_step`; any other
+            reason (``deliberate_action_in_flight``, a survival result, an
+            error) means the body is spoken for and passive activity is not
+            offered.
         """
         return {"acted": False, "reason": "no_motorics"}
+
+    async def passive_step(self, lease: Dict[str, Any]) -> Dict[str, Any]:
+        """Take **one** low-risk step so the body stays alive while cognition is elsewhere.
+
+        The lowest embodiment layer, below :meth:`motor_step` (see
+        ``docs/rift_vessel.rst``, "Passive activity"). *Conscious cognition*
+        decides what to want, the *motor tick* inches toward the goal, and
+        *passive activity* is what a person's body does while their attention
+        is on something else: walk about, handle what is within reach, keep
+        the pose of someone who is there, not the pose of someone who left.
+
+        The Vessel calls it only when :meth:`motor_step` has just answered with
+        a reason in :data:`MOTOR_IDLE_REASONS` (the survival reflex, a
+        deliberate action in flight and a pending goal have all had first
+        refusal), the layer is enabled (``VESSEL_PASSIVE_ACTIVITY_ENABLED``) and
+        no player has talked to Synth in the quiet window. It is a **lease**,
+        not a commitment: ``lease`` is
+
+            ``{"tick": n, "max_ticks": N, "expired": bool}``
+
+        where ``tick`` counts the consecutive passive steps so far. A connector
+        picks what to do (which thing, which verb: that is the world's own
+        knowledge, the Vessel never names a verb or an item) and keeps working
+        the same selection while ``expired`` is False; when ``expired`` is True
+        it must let that selection go and not re-pick the very same one at
+        once, so nothing is pursued forever. The Vessel restarts the count
+        after an expired call.
+
+        Same rules as :meth:`motor_step`: no prompt, no cognition turn, no
+        Agent Lane task, no Drone, no diary entry; decide from structure
+        (state, affordances, distances), never from the text of a goal. A
+        connector must also yield on its own if the body became busy or unsafe
+        since the motor step a moment ago.
+
+        Returns:
+            ``{"acted": True, "action": ..., "reason": "passive_activity"}`` when
+            it did something, else ``{"acted": False, "reason": ...}``. The
+            default is a no-op, so a world without passive activity is unchanged.
+        """
+        return {"acted": False, "reason": "no_passive_activity"}
 
     async def evaluate_goal_completion(
         self, goal: Dict[str, Any] | None, world_state: "WorldState | None"

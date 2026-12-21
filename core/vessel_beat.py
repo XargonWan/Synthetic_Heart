@@ -1480,6 +1480,39 @@ def is_motor_enabled(config_get: Any) -> bool:
         return False
 
 
+def is_passive_activity_enabled(config_get: Any) -> bool:
+    """Whether the lowest embodiment layer (passive activity) may run. Default on.
+
+    Passive activity only ever fills a motor tick the connector itself called idle, so it
+    needs no autonomy-specific switch beyond the motor tick it rides on. Fail-safe: any
+    error -> ``False``.
+    """
+    try:
+        return bool(config_get("VESSEL_PASSIVE_ACTIVITY_ENABLED", True))
+    except Exception:
+        return False
+
+
+def resolve_passive_lease_ticks(config_get: Any, default: int = 12) -> int:
+    """Consecutive passive steps one selection may last before it is let go, in [2, 200]."""
+    try:
+        value = int(config_get("VESSEL_PASSIVE_ACTIVITY_LEASE_TICKS", default))
+    except Exception:
+        return default
+    return max(2, min(200, value))
+
+
+def passive_lease(tick: int, max_ticks: int) -> dict[str, Any]:
+    """The lease handed to a connector's ``passive_step``: where it is and whether it ran out.
+
+    ``tick`` counts the consecutive passive steps already taken (0 on a fresh lease). Pure and
+    structural: the Vessel only counts, the connector decides what a step is.
+    """
+    tick = max(0, int(tick))
+    max_ticks = max(1, int(max_ticks))
+    return {"tick": tick, "max_ticks": max_ticks, "expired": tick >= max_ticks}
+
+
 def is_reflection_enabled(config_get: Any) -> bool:
     """Return whether the **reflection pause** is enabled.
 

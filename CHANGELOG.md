@@ -1,3 +1,15 @@
+### feat(vessel): passive activity, the lowest embodiment layer, for every world  <!-- 2026-12-21 -->
+
+**Symptom.** While Synth's cognition is busy, or before the first goal exists, the body stands inert: thinking looks like being AFK (issue #369; first attempted in #374 as a Minecraft-only change, reworked because that version put the policy inside one connector, which has since moved to an extension).
+
+**Design.** Three layers of embodiment, the third new: conscious cognition decides what to want, the motor tick inches toward the goal, **passive activity** is what the body does while attention is elsewhere. The Vessel owns *when* and *for how long*; the connector owns *what*. Right after `motor_step`, `VesselInterface._maybe_run_passive_step` offers a free body to `connector.passive_step(lease)`. "Free" is the connector's own word: `motor_step` answered with a reason in `MOTOR_IDLE_REASONS` (`no_goal`, `no_motor_step`). Any other answer (an action, a survival result, `deliberate_action_in_flight`, `not_connected`) means the body is spoken for, so danger, a goal and a deliberate action pre-empt it in every world with no per-world rule. A person talking to Synth (`VESSEL_WILL_QUIET_SEC`) or `VESSEL_PASSIVE_ACTIVITY_ENABLED=False` stops it. The offer is a lease `{tick, max_ticks, expired}` (`VESSEL_PASSIVE_ACTIVITY_LEASE_TICKS`, default 12, clamped 2-200); the connector lets its selection go when it expires and the Vessel restarts the count.
+
+**Not changed.** No prompt, turn, Agent Lane task, Drone or diary (constraint 1 holds); no word, verb or item named in the Core; `motor_step` keeps its signature, so existing extensions work untouched; a connector without `passive_step` gets the base no-op.
+
+**Deterministic.** The gating, the lease count, the reset on any busy/player/disabled tick and the remote default are code. What a world's step is stays that world's own (the Minecraft extension implements it in its repository).
+
+**Location.** `plugins/rift_vessel/vessel_base.py` (`MOTOR_IDLE_REASONS`, `passive_step`), `core/vessel_beat.py` (`is_passive_activity_enabled`, `resolve_passive_lease_ticks`, `passive_lease`), `interface/vessel_interface.py` (`_maybe_run_passive_step`, wired in `_maybe_run_motor_tick`), `core/extensions/vessels.py` + `synth_sdk/vessel.py` (`passive_step` over `vessel.call`), `plugins/rift_vessel/vessel_plugin.py` (two settings). Tests: `tests/test_vessel_passive_activity.py`, `tests/test_extensions_vessels.py`. Docs: `docs/rift_vessel.rst`, `docs/plugin_platform/extension_runtime.rst`, AGENTS.md §5c.
+
 ### fix(media): received files stay until the storage needs room, the least recently used leave first
 
 **Before.** Inbound media copies expired after 14 days (`inbound_ttl_seconds`), whatever the free space, so a file the synth was still working on could vanish while the 500 MB storage was nearly empty.
