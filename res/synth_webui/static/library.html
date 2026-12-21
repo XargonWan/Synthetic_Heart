@@ -1,0 +1,128 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"><title>SyntH | Library</title>
+<style>body{background:#10151c;color:#f3f6fa;max-width:850px;margin:auto;padding:5vw;font:16px/1.55 system-ui}small,label{color:#89decf}section,article{padding:20px;background:#1b2531;border-radius:14px;margin:14px 0}input,select,button{box-sizing:border-box;max-width:100%;font:inherit;border:1px solid #496074;border-radius:8px;background:#10151c;color:inherit;padding:9px;margin:4px 0}button{cursor:pointer;background:#96ead7;color:#12252c}button:disabled{opacity:.45}#q{width:74%}pre,p{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+:root{color-scheme:dark}body{padding:clamp(16px,5vw,60px);font-family:Segoe UI,system-ui,sans-serif}header,form,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #344556;padding-bottom:16px}h1{font-size:30px;letter-spacing:-1px;margin:0}h1 span,#status{color:#96ead7}body>p,aside{color:#c2cfdc;font-size:15px}section{border:1px solid #304255}button{font-weight:600;padding-inline:15px}button:not(#save):not([type=submit]):not([aria-pressed=true]){background:#17212c;color:#d7e4ee}section button#remove:not([aria-pressed]){color:#ffc3af;border-color:#915e51}button:enabled:hover{border-color:white}button:disabled{cursor:default}:focus-visible{outline:3px solid #ffd494;outline-offset:2px}#files,#list,#q{flex:1 1 215px;min-width:0}#preview{max-height:160px;overflow:auto}aside{margin-top:14px;border-top:1px solid #40505f;padding-top:12px}form{margin-top:24px}article{border-left:3px solid #78cab9;overflow-wrap:anywhere}article p{margin:6px 0}small{font-size:14px}#status{min-height:24px}#status.error{color:#ffc3af}
+</style>
+<header><h1><span>SyntH</span> / Library</h1><div role=group aria-label="Library location"><button id=browser aria-pressed=true>Browser</button> <button id=server aria-pressed=false>Server</button></div></header>
+<p id=local>Search original passages without sending documents to chat, memory or a model. Files stay in this browser profile for this site, even after logout. Use a private profile on shared devices. Clearing site data removes the library.</p>
+<p id=remote hidden>Server storage requires WebUI authentication or local loopback. Browser files never sync. Only confirmed uploads and submitted searches send content to this server.</p>
+<section><label for=files>UTF-8 text or Markdown · 8 MiB per batch</label><div class=row><input type=file multiple accept=".txt,.md" id=files> <button disabled id=save>Import</button></div><pre id=preview></pre>
+<label for=list>Documents</label><div class=row><select id=list></select><button hidden id=refresh>Refresh</button><button id=undo disabled>Undo replacement</button><button id=remove disabled>Delete</button></div>
+<aside hidden id=sharing><div class=row><strong id=access></strong><button id=grant disabled>Allow chat access</button></div>Opt in per document to let authenticated WebUI operators search it with /library in chat. The shortcut does not call a model.<br><button id=auto disabled>Allow SyntH to read</button> <button id=wide disabled>All interfaces</button> Automatic matches can reach the selected audience and the configured chat provider. Enable only for trusted, shareable text.</aside></section>
+<form autocomplete=off><input id=q placeholder="Search all documents" aria-label="Search" required maxlength=300><select hidden id=mode aria-label="Search mode"><option value=fast>Fast</option><option value=deep>Deep · reranked</option><option value=multi>Multi · up to 1000</option></select><button id=search type=submit>Search</button></form><p role=status id=status></p><div id=results></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+function message(text,error=false){$('status').classList.toggle('error',error);$('status').textContent=text}
+let server=false,busy=false,ready=false,epoch=0,searchId=0;
+let db,docs=[],pending=[],chunks=[],version=0;
+const open=indexedDB.open('synth-local-library',1);
+open.onupgradeneeded=()=>open.result.createObjectStore('docs',{keyPath:'name'});
+open.onerror=()=>!server&&message('Browser storage unavailable.');
+open.onsuccess=()=>{db=open.result;if(!server)refresh()};
+function refresh(){
+ const stamp=++epoch;ready=false;controls();
+ $('results').replaceChildren();const req=db.transaction('docs').objectStore('docs').getAll();
+ req.onsuccess=()=>{if(stamp!==epoch)return;ready=true;docs=req.result;chunks=[];$('list').replaceChildren();
+ for(const d of docs){$('list').add(new Option(d.name,d.name));let heading='';
+ d.text.split(/\r\n?|\n/).forEach((line,i)=>{
+ if(/^#{1,6} /.test(line))heading=line.slice(0,120);
+ for(let j=0;j<line.length;j+=1300){const text=line.slice(j,j+1300);if(!text.trim())continue;
+ const terms=words(d.name+' '+heading+' '+text);chunks.push({name:d.name,line:i+1,heading,text,terms})}
+ })}controls();message(`${docs.length} files · ${chunks.length} passages`)}
+}
+function resetSearch(){++searchId;$('results').replaceChildren();if(ready)message('')}
+$('q').oninput=$('mode').onchange=resetSearch;
+function clearBatch(){++version;pending=[];$('files').value='';$('preview').textContent='';$('save').disabled=true}
+function controls(){
+ const doc=docs[$('list').selectedIndex],locked=busy||!ready;
+ for(const id of ['files','q','mode','search'])$(id).disabled=locked;
+ $('refresh').disabled=busy;
+ $('list').disabled=$('grant').disabled=$('remove').disabled=locked||!doc;
+ $('undo').disabled=locked||!(server?doc?.undo:doc?.old);
+ $('save').disabled=locked||!pending.length;
+ $('wide').disabled=locked||!doc; $('wide').textContent=doc?.all_interfaces?'Restrict to WebUI':'All interfaces'; $('auto').disabled=locked||!doc; $('auto').textContent=doc?.automatic?'Stop SyntH reading':'Allow SyntH to read';
+ $('grant').textContent=doc?.chat?'Revoke chat access':'Allow chat access';
+ $('access').textContent=!doc?'No document selected':doc.chat?'Chat enabled':'Chat off';
+}
+function switchTo(remote){
+ if(server===remote)return;
+ ++epoch;server=remote;ready=busy=false;docs=[];chunks=[];clearBatch();resetSearch();
+ $('q').value='';$('list').replaceChildren();$('local').hidden=remote;
+ for(const id of ['remote','sharing','mode','refresh'])$(id).hidden=!remote;
+ $('browser').setAttribute('aria-pressed',!remote);$('server').setAttribute('aria-pressed',remote);
+ $('save').textContent=remote?'Upload':'Import';controls();
+ if(remote)sync({op:'list'});else if(db)refresh();else message('Browser storage unavailable.');
+}
+$('browser').onclick=()=>switchTo(false);$('server').onclick=()=>switchTo(true);
+$('refresh').onclick=()=>sync({op:'list'});
+async function request(body){
+ const r=await fetch('/api/library',{method:'POST',mode:'same-origin',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(60000),headers:{'Content-Type':'application/json','X-Synth-Library':'1'},body:JSON.stringify(body)});
+ if(!r.ok)throw Error(({401:'Sign in to WebUI.',403:'Access denied. Check WebUI authentication.',409:'Revision conflict. Refresh before retrying.',413:'Batch too large.'})[r.status]||`Request failed (${r.status}).`);
+ return r.json();
+}
+async function sync(body){
+ const token=++epoch,selected=body.name??body.docs?.[0]?.name??$('list').value;
+ busy=true;resetSearch();clearBatch();controls();message(body.op==='list'?'Loading server library…':'Updating server library…');
+ try{
+ const data=await request(body);if(token!==epoch)return;
+ if(!data.docs.every(d=>typeof d.name==='string'&&typeof d.revision==='string'&&typeof d.chat==='boolean'&&typeof d.undo==='boolean'))throw Error('Invalid library response.');
+ docs=data.docs;ready=true;$('list').replaceChildren();
+ for(const d of docs){const option=document.createElement('option');option.value=d.name;option.textContent=d.name+(d.chat?' · chat enabled':'');$('list').add(option)}
+ if(docs.some(d=>d.name===selected))$('list').value=selected;
+ message(`Server · ${docs.length} documents`);
+ }catch(e){if(token!==epoch)return;ready=false;docs=[];$('list').replaceChildren();message(e.message+' Use Refresh to check server state.',true)}
+ finally{if(token===epoch){busy=false;controls()}}
+}
+function update(op,doc){
+ if(op==='save'){
+ if(confirm('Upload this batch to the server? Matching files will be replaced.'))sync({op,docs:pending.map(({name,text})=>({name,text,revision:docs.find(d=>d.name===name)?.revision??null}))});return}
+ const {name,revision,chat}=doc;
+ if(op==='wide'){if(confirm(doc.all_interfaces?'Restrict future matches to WebUI?':'Allow automatic excerpts in ALL chats, including public groups and new interfaces? Only use public material.'))sync({op:'grant',name,revision,automatic:true,all_interfaces:!doc.all_interfaces});return}
+ if(op==='auto'){
+ if(confirm(doc.automatic?'Disable future automatic matches?':'Share matching excerpts with SyntH in all WebUI chats? The configured provider, prompt logs and later chat history may retain them.'))sync({op:'grant',name,revision,automatic:!doc.automatic});return}
+ const action=op==='grant'?(chat?'Revoke /library access for':'Allow authenticated WebUI operators to search via /library:'):op==='undo'?'Restore previous server version of':'Permanently delete both server versions of';
+ if(confirm(`${action} ${name}?`))sync({op,name,revision,...(op==='grant'?{chat:!chat}:{})});
+}
+async function lookup(){
+ resetSearch();const token=searchId,query=$('q').value.trim(),mode=$('mode').value;
+ if(!query)return;message('Searching server…');
+ try{
+ const data=await request({op:'search',query,mode,chat:false});if(token!==searchId)return;
+ const fragment=document.createDocumentFragment();
+ for(const hit of data.hits){
+ if(!docs.some(d=>d.name===hit.name&&d.revision===hit.revision))throw Error('Library changed. Refresh and search again.');
+ const article=document.createElement('article'),label=document.createElement('small'),text=document.createElement('p');
+ label.textContent=`${hit.name} · line ${hit.line} · revision ${hit.revision}`;text.textContent=hit.text;article.append(label,text);fragment.append(article)}
+ $('results').replaceChildren(data.hits.length?fragment:'No matching passages.');message(`${data.hits.length} matches · ${data.mode}`);
+ }catch(e){if(token===searchId)message(e.message,true)}
+}
+controls();
+$('list').onchange=controls;
+$('files').onchange=async()=>{
+ resetSearch();const token=++version;pending=[];$('save').disabled=true;$('preview').textContent='';
+ try{const batch=[...$('files').files];if(!batch.length)return;
+ if(batch.reduce((s,f)=>s+f.size,0)>8388608||new Set(batch.map(f=>f.name)).size!==batch.length)throw Error('Split the batch or rename duplicate files.');
+ const ready=[];for(const f of batch){if(!/\.(txt|md)$/i.test(f.name))throw Error('Choose TXT or MD.');
+ const text=new TextDecoder('utf8',{fatal:true}).decode(await f.arrayBuffer());if(!text.trim()||text.includes('\0'))throw Error('Empty or binary file.');ready.push({name:f.name,text})}
+ if(token!==version)return;pending=ready;$('preview').textContent=ready.map(d=>d.name+' · '+d.text.slice(0,100)).join('\n');$('save').disabled=false
+ }catch(e){if(token===version)message(e.message,true)}
+};
+function change(mode){const chosen=docs[$('list').selectedIndex];const batch=mode==='save'?pending:[chosen];if(!batch.length||!batch[0])return;
+ if(server)return update(mode,chosen);
+ if(!confirm(mode==='save'?'Import preview? Matching names replace files. Only the previous version is kept.':mode==='undo'?'Restore previous version?':'Permanently delete both versions?'))return;
+ const stamp=epoch;busy=true;controls();resetSearch();
+ const tx=db.transaction('docs','readwrite'),store=tx.objectStore('docs');
+ for(const d of batch){const read=store.get(d.name);read.onsuccess=()=>{const current=read.result;
+ if(current?.text!==docs.find(x=>x.name===d.name)?.text){tx.abort();return}
+ if(mode==='remove')store.delete(d.name);else if(mode==='undo')store.put({name:d.name,text:current.old});else if(current?.text!==d.text)store.put({...d,old:current?.text})}}
+ tx.onabort=()=>{if(stamp!==epoch)return;busy=false;controls();message('Nothing changed. Reload and check available storage.',true)};tx.oncomplete=()=>{if(stamp!==epoch)return;busy=false;++version;pending=[];$('save').disabled=true;$('files').value='';$('preview').textContent='';refresh()}}
+for(const id of ['save','undo','remove','grant','auto','wide'])$(id).onclick=()=>change(id);
+const words=s=>s.normalize('NFC').toLowerCase().match(/[\p{L}\p{N}_]+/gu)||[];
+document.querySelector('form').onsubmit=e=>{e.preventDefault();if(!ready||busy)return;if(server)return lookup();const start=performance.now(),out=$('results');out.replaceChildren();
+ const query=new Set(words($('q').value)),df=new Map(),hits=[];let total=0;
+ for(const c of chunks){total+=c.terms.length;const counts=new Map();for(const w of c.terms)if(query.has(w))counts.set(w,(counts.get(w)||0)+1);if(!counts.size)continue;
+ for(const w of counts.keys())df.set(w,(df.get(w)||0)+1);hits.push({c,counts,score:0})}
+ for(const hit of hits)for(const [w,n] of hit.counts)hit.score+=Math.log((chunks.length+1)/(df.get(w)+.5))*2.2*n/(n+1.2*(.25+.75*hit.c.terms.length*chunks.length/total));
+ for(const {c} of hits.sort((a,b)=>b.score-a.score).slice(0,10)){const a=document.createElement('article'),label=document.createElement('small'),p=document.createElement('p');label.textContent=`${c.name} · line ${c.line} · ${c.heading}`;p.textContent=c.text;a.append(label,p);out.append(a)}
+ if(!hits.length)out.textContent='No matching passages.';message(`${hits.length} matches · ${Math.round(performance.now()-start)} ms · BM25`)};
+</script></html>

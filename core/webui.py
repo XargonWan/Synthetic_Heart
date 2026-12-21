@@ -979,6 +979,9 @@ class SynthWebUIInterface:
         self.app.post("/api/goals/clear-abandoned")(self.clear_abandoned_goals)
         self.app.delete("/api/goals")(self.clear_all_goals)
         # Operator surface for the memories tier: list/search + per-item delete.
+        from core.library_api import install as install_library
+
+        install_library(self.app)
         self.app.get("/api/memories")(self.list_memories)
         self.app.delete("/api/memories/{memory_id}")(self.delete_memory)
         self.app.post("/api/growth/current")(self.update_growth_current)

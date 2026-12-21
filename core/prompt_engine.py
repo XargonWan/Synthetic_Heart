@@ -3908,10 +3908,15 @@ async def build_prompt_request(
     # Engines ignore __prompt_request in Phase 1; they opt-in by reading it when ready.
     # This always succeeds or silently skips — zero risk to existing behaviour.
     try:
+        library_prefix = ""
+        if not (is_grillo_internal or _beat_type or getattr(message, "grillo_beat", False) or getattr(message, "action_outputs", None)):
+            from core.library_context import references
+
+            library_prefix = await references(getattr(message, "text", ""), interface_name, interface_path)
         prompt_with_instructions["__prompt_request"] = _assemble_prompt_request(
             prompt_dict=prompt_with_instructions,
             context_section=context_section,
-            text=text,
+            text=library_prefix + text if library_prefix else text,
             interface_name=interface_name,
             interface_path=interface_path,
             message=message,

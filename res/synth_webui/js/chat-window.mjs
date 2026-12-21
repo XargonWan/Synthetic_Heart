@@ -1940,6 +1940,41 @@ export function initChatUI() {
         if (form) {
             form.addEventListener('submit', (e) => {
                 e.preventDefault();
+                // Explicit library searches never enter the WebSocket or transcript.
+                const lookup = input?.value.trim().match(/^\/library(?:\s+(deep|multi|fast))?(?:\s+([\s\S]*))?$/i);
+                if (lookup) {
+                    e.stopImmediatePropagation();
+                    input.value = '';
+                    input.dispatchEvent(new Event('input'));
+                    const panel = document.createElement('dialog');
+                    panel.style.cssText = 'width:min(640px,85vw);max-height:75vh;overflow:auto;background:#17212a;color:white;border-radius:16px';
+                    const body = document.createElement('p');
+                    body.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere';
+                    const close = document.createElement('button');
+                    close.textContent = 'Close library';
+                    close.onclick = () => panel.close();
+                    const controller = new AbortController();
+                    panel.onclose = () => { controller.abort(); panel.remove(); };
+                    panel.append(close, body);
+                    document.body.append(panel);
+                    panel.showModal();
+                    const query = lookup[2]?.trim();
+                    if (!query) {
+                        body.textContent = 'Use /library [fast|deep|multi] search terms. Only enabled server documents are searched.';
+                        return;
+                    }
+                    body.textContent = 'Searching local library…';
+                    fetch('/api/library/chat', {
+                        method: 'POST', signal: controller.signal,
+                        headers: {'Content-Type':'application/json','X-Synth-Library':'1'},
+                        body: JSON.stringify({op:'search', query, mode:(lookup[1] || 'fast').toLowerCase()})
+                    }).then(async response => {
+                        if (!response.ok) throw new Error();
+                        const {hits} = await response.json();
+                        body.textContent = hits.map(hit => `${hit.name} · line ${hit.line}\n${hit.text}`).join('\n\n') || 'No matching passages in chat-enabled files.';
+                    }).catch(() => { body.textContent = 'Library unavailable. Check WebUI access or try Fast mode.'; });
+                    return;
+                }
                 if (!input || !ws || ws.readyState !== WebSocket.OPEN) {
                     try { console.warn('[chat-window] submit ignored: ws not open', { hasInput: !!input, hasWs: !!ws, readyState: ws ? ws.readyState : null }); } catch (err) { /* ignore */ }
                     return;
