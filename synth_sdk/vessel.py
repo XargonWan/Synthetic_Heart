@@ -8,7 +8,7 @@ connector)``.
 The method names are the ones the Core's connector contract uses, so a connector written for
 the Core moves here almost unchanged. Two groups:
 
-* **Coroutines the Core awaits**: ``connect``, ``disconnect``, ``act``, ``motor_step``, the
+* **Coroutines the Core awaits**: ``connect``, ``disconnect``, ``act``, ``motor_step``, ``passive_step``, the
   goal and quest lookups, ``inspect``, ``subject_terms``, ``get_world_state``, ``get_embodiment_assets``.
 * **Plain answers the Core reads without waiting**: ``is_connected``, ``idle_busy``,
   ``describe_surroundings``, ``get_world_actions`` and the like. The Core cannot wait for

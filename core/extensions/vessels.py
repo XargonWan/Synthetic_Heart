@@ -9,7 +9,7 @@ Vessel changes.
 
 The Vessel calls a connector in two ways, and a remote one has to answer both:
 
-* **Questions that take a moment** (``connect``, ``act``, ``motor_step``, the goal and quest
+* **Questions that take a moment** (``connect``, ``act``, ``motor_step``, ``passive_step``, the goal and quest
   lookups...) are coroutines. They become one ``vessel.call`` request to the extension.
 * **Questions that are answered at once** (``is_connected``, ``idle_busy``,
   ``describe_surroundings``, the action table...) are plain methods called from synchronous
