@@ -1,12 +1,12 @@
 Persona Manager
 ===============
 
-The Persona Manager is a core plugin that provides digital identity management for the LLM character. It acts as the "identity card" for the LLM, storing and managing personality traits, preferences, emotional states, and behavioral triggers.
+The Persona Manager is a core component that provides digital identity management for the LLM character. It acts as the "identity card" for the LLM, storing and managing personality traits, preferences, emotional states, and behavioral triggers.
 
 Overview
 --------
 
-The Persona Manager is a special core plugin that, while technically removable, is essential for proper SyntH (Synthetic Heart) functionality. It provides:
+The Persona Manager is a special core component that, while technically removable, is essential for proper SyntH (Synthetic Heart) functionality. It provides:
 
 - **Digital Identity**: Name, aliases, and character description
 - **Preferences**: Likes, dislikes, and interests

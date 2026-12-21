@@ -878,3 +878,19 @@ async def test_set_default_model_uses_datetime_objects(monkeypatch) -> None:
     assert params[1].tzinfo == timezone.utc
     assert params[2] == 5
     assert captured["committed"] is True
+
+
+@pytest.mark.asyncio
+async def test_heal_cortex_config_does_not_pick_an_endpoint_that_is_no_cortex(
+    monkeypatch,
+) -> None:
+    """``fish-audio`` sorts first but is a voice endpoint, not a cortex."""
+    _use_registry(monkeypatch, ["gemini_api", "zen-llm-engine"])
+    cursor = _heal_cursor(
+        [("BASE_CORTEX", '{"engine": "gone", "model": "gemini"}')],
+        ["fish-audio", "gemini_api", "zen-llm-engine"],
+    )
+
+    await db_module._heal_cortex_config(cursor)
+
+    assert ("gemini_api", "BASE_CORTEX") in _updates(cursor)

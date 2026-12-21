@@ -79,12 +79,14 @@ def test_skins_ui_contains_upload_logic():
     # ensure the shipped JS file has the listener we expect
     path = Path("res") / "synth_webui" / "js" / "skins-ui.js"
     text = path.read_text(encoding="utf-8")
-    assert "[skins-ui] upload input change event" in text
-    assert "skin-vrm-upload" in text
+    # every skin card has a "+ VRM" file input whose change event uploads the model
+    assert "vrmInput.addEventListener('change'" in text
+    assert "uploadSkinVrm(s.folder || s.name" in text
 
     # also verify skins.js has the listener since that one executes on tab activation
     sk_text = Path("res") / "synth_webui" / "js" / "skins.js"
     sk_contents = sk_text.read_text(encoding="utf-8")
+    assert "skin-vrm-upload" in sk_contents
     assert "[skins] upload input change event" in sk_contents
 
 

@@ -60,7 +60,7 @@ Ownership is **hybrid**:
 ## Exploration (`explore`)
 
 One walk with no place in mind, for every world: the core decides WHERE to go and WHEN to stop
-(`plugins/rift_vessel/exploration.py`), the adapter answers one question at a time. A world opts in by mixing in
+(`synth_sdk/exploration.py`), the adapter answers one question at a time. A world opts in by mixing in
 `ExplorerMixin` and implementing four calls; `explore` then starts a background run, answers at once, and the result
 comes back as ONE `explore_done` event (prose worded in the core, so the model reads the same words in every world).
 
@@ -124,7 +124,7 @@ The connector automatically inherits the Vessel's core action set, exposed as
 `vessel_<world>_<verb>`. To add **world-specific** verbs, override
 `get_world_actions()` and return a `{verb: schema}` mapping (same shape as a
 plugin's `get_supported_actions`, keyed by the bare verb, **without**
-`external_effects`); the core plugin namespaces them under `vessel_<world>_` and
+`external_effects`); the core component namespaces them under `vessel_<world>_` and
 dispatches them back to your connector's `act(verb, payload)`.
 
 Full reference: `docs/rift_vessel.rst`.

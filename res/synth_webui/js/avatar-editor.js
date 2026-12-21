@@ -1,4 +1,4 @@
-/* Synth avatar editor (Settings → Synth Avatar).
+/* Synth avatar editor (Persona tab → Avatar).
  *
  * Pick an image, drag it and zoom to frame it, check the square and round
  * previews, then confirm: the framed 512x512 PNG is uploaded to
@@ -78,10 +78,10 @@
 
         // --- actions -----------------------------------------------------------------
         const bar = el('div', 'display:flex; align-items:center; gap:8px; flex-wrap:wrap;');
-        // Same button style as every other settings widget (.btn-ghost).
+        // Same button style as every other settings widget (.pill).
         const mkButton = (label) => {
             const b = el('button', '', label);
-            b.type = 'button'; b.className = 'btn-ghost'; b.disabled = true;
+            b.type = 'button'; b.className = 'pill'; b.disabled = true;
             return b;
         };
         const confirm = mkButton('Confirm and apply');
@@ -185,12 +185,13 @@
             if (info && info.exists) {
                 current.src = `${apiBase()}/api/synth_avatar?v=${encodeURIComponent(info.version || '')}`;
                 current.style.display = '';
-                currentLabel.textContent = 'Current avatar';
-                remove.disabled = false;
+                // Nobody uploaded one: the SyntH logo is what the interfaces show.
+                currentLabel.textContent = info.custom ? 'Current avatar' : 'Default avatar (SyntH logo)';
+                remove.disabled = !info.custom;
                 resend.disabled = false;
             } else {
                 current.style.display = 'none';
-                currentLabel.textContent = 'No avatar set';
+                currentLabel.textContent = 'No avatar available';
                 remove.disabled = true;
                 resend.disabled = true;
             }

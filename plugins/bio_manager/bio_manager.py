@@ -1039,6 +1039,12 @@ async def _update_bio_fields_async(user_id: str, updates: dict) -> None:
         current.get("update_count", 0) + 1
     ) % 6  # Reset after 5 updates
 
+    await _store_bio_row(user_id, merged)
+
+
+async def _store_bio_row(user_id: str, merged: dict[str, Any]) -> None:
+    """Write the whole profile row ``merged`` (every field of ``VALID_BIO_FIELDS`` plus the
+    ``last_update`` / ``update_count`` clock)."""
     # Try to update with all fields, fallback to basic fields if some columns are missing
     is_postgres = _get_db_type() == "postgres"
     try:
@@ -1139,6 +1145,32 @@ async def _update_bio_fields_async(user_id: str, updates: dict) -> None:
                 str(merged.get("last_accessed") or datetime.utcnow().isoformat()),
             ),
         )
+
+
+async def replace_bio_fields(user_id: str, fields: dict) -> None:
+    """Store ``fields`` as the final value of those profile fields.
+
+    For a writer that has already weighed the new facts against the stored profile (the
+    Debrief extractor is shown the profile and reports only what is new): it sends the
+    final value of each field it changes, so nothing is merged, and an outdated entry can be
+    retired, which a union cannot do. Not the model's ``bio_update``: it carries none of
+    that path's guards (the one-hour spacing, the field cap, the consistency check) and it
+    leaves ``last_update`` and ``update_count`` alone, so it never locks the persona's own
+    ``bio_update`` out.
+    """
+    unknown = set(fields) - VALID_BIO_FIELDS
+    if unknown:
+        raise ValueError(f"unknown bio field(s): {sorted(unknown)}")
+    if not fields:
+        return
+    await _ensure_user_exists_async(user_id)
+    current = await _get_bio_full_async(user_id)
+    merged: dict[str, Any] = {}
+    for field in VALID_BIO_FIELDS:
+        merged[field] = fields[field] if field in fields else current.get(field)
+    merged["last_update"] = current.get("last_update") or None
+    merged["update_count"] = current.get("update_count", 0)
+    await _store_bio_row(user_id, merged)
 
 
 def update_bio_fields_auto(user_id: str, updates: dict) -> None:

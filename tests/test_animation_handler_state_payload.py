@@ -58,9 +58,9 @@ async def test_v2_payload_uses_descriptor_id_and_numeric_started_at(tmp_path: Pa
     )
 
     sent = fake.connections[session].sent
-    assert any(p.get("type") == "vrm_animation_v2" for p in sent)
+    assert any(p.get("type") == "avatar_animation" for p in sent)
 
-    anim_payloads = [p for p in sent if p.get("type") == "vrm_animation_v2"]
+    anim_payloads = [p for p in sent if p.get("type") == "avatar_animation"]
     assert anim_payloads
     last = anim_payloads[-1]
     assert last["state"] == "think"
@@ -117,10 +117,10 @@ async def test_idle_rotation_loop_emits_v2_payload_only(
     await handler._rotation_loop(session, AnimationState.IDLE, None)
 
     sent = fake.connections[session].sent
-    assert any(payload.get("type") == "vrm_animation_v2" for payload in sent)
+    assert any(payload.get("type") == "avatar_animation" for payload in sent)
     assert not any(payload.get("type") == "vrm_animation" for payload in sent)
 
-    payload = [p for p in sent if p.get("type") == "vrm_animation_v2"][-1]
+    payload = [p for p in sent if p.get("type") == "avatar_animation"][-1]
     assert payload["state"] == "idle"
     assert payload["descriptor"] == "local/idle/idleb"
     assert isinstance(payload["started_at"], float)

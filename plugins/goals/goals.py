@@ -781,6 +781,252 @@ async def update_active_goal(
         return {"status": "error", "message": str(exc)}
 
 
+# ----------------------------------------------------------------------
+# One operation at a time
+#
+# ``set_goal`` / ``update_active_goal`` above take everything at once, which is what the model's
+# own ``goal_set`` / ``goal_update`` actions want. A program (an adapter living in an
+# extension, the Vessel) wants the single, named operations below: each does one thing to the
+# active goal of a scope tuple, and answers ``{"status": "ok", "goal": <the goal now>, ...}`` or
+# ``{"status": "error", "message": ...}``. Steps are an ordered list with a pointer at the
+# first one not done yet: completing a step moves the pointer, and a plan whose last step is
+# completed completes the goal.
+# ----------------------------------------------------------------------
+
+
+def _scope_tuple(scope: Any, game: Any, world: Any) -> tuple[str, str, str]:
+    return _coerce_scope(scope), _coerce_scope(game), _coerce_scope(world)
+
+
+async def _answer(
+    result: Dict[str, Any], scope: tuple[str, str, str]
+) -> Dict[str, Any]:
+    """``result`` plus the goal as it is now (the active one, or the one just closed)."""
+    if result.get("status") != "ok":
+        return result
+    sc, gm, wd = scope
+    goal = await get_active_goal(scope=sc, game=gm, world=wd)
+    if goal is None:
+        recent = await list_recent_goals(limit=1, scope=sc, game=gm, world=wd)
+        goal = recent[0] if recent else None
+    return {**result, "goal": goal}
+
+
+async def add_goal(
+    description: str,
+    session_id: str | None = None,
+    note: str | None = None,
+    steps: Any = None,
+    destination: Any = None,
+    target_kind: Any = None,
+    target_name: Any = None,
+    scope: Any = SCOPE_NONE,
+    game: Any = SCOPE_NONE,
+    world: Any = SCOPE_NONE,
+) -> Dict[str, Any]:
+    """Adopt a new goal (with its steps, if any). The scope's previous active goal is let go:
+    there is one active goal per scope."""
+    result = await set_goal(
+        description,
+        session_id,
+        note=note,
+        destination=destination,
+        steps=steps,
+        target_kind=target_kind,
+        target_name=target_name,
+        scope=scope,
+        game=game,
+        world=world,
+    )
+    return await _answer(result, _scope_tuple(scope, game, world))
+
+
+async def complete_goal(
+    note: str | None = None,
+    scope: Any = SCOPE_NONE,
+    game: Any = SCOPE_NONE,
+    world: Any = SCOPE_NONE,
+) -> Dict[str, Any]:
+    """The goal is done (whatever its steps say)."""
+    sc, gm, wd = _scope_tuple(scope, game, world)
+    result = await update_active_goal(
+        note=note, status=STATUS_DONE, scope=sc, game=gm, world=wd
+    )
+    return await _answer(result, (sc, gm, wd))
+
+
+async def abandon_goal(
+    note: str | None = None,
+    scope: Any = SCOPE_NONE,
+    game: Any = SCOPE_NONE,
+    world: Any = SCOPE_NONE,
+) -> Dict[str, Any]:
+    """She lost interest or changed her mind."""
+    sc, gm, wd = _scope_tuple(scope, game, world)
+    result = await update_active_goal(
+        note=note, status=STATUS_ABANDONED, scope=sc, game=gm, world=wd
+    )
+    return await _answer(result, (sc, gm, wd))
+
+
+async def add_note(
+    note: str,
+    scope: Any = SCOPE_NONE,
+    game: Any = SCOPE_NONE,
+    world: Any = SCOPE_NONE,
+) -> Dict[str, Any]:
+    """How the goal is going, in her words (replaces the previous note)."""
+    if not _clip(note, _MAX_NOTE_CHARS):
+        return {"status": "error", "message": "empty_note"}
+    sc, gm, wd = _scope_tuple(scope, game, world)
+    result = await update_active_goal(note=note, scope=sc, game=gm, world=wd)
+    return await _answer(result, (sc, gm, wd))
+
+
+async def retarget(
+    destination: Any = None,
+    target_kind: Any = None,
+    target_name: Any = None,
+    scope: Any = SCOPE_NONE,
+    game: Any = SCOPE_NONE,
+    world: Any = SCOPE_NONE,
+) -> Dict[str, Any]:
+    """Re-aim where the body heads: a coordinate, or a block / entity of the world."""
+    sc, gm, wd = _scope_tuple(scope, game, world)
+    result = await update_active_goal(
+        destination=destination,
+        target_kind=target_kind,
+        target_name=target_name,
+        scope=sc,
+        game=gm,
+        world=wd,
+    )
+    return await _answer(result, (sc, gm, wd))
+
+
+async def add_step(
+    text: str,
+    position: int | None = None,
+    scope: Any = SCOPE_NONE,
+    game: Any = SCOPE_NONE,
+    world: Any = SCOPE_NONE,
+) -> Dict[str, Any]:
+    """Add a step at the end of the plan, or at ``position`` (0-based, among the steps).
+
+    The pointer keeps pointing at the step it pointed at: a step added before it does not
+    make her redo one she has done, and it cannot be added before a step already completed.
+    """
+    step = _clip(text, _MAX_STEP_CHARS)
+    if not step:
+        return {"status": "error", "message": "empty_step"}
+    sc, gm, wd = _scope_tuple(scope, game, world)
+    goal = await get_active_goal(scope=sc, game=gm, world=wd)
+    if goal is None:
+        return {"status": "error", "message": "no_active_goal"}
+    steps = list(goal.get("steps") or [])
+    if len(steps) >= _MAX_STEPS:
+        return {"status": "error", "message": "too_many_steps"}
+    pointer = int(goal.get("current_step") or 0)
+    at = len(steps) if position is None else int(position)
+    if at < pointer or at > len(steps):
+        return {
+            "status": "error",
+            "message": "position_out_of_range",
+            "current_step": pointer,
+            "steps_total": len(steps),
+        }
+    steps.insert(at, step)
+    result = await update_active_goal(
+        steps=steps, current_step=pointer, scope=sc, game=gm, world=wd
+    )
+    return await _answer(result, (sc, gm, wd))
+
+
+async def complete_step(
+    note: str | None = None,
+    scope: Any = SCOPE_NONE,
+    game: Any = SCOPE_NONE,
+    world: Any = SCOPE_NONE,
+) -> Dict[str, Any]:
+    """The current step is done: the pointer moves to the next one, and completing the last
+    step completes the goal (``completed`` is then true in the answer)."""
+    sc, gm, wd = _scope_tuple(scope, game, world)
+    goal = await get_active_goal(scope=sc, game=gm, world=wd)
+    if goal is None:
+        return {"status": "error", "message": "no_active_goal"}
+    if not goal.get("steps"):
+        return {"status": "error", "message": "no_steps"}
+    result = await update_active_goal(
+        note=note, advance=True, scope=sc, game=gm, world=wd
+    )
+    return await _answer(result, (sc, gm, wd))
+
+
+async def remove_step(
+    index: int,
+    scope: Any = SCOPE_NONE,
+    game: Any = SCOPE_NONE,
+    world: Any = SCOPE_NONE,
+) -> Dict[str, Any]:
+    """Drop a step that is not done yet (0-based, at or after the pointer).
+
+    Dropping the last pending step would complete the goal by accident: say so with
+    ``complete_goal`` instead.
+    """
+    sc, gm, wd = _scope_tuple(scope, game, world)
+    goal = await get_active_goal(scope=sc, game=gm, world=wd)
+    if goal is None:
+        return {"status": "error", "message": "no_active_goal"}
+    steps = list(goal.get("steps") or [])
+    pointer = int(goal.get("current_step") or 0)
+    at = int(index)
+    if at < pointer or at >= len(steps):
+        return {
+            "status": "error",
+            "message": "step_not_pending",
+            "current_step": pointer,
+            "steps_total": len(steps),
+        }
+    if len(steps) - pointer <= 1:
+        return {"status": "error", "message": "would_complete_the_goal"}
+    del steps[at]
+    result = await update_active_goal(
+        steps=steps, current_step=pointer, scope=sc, game=gm, world=wd
+    )
+    return await _answer(result, (sc, gm, wd))
+
+
+async def set_plan(
+    steps: Any,
+    scope: Any = SCOPE_NONE,
+    game: Any = SCOPE_NONE,
+    world: Any = SCOPE_NONE,
+) -> Dict[str, Any]:
+    """Replace the whole ordered plan of the goal; the pointer goes back to the first step."""
+    sc, gm, wd = _scope_tuple(scope, game, world)
+    result = await update_active_goal(steps=steps, scope=sc, game=gm, world=wd)
+    return await _answer(result, (sc, gm, wd))
+
+
+async def set_step(
+    index: int,
+    scope: Any = SCOPE_NONE,
+    game: Any = SCOPE_NONE,
+    world: Any = SCOPE_NONE,
+) -> Dict[str, Any]:
+    """Move the pointer to a step (0-based, clamped); past the last step completes the goal."""
+    sc, gm, wd = _scope_tuple(scope, game, world)
+    goal = await get_active_goal(scope=sc, game=gm, world=wd)
+    if goal is None:
+        return {"status": "error", "message": "no_active_goal"}
+    if not goal.get("steps"):
+        return {"status": "error", "message": "no_steps"}
+    result = await update_active_goal(
+        current_step=int(index), scope=sc, game=gm, world=wd
+    )
+    return await _answer(result, (sc, gm, wd))
+
+
 async def abandon_goals_matching(matcher: Callable[[str], bool], note: str = "") -> int:
     """Abandon every active goal whose text ``matcher`` accepts (fail-safe).
 

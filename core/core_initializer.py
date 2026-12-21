@@ -17,10 +17,6 @@ from core.config import list_available_cortex_engines
 # manager singleton is created lazily) before the config registry is loaded.
 import core.call_manager  # noqa: F401,E402
 
-# Importing this makes packages installed on first use of an engine (e.g. Vosk)
-# importable (it appends their persistent directory to sys.path) before any
-# engine loads, and registers AUTO_INSTALL_ENGINE_PACKAGES.
-import core.package_installer  # noqa: F401,E402
 from dataclasses import dataclass, field
 from typing import List, Dict, Optional
 from enum import Enum
@@ -63,11 +59,34 @@ class ComponentInfo:
 
 
 # Curated set of plugins that must never be disabled at runtime (message chain
-# critical). Kept intentionally minimal; everything else is disable-able.
-CORE_PLUGIN_SHORT_NAMES: frozenset[str] = frozenset({"message_plugin"})
+# critical). Kept intentionally minimal; everything else is disable-able. The blocklist is
+# here because the Core itself asks it about every sender before a message is queued and
+# answers the /block commands from it: it is Core, not an extension.
+CORE_PLUGIN_SHORT_NAMES: frozenset[str] = frozenset({"message_plugin", "blocklist"})
+
+# Plugins a plugin cannot run without, declared by the plugin itself from its own module
+# (``register_plugin_requirements("vessel_plugin", "goals")``): the Core knows no plugin by
+# name here. Unlike ``depends_on`` (advisory: the plugin degrades), a requirement is
+# enforced: a plugin whose requirement is switched off is not loaded and cannot be switched
+# on until the operator also switches the requirement on, and a requirement cannot be
+# switched off while a plugin that needs it is on.
+_PLUGIN_REQUIREMENTS: dict[str, tuple[str, ...]] = {}
+
+
+def register_plugin_requirements(plugin_short_name: str, *required: str) -> None:
+    """Declare the plugins ``plugin_short_name`` cannot run without."""
+    names = tuple(dict.fromkeys(n for n in required if n and n != plugin_short_name))
+    if names:
+        _PLUGIN_REQUIREMENTS[plugin_short_name] = names
+
+
+def required_plugins(plugin_short_name: str) -> tuple[str, ...]:
+    """The plugins ``plugin_short_name`` declared it cannot run without."""
+    return _PLUGIN_REQUIREMENTS.get(plugin_short_name, ())
+
 
 # Curated set of interfaces that must never be disabled at runtime. Every I/O
-# adapter (Telegram, Discord, Matrix, OpenAI API) is safely toggle-able. The
+# adapter (Matrix, OpenAI API) is safely toggle-able. The
 # WebUI is protected because it is the very surface used to manage toggles —
 # disabling it would lock the operator out (self-lockout) until the next manual
 # config edit + restart.
@@ -150,7 +169,7 @@ def derive_plugin_category(
     lowered = [p.lower() for p in parts]
 
     # Location-based rules.
-    if "interface" in lowered or "interface_dev" in lowered:
+    if "interface" in lowered:
         return "Interfaces"
     if "grillo" in lowered:
         return "Grillo"
@@ -220,21 +239,8 @@ class CoreInitializer:
         self.components: Dict[str, ComponentInfo] = {}
         self.initialization_completed = False
 
-        # Runtime flag for dev components (NOT persistent, resets on restart)
-        self._enable_dev_components = False
         self._trainer_listener_registered = False
         self._agentic_runtime_bootstrapped = False
-
-    def enable_dev_components(self, enabled: bool = True):
-        """Enable or disable dev components discovery. NOT persistent across restarts."""
-        self._enable_dev_components = enabled
-        log_info(
-            f"[core_initializer] Dev components {'enabled' if enabled else 'disabled'} (runtime only)"
-        )
-
-    def are_dev_components_enabled(self) -> bool:
-        """Check if dev components are currently enabled."""
-        return self._enable_dev_components
 
     def _evaluate_cortex_health(self, plugin: Any) -> tuple[bool, str]:
         """Return (ok, error_message) for a Cortex engine health check."""
@@ -364,6 +370,7 @@ class CoreInitializer:
             # 0.6. Register external endpoints BEFORE loading the cortex engine so that
             # ext_* engines are present in CortexRegistry._engines when load_plugin runs.
             try:
+                import core.live_registry  # noqa: F401  (announces /live)
                 from core.external_endpoints.registry import (
                     get_external_endpoint_registry,
                 )
@@ -671,82 +678,6 @@ class CoreInitializer:
                     ),
                     group="plugins",
                     component="vessel_plugin",
-                    advanced=True,
-                )
-                # Minecraft-specific keys (owned by the attachable minecraft_vessel
-                # sub-plugin). Registered under its own component so the WebUI shows
-                # them as a distinct entity from the global Rift Vessel.
-                _cfg_reg.get_var(
-                    "MINECRAFT_BRIDGE_RUN_AT_START",  # opt-in boot override
-                    False,
-                    value_type=bool,
-                    label="Minecraft Bridge Autostart",
-                    description=(
-                        "Optional: start the Minecraft bridge at boot. By "
-                        "default the bridge is started on demand, only when "
-                        "Synth actually enters the world."
-                    ),
-                    group="plugins",
-                    component="minecraft_vessel",
-                    advanced=True,
-                )
-                _cfg_reg.get_var(
-                    "MINECRAFT_BRIDGE_HOST",
-                    "127.0.0.1",
-                    value_type=str,
-                    label="Minecraft Bridge Host",
-                    description=(
-                        "Host the local Mineflayer bridge listens on for HTTP commands."
-                    ),
-                    group="plugins",
-                    component="minecraft_vessel",
-                    advanced=True,
-                )
-                _cfg_reg.get_var(
-                    "MINECRAFT_BRIDGE_PORT",
-                    8137,
-                    value_type=int,
-                    label="Minecraft Bridge Port",
-                    description=(
-                        "TCP port the local Mineflayer bridge listens on for "
-                        "HTTP commands."
-                    ),
-                    group="plugins",
-                    component="minecraft_vessel",
-                    advanced=True,
-                )
-                _cfg_reg.get_var(
-                    "MINECRAFT_SERVER_HOST",
-                    "127.0.0.1",
-                    value_type=str,
-                    label="Minecraft Server Host",
-                    description=(
-                        "Hostname or IP of the Minecraft server the bot connects to."
-                    ),
-                    group="plugins",
-                    component="minecraft_vessel",
-                )
-                _cfg_reg.get_var(
-                    "MINECRAFT_SERVER_PORT",
-                    44383,
-                    value_type=int,
-                    label="Minecraft Server Port",
-                    description="TCP port of the Minecraft server the bot connects to.",
-                    group="plugins",
-                    component="minecraft_vessel",
-                )
-                _cfg_reg.get_var(
-                    "MINECRAFT_BOT_USERNAME_OVERRIDE",
-                    "",
-                    value_type=str,
-                    label="Minecraft Bot Username Override",
-                    description=(
-                        "Optional in-world username for the Minecraft bot. "
-                        "Leave empty to use Synth's configured name "
-                        "(SYNTH_NAME)."
-                    ),
-                    group="plugins",
-                    component="minecraft_vessel",
                     advanced=True,
                 )
                 log_debug(
@@ -1119,16 +1050,6 @@ class CoreInitializer:
     async def _initialize_registries(self):
         """Initialize the core registries."""
         try:
-            from core.cortex_registry import register_default_engines
-
-            try:
-                register_default_engines(dev_enabled=self._enable_dev_components)
-                log_debug("[core_initializer] Cortex registry initialized")
-            except Exception as _e:
-                log_warning(
-                    f"[core_initializer] Cortex registry auto-registration failed: {_e}"
-                )
-
             # The interfaces registry is initialized by each interface when it starts
             log_debug("[core_initializer] Registries initialized successfully")
 
@@ -1271,13 +1192,6 @@ class CoreInitializer:
         # (and started) twice. See _instantiate_plugin_once.
         _instances_by_class: dict[Any, Any] = {}
 
-        # If dev components are enabled, also scan dev directories
-        if self._enable_dev_components:
-            search_dirs.extend(["plugins_dev", "interface_dev"])
-            log_info(
-                "[core_initializer] 🔧 Dev components enabled: scanning plugins_dev/ and cortex/*/dev/"
-            )
-
         for base in search_dirs:
             base_path = root_dir / base
             if not base_path.exists():
@@ -1285,13 +1199,6 @@ class CoreInitializer:
 
             for py_file in base_path.rglob("*.py"):
                 if not is_plugin_candidate(py_file, base_path):
-                    continue
-
-                if (
-                    not self._enable_dev_components
-                    and "dev" in py_file.parts
-                    and "cortex" in py_file.parts
-                ):
                     continue
 
                 module_name = ".".join(
@@ -1352,6 +1259,35 @@ class CoreInitializer:
                     continue
 
                 if not hasattr(module, "PLUGIN_CLASS"):
+                    continue
+
+                switched_off = [
+                    name
+                    for name in required_plugins(plugin_short_name)
+                    if not self._is_plugin_enabled(name)
+                ]
+                if switched_off:
+                    self.track_component(
+                        plugin_short_name,
+                        "plugin",
+                        ComponentStatus.SKIPPED,
+                        details=(
+                            "Needs "
+                            + ", ".join(switched_off)
+                            + ", which is switched off"
+                        ),
+                    )
+                    info = self.components.get(plugin_short_name)
+                    if info is not None:
+                        info.module_name = module_name
+                        info.dir_path = str(py_file.parent)
+                        info.category = derive_plugin_category(
+                            module_name, str(py_file.parent)
+                        )
+                    log_warning(
+                        f"[core_initializer] Plugin '{plugin_short_name}' needs "
+                        f"{switched_off}, which is switched off; not loading it"
+                    )
                     continue
 
                 plugin_class = getattr(module, "PLUGIN_CLASS")
@@ -1597,13 +1533,6 @@ class CoreInitializer:
         # Discover interfaces from interface/ directory
         directories_to_scan = ["interface"]
 
-        # If dev components are enabled, also scan interface_dev/
-        if self._enable_dev_components:
-            directories_to_scan.append("interface_dev")
-            log_info(
-                "[core_initializer] 🔧 Dev components enabled: scanning interface_dev/"
-            )
-
         for dir_name in directories_to_scan:
             try:
                 module = importlib.import_module(dir_name)
@@ -1682,11 +1611,7 @@ class CoreInitializer:
         _seen_ids: set[int] = set()
         interface_modules = []
         for name in list(sys.modules.keys()):
-            if not (
-                name.startswith("interface.")
-                or name.startswith("interface_dev.")
-                or name == "core.webui"
-            ):
+            if not (name.startswith("interface.") or name == "core.webui"):
                 continue
             mod = sys.modules.get(name)
             if mod is None:
@@ -1869,7 +1794,7 @@ class CoreInitializer:
 
         An interface declares its "must-have" configuration by exposing a
         ``required_config_vars`` attribute — an iterable of config-registry keys
-        (e.g. Telegram: ``["BOTFATHER_TOKEN"]``, Discord: ``["DISCORD_BOT_TOKEN"]``).
+        (e.g. ``["MATRIX_USER"]``).
         Each entry may be either:
 
         * a plain string — that key must be present (AND semantics), or
@@ -2126,13 +2051,13 @@ class CoreInitializer:
 
     @staticmethod
     def is_core_plugin(plugin_short_name: str) -> bool:
-        """Return True for curated core plugins that cannot be disabled."""
+        """Return True for curated core components that cannot be disabled."""
         return plugin_short_name in CORE_PLUGIN_SHORT_NAMES
 
     def _is_plugin_enabled(self, plugin_short_name: str) -> bool:
         """Return the persistent enabled state for a plugin (default: True).
 
-        Core plugins are always enabled. The value is read from the config
+        core components are always enabled. The value is read from the config
         registry so a WebUI toggle survives restarts.
         """
         if self.is_core_plugin(plugin_short_name):
@@ -2198,6 +2123,19 @@ class CoreInitializer:
                 "ok": False,
                 "error": "core_plugin_cannot_be_disabled",
                 "name": plugin_short_name,
+            }
+
+        needed_by = self.plugins_needing(plugin_short_name)
+        if needed_by:
+            return {
+                "ok": False,
+                "error": "required_by_plugins",
+                "name": plugin_short_name,
+                "required_by": needed_by,
+                "message": (
+                    f"{plugin_short_name} is needed by {', '.join(needed_by)}: "
+                    "switch that off first."
+                ),
             }
 
         instance = PLUGIN_REGISTRY.get(plugin_short_name)
@@ -2279,14 +2217,61 @@ class CoreInitializer:
         await self._record_toggle_event(plugin_short_name, "plugin", False)
         return {"ok": True, "name": plugin_short_name, "enabled": False}
 
-    async def enable_plugin(self, plugin_short_name: str) -> Dict[str, Any]:
+    def plugins_needing(self, plugin_short_name: str) -> list[str]:
+        """The plugins now loaded that declared they cannot run without ``plugin_short_name``."""
+        return sorted(
+            dependent
+            for dependent, needs in _PLUGIN_REQUIREMENTS.items()
+            if plugin_short_name in needs and dependent in PLUGIN_REGISTRY
+        )
+
+    async def enable_plugin(
+        self, plugin_short_name: str, *, with_requirements: bool = False
+    ) -> Dict[str, Any]:
         """Re-enable a previously disabled plugin at runtime (no restart).
 
         The plugin module is (re)imported, instantiated and registered exactly
         as during startup. The persistent flag is updated so the change sticks.
+
+        A plugin that declared requirements is not switched on while one of them is off:
+        the answer names them (``error: requires_plugins``) so the operator can be asked,
+        and ``with_requirements=True`` switches them on first.
         """
         info = self.components.get(plugin_short_name)
         module_name = getattr(info, "module_name", "") if info else ""
+
+        if module_name:
+            try:
+                # Importing the module is what registers its requirements.
+                importlib.import_module(module_name)
+            except Exception as exc:
+                log_debug(f"[core_initializer] could not import {module_name}: {exc}")
+        off = [
+            name
+            for name in required_plugins(plugin_short_name)
+            if name not in PLUGIN_REGISTRY
+        ]
+        if off and not with_requirements:
+            return {
+                "ok": False,
+                "error": "requires_plugins",
+                "name": plugin_short_name,
+                "requires": off,
+                "message": (
+                    f"{plugin_short_name} needs {', '.join(off)}, which is switched off. "
+                    "Switch it on too?"
+                ),
+            }
+        for name in off:
+            result = await self.enable_plugin(name)
+            if not result.get("ok"):
+                return {
+                    "ok": False,
+                    "error": "requirement_failed",
+                    "name": plugin_short_name,
+                    "requires": off,
+                    "message": f"{name} could not be switched on: {result.get('error')}",
+                }
 
         # Persist enabled first so any re-load path honours it.
         try:
@@ -2881,7 +2866,7 @@ class CoreInitializer:
             f"[core_initializer] Loading actions from {len(PLUGIN_REGISTRY)} plugins: {list(PLUGIN_REGISTRY.keys())}"
         )
         log_debug("[core_initializer] Starting plugin loop")
-        for name, plugin in PLUGIN_REGISTRY.items():
+        for name, plugin in list(PLUGIN_REGISTRY.items()):
             log_debug(f"[core_initializer] Processing plugin: {name}")
             plugin_enabled = True
             if hasattr(plugin, "is_enabled"):
@@ -2939,7 +2924,7 @@ class CoreInitializer:
 
         # --- Load interface actions from registry ---
         log_debug("[core_initializer] Starting interface loop")
-        for name, iface in INTERFACE_REGISTRY.items():
+        for name, iface in list(INTERFACE_REGISTRY.items()):
             # Registered means present in the prompt. Only interfaces the loader
             # activated contribute: one switched off at runtime, disabled by
             # config or missing its required configuration is not in
@@ -2969,7 +2954,7 @@ class CoreInitializer:
         log_debug("[core_initializer] Starting static context collection")
         static_context: dict[str, Any] = {}
         log_debug("[core_initializer] Starting static injection from plugins")
-        for plugin in PLUGIN_REGISTRY.values():
+        for plugin in list(PLUGIN_REGISTRY.values()):
             log_debug(
                 f"[core_initializer] Checking static injection for plugin: {plugin.__class__.__name__}"
             )
@@ -3005,7 +2990,7 @@ class CoreInitializer:
                     log_warning(
                         f"[core_initializer] Static injection from {plugin.__class__.__name__} must be a dict, got {type(data)}"
                     )
-        for iface_name, iface in INTERFACE_REGISTRY.items():
+        for iface_name, iface in list(INTERFACE_REGISTRY.items()):
             if iface_name not in self.active_interfaces:
                 continue
             if hasattr(iface, "get_static_injection"):
@@ -3353,8 +3338,14 @@ def register_action(action_type: str, handler: Any) -> None:
             )
     else:
         # Normal handling for other actions
-        if existing is not None:
-            log_warning(
+        if existing is not None and existing is not handler:
+            from core.message_registry import is_message_action
+
+            # A delivery action (``send_message``, ``message_*``) is declared by every
+            # chat interface and routed per ``interface_path``, so another interface
+            # taking the registry slot is the design, not a clash.
+            log = log_debug if is_message_action(action_type) else log_warning
+            log(
                 f"[core_initializer] Action '{action_type}' is already registered by {existing.__class__.__name__}. Overwriting with {handler.__class__.__name__}."
             )
         ACTION_REGISTRY[action_type] = handler

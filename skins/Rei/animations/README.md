@@ -273,7 +273,7 @@ class AnimationState(Enum):
 
 ### 4. Update Frontend Mapping
 
-Edit `res/synth_webui/js/vrm-viewer.mjs` and update `animationMappings`:
+Edit `extensions/vrm_renderer/web/vrm-viewer.mjs` (the `vrm_renderer` extension, official plugins repository) and update `animationMappings`:
 
 ```javascript
 const animationMappings = {

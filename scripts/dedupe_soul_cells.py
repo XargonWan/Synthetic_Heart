@@ -37,7 +37,10 @@ from core.soul.dedupe import (  # noqa: E402
     union_participants,
 )
 from core.soul.repository import PostgresSoulRepository  # noqa: E402
-import plugins.radio_host.recon_radio_status  # noqa: E402,F401  (registers the radio's sessions)
+from core.soul.service import register_on_demand_session_prefixes  # noqa: E402
+
+# The radio is an extension now and registers nothing in this process: name its sessions here.
+register_on_demand_session_prefixes("radio_host:", "radio_host_")
 from core.soul.repository import _SHARED_CANDIDATE_MAX_CHARS  # noqa: E402
 from core.soul.service import (  # noqa: E402
     is_housekeeping_session,

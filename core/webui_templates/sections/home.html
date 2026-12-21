@@ -15,6 +15,9 @@
                 <div id="vrm-loading-overlay" role="status" aria-live="polite">
                     <div class="vrm-loading-spinner" aria-hidden="true"></div>
                     <p class="vrm-loading-label">Summoning <span id="vrm-loading-name">SyntH</span>…</p>
+                    <!-- Progress is driven by the Karada (avatar_loading frames), never by a renderer -->
+                    <div id="vrm-loading-bar" class="vrm-loading-bar indeterminate" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="vrm-loading-bar-fill"></div></div>
+                    <p id="vrm-loading-stage" class="vrm-loading-stage"></p>
                 </div>
                 <!-- Placeholder mostrato quando Synth è stato spostato nella finestra PiP -->
                 <div id="pip-placeholder" class="home-vrm-overlay" style="display:none;">
@@ -23,7 +26,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="/js/vrm-viewer.mjs?v=20260709-webuicam1"></script>
+    <script src="/js/renderer_slot.js?v=20261217-loading1"></script>
     <script type="module" src="/js/pip-window.mjs?v=20260709-webuicam1"></script>
     <script type="module" src="/js/call-camera.mjs?v=20260714-callcam1"></script>
 </section>

@@ -1,13 +1,13 @@
 """
 Peer SyntH policy — prevents cascade loops when multiple SyntH instances
-share a Telegram group (or other multi-bot space).
+share a group chat (or other multi-bot space).
 
 When two bots are in the same group each bot's message can trigger alias
 matching in the other, causing an infinite response chain. This module
 intercepts those messages at the middleware layer — the LLM is never invoked.
 
 Config keys (set via WebUI or DB):
-  SYNTH_PEERS       JSON array of {"id": <telegram user id>, "name": <display
+  SYNTH_PEERS       JSON array of {"id": <platform user id>, "name": <display
                     name>} objects, one per other SyntH instance sharing spaces
                     with this one. Example:
                     [{"id": 1234567, "name": "Aria"}, {"id": 8901234, "name": "Sol"}]
@@ -15,7 +15,7 @@ Config keys (set via WebUI or DB):
   NOTE: for a peer bot's messages to reach this instance at all, "Bot-to-Bot
   Communication Mode" must be enabled for both bots in BotFather, AND this
   bot must have Group Privacy Mode disabled (or admin rights) in the shared
-  group -- otherwise Telegram never delivers the peer's messages here in the
+  group -- otherwise the platform never delivers the peer's messages here in the
   first place, and everything below is moot. See docs/peer_synths.rst.
 
   SYNTH_PEER_POLICY How to handle messages *from* those peer bots:
@@ -100,15 +100,11 @@ def _read_config(key: str, default: Any) -> Any:
         return default
 
 
-#: Interfaces whose user ids the ``SYNTH_PEERS`` entries are written in. Peer ids
-#: are Telegram user ids, so a peer block is only meaningful on these; keeping the
-#: list here (not in the prompt builder) leaves the builder interface-agnostic.
-PEER_INTERFACES: frozenset[str] = frozenset({"telegram", "telegram_bot"})
-
-
 def interface_has_peers(interface_name: str | None) -> bool:
     """True when the configured peer ids belong to ``interface_name``'s platform."""
-    return bool(interface_name) and str(interface_name) in PEER_INTERFACES
+    from core.interface_traits import has_peer_ids
+
+    return bool(interface_name) and has_peer_ids(str(interface_name))
 
 
 def is_peer_mode_enabled() -> bool:
@@ -406,13 +402,18 @@ async def _self_replied_recently(chat_id: int, cooldown_seconds: float) -> bool:
     try:
         from core.db import get_conn_ctx
 
+        from core.interface_traits import peer_interface_ids
+
+        peer_ifaces = peer_interface_ids()
+        if not peer_ifaces:
+            return False
+        like = " OR ".join("interface_path LIKE %s" for _ in peer_ifaces)
         async with get_conn_ctx() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
                     "SELECT MAX(created_at) FROM chat_history_cache "
-                    "WHERE (interface_path LIKE %s OR interface_path LIKE %s) "
-                    "AND sender_id = 'self'",
-                    (f"telegram_bot/{chat_id}%", f"telegram/{chat_id}%"),
+                    f"WHERE ({like}) AND sender_id = 'self'",
+                    tuple(f"{name}/{chat_id}%" for name in peer_ifaces),
                 )
                 row = await cur.fetchone()
                 if not row or not row[0]:
@@ -455,7 +456,11 @@ async def should_respond_to_peer(
         if reply_to is not None:
             reply_from = getattr(reply_to, "from_user", None)
             reply_sender_id = getattr(reply_from, "id", None)
-            if bot_id is not None and reply_sender_id == bot_id:
+            if (
+                bot_id is not None
+                and reply_sender_id is not None
+                and str(reply_sender_id) == str(bot_id)
+            ):
                 log_debug(
                     "[peer_policy] mention_only: peer message is a reply to this bot → suppressing (chain break)"
                 )

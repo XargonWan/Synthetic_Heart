@@ -2,7 +2,7 @@
 
 Every messaging interface exposes itself to the LLM through this single
 action. The destination is resolved from ``interface_path`` (which encodes
-interface + chat + thread + room, e.g. ``telegram_bot/-3654654848/6578/2``),
+interface + chat + thread + room, e.g. ``example_chat/-3654654848/6578/2``),
 falling back to the origin conversation when the action replies to an incoming
 message (``original_message`` present).
 
@@ -55,9 +55,9 @@ def get_send_message_schema(
     """
     description = (
         "Send a message through any connected chat interface. The destination "
-        "is `interface_path` (e.g. 'telegram_bot/@username', 'telegram/@username', "
-        "'telegram_bot/<chat_id>[/<thread_id>]', 'telegram/<chat_id>[/<thread_id>]', "
-        "'discord_bot/<guild_id>/<channel_id>', 'matrix/<room_id>'; prefer the "
+        "is `interface_path` (e.g. 'example_chat/@username', "
+        "'example_chat/<chat_id>[/<thread_id>]', "
+        "'matrix/<room_id>'; prefer the "
         "@username form when the person has one); when "
         "replying to an incoming message you may omit it and the reply "
         "auto-routes to the origin conversation. Provide `text` and/or "
@@ -147,6 +147,43 @@ def _interface_supports_feature(interface: Any, feature: str) -> bool:
         return True
 
 
+def media_paths(payload: Dict[str, Any]) -> List[str]:
+    raw = payload.get("media")
+    if isinstance(raw, str):
+        return [raw] if raw else []
+    if isinstance(raw, (list, tuple)):
+        return [str(item) for item in raw if item]
+    return []
+
+
+def split_media(
+    payload: Dict[str, Any], interface_name: str
+) -> tuple[List[str], List[str]]:
+    """Split the attachments of ``payload`` into what the interface's chats take and the
+    extensions they do not.
+
+    An interface that declares ``media_extensions`` takes only those; one that declares none
+    takes any. A spoken message (``send_as_voice``) is not an attachment and is kept whole.
+    Returns ``(kept paths, rejected extensions)``; the extensions are lowercase, without dot,
+    in the order met, each once.
+    """
+    from core.interface_traits import traits_for
+
+    paths = media_paths(payload)
+    accepted = traits_for(interface_name).media_extensions
+    if not accepted or payload.get("send_as_voice"):
+        return paths, []
+    kept: List[str] = []
+    rejected: List[str] = []
+    for path in paths:
+        extension = path.rsplit(".", 1)[-1].lower() if "." in path else ""
+        if extension in accepted:
+            kept.append(path)
+        elif extension not in rejected:
+            rejected.append(extension)
+    return kept, rejected
+
+
 def resolve_capability_drops(
     interface: Any, payload: Dict[str, Any], interface_name: str = ""
 ) -> List[Dict[str, str]]:
@@ -169,6 +206,21 @@ def resolve_capability_drops(
         if _interface_supports_feature(interface, feature):
             continue
         drops.append(make_drop(feature, reasons[feature], interface_name))
+    if payload.get("media") and not any(d["feature"] == "media" for d in drops):
+        from core.interface_traits import traits_for
+
+        accepted = traits_for(interface_name).media_extensions
+        for extension in split_media(payload, interface_name)[1]:
+            kind = (
+                f"a .{extension} file" if extension else "a file without an extension"
+            )
+            drops.append(
+                make_drop(
+                    "media_type",
+                    f"{kind} was not sent: this chat only takes " + ", ".join(accepted),
+                    interface_name,
+                )
+            )
     return drops
 
 
@@ -178,7 +230,9 @@ __all__ = [
     "SEND_MESSAGE_OPTIONAL_FIELDS",
     "SEND_MESSAGE_REQUIRED_FIELDS",
     "get_active_destinations",
+    "media_paths",
     "get_send_message_schema",
     "is_message_action",
     "resolve_capability_drops",
+    "split_media",
 ]

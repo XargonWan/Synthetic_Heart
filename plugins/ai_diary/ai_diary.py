@@ -97,27 +97,20 @@ def normalize_interface_name(interface: str) -> str:
     if not interface or interface.lower() == "unknown":
         return "unknown"
 
-    # Normalize telegram interfaces
-    if "telegram" in interface.lower() or "telethon" in interface.lower():
-        return "telegram"
+    name = interface.lower()
 
-    # Normalize discord interfaces
-    if "discord" in interface.lower():
-        return "discord"
-
-    # Other specific interfaces
+    # Platform bots are named ``<platform>_bot``: the platform is the label.
+    # ``telegram_bot`` and the user-account ``telegram`` both land on ``telegram``.
     interface_mapping = {
         "webui": "webui",
         "web": "webui",
         "x_interface": "x",
         "twitter": "x",
         "reddit_interface": "reddit",
-        "cli": "manual",
-        "manual": "manual",
     }
-
-    normalized = interface_mapping.get(interface.lower(), interface.lower())
-    return normalized
+    if name in interface_mapping:
+        return interface_mapping[name]
+    return name.removesuffix("_bot")
 
 
 def get_max_diary_chars(
@@ -149,7 +142,7 @@ def get_max_diary_chars(
                     "[ai_diary] Already in async context, using sync fallback for get_active_cortex_engine"
                 )
                 # Use a simple fallback since we can't await here
-                active_cortex = "manual"  # Safe fallback
+                active_cortex = None  # unknown: the safe default limit below applies
             else:
                 active_cortex = loop.run_until_complete(get_active_cortex_engine())
         except RuntimeError:
@@ -158,13 +151,13 @@ def get_max_diary_chars(
                 active_cortex = asyncio.run(get_active_cortex_engine())
             except Exception as e:
                 log_debug(f"[ai_diary] Could not get active Cortex engine: {e}")
-                active_cortex = "manual"  # Safe fallback
+                active_cortex = None  # unknown: the safe default limit below applies
         except Exception as e:
             log_debug(f"[ai_diary] Error in async handling: {e}")
-            active_cortex = "manual"  # Safe fallback
+            active_cortex = None  # unknown: the safe default limit below applies
 
-        if not active_cortex or active_cortex == "manual":
-            log_debug("[ai_diary] Using manual fallback limits")
+        if not active_cortex:
+            log_debug("[ai_diary] No active engine known: using the default limits")
             return 128001  # Safe fallback
 
         registry = get_cortex_registry()
@@ -1031,7 +1024,7 @@ def add_diary_entry(
         user_message: What the user said that triggered this response
         context_tags: Tags about the context/topic (e.g., ['food', 'cars', 'personal'])
         involved_users: List of user names involved in this interaction (from bio system)
-        interface: Interface used (telegram_bot, discord, etc.)
+        interface: Interface used (telegram_bot, matrix, etc.)
         chat_id: Chat identifier
         thread_id: Thread identifier
     """
@@ -1640,6 +1633,54 @@ except Exception as e:
     PLUGIN_ENABLED = False
 
 
+async def diary_command(days: str = "7") -> str:
+    """Get diary entries for the specified number of days."""
+    try:
+        if not is_plugin_enabled():
+            return "📔 Diary plugin is currently disabled or unavailable."
+
+        # Parse days argument
+        try:
+            num_days = int(days) if days else 7
+            if num_days <= 0:
+                num_days = 7
+        except ValueError:
+            num_days = 7
+
+        # Get recent entries (no char limit for manual viewing)
+        try:
+            days_arg = int(num_days)
+        except Exception:
+            days_arg = 2
+        entries = await get_recent_entries_async(days=days_arg)
+
+        if not entries:
+            return f"📔 No diary entries found in the last {num_days} days."
+        else:
+            response = f"📔 **synth's Diary - Last {num_days} days ({len(entries)} entries)**\n\n"
+            response += format_diary_for_injection(entries)
+            response += "\n\n_Use `/diary <days>` to view a different time range._"
+            return response
+
+    except ImportError:
+        return "📔 Diary plugin is not installed."
+    except Exception as e:
+        log_debug(f"[command_registry] Error in diary command: {e}")
+        return "❌ Error retrieving diary entries."
+
+
+def register_diary_command() -> None:
+    """Announce ``/diary`` (and tell ``/help``)."""
+    from core.command_registry import register_command
+
+    register_command(
+        "diary",
+        diary_command,
+        usage="/diary [days]",
+        description="View synth's diary entries (default: 7 days)",
+    )
+
+
 class DiaryPlugin:
     """Plugin that manages AI diary and provides static injection of recent entries."""
 
@@ -1647,6 +1688,7 @@ class DiaryPlugin:
 
     def __init__(self):
         register_plugin("ai_diary", self)
+        register_diary_command()
 
     def get_supported_action_types(self):
         return ["static_inject", "create_personal_diary_entry", "update_diary_entry"]

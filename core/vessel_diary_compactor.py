@@ -716,15 +716,18 @@ async def load_activity_lines(session_id: str) -> list[str]:
     return lines
 
 
-async def load_activity_rows(session_id: str) -> list[dict[str, Any]]:
+async def load_activity_rows(
+    session_id: str, environment: str | None = None
+) -> list[dict[str, Any]]:
     """Load a session's ``vessel_activity_log`` rows as structured dicts.
 
     Unlike :func:`load_activity_lines` (which renders each row into a factual
     *text* line for the LLM recap), this returns the raw structural fields —
     ``event_type`` and the JSON-deserialised ``metadata`` — so a caller can
     match logged actions against a goal's structural target **by id**, never by
-    parsing the human-readable summary. Chronological order. Fully fail-safe —
-    any DB error yields an empty list.
+    parsing the human-readable summary. Chronological order. With ``environment``
+    only the rows of that world are returned. Fully fail-safe — any DB error
+    yields an empty list.
     """
     if not session_id:
         return []
@@ -734,11 +737,16 @@ async def load_activity_rows(session_id: str) -> list[dict[str, Any]]:
     try:
         async with get_conn_ctx() as conn:
             async with conn.cursor() as cur:
+                where = "session_id = %s"
+                params: tuple[Any, ...] = (session_id,)
+                if environment:
+                    where += " AND environment = %s"
+                    params = (session_id, environment)
                 await cur.execute(
                     "SELECT event_type, summary, metadata, created_at "
-                    "FROM vessel_activity_log WHERE session_id = %s "
+                    f"FROM vessel_activity_log WHERE {where} "
                     "ORDER BY created_at ASC, id ASC",
-                    (session_id,),
+                    params,
                 )
                 rows = await cur.fetchall()
     except Exception as exc:

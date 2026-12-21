@@ -85,7 +85,9 @@ async def react_when_mentioned(interface, message, emoji: str) -> bool:
                 )
             return success
         else:
-            log_warning(
+            # An interface without reactions (the Vessel, a radio) is a capability it
+            # lacks, not a fault.
+            log_debug(
                 f"[reaction] Interface {type(interface).__name__} does not support add_reaction"
             )
             return False

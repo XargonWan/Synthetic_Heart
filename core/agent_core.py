@@ -17,11 +17,13 @@ import importlib
 import json
 import re
 import sys
-from typing import Any, Coroutine, Dict, Optional
+from typing import Any, Callable, Coroutine, Dict, Optional
 
 from core.logging_utils import log_debug, log_info, log_warning, log_error
 from core.config_manager import config_registry
 from core.agent_router import _is_pure_message
+from core import agent_activity
+from core.llm_priority import background_llm
 
 # Expose agent configuration variable for max iterations
 try:
@@ -43,7 +45,7 @@ try:
     # NOT counted — this caps only status updates sent while the loop keeps
     # working. Default 1: the user hears one interim update, then the final
     # answer — never a re-worded status message on every iteration (observed
-    # live: three near-identical Telegram updates from one turn).
+    # live: three near-identical chat updates from one turn).
     register_exposed_var(
         "AGENT_MAX_INTERIM_MESSAGES",
         label="Agent max interim messages",
@@ -498,6 +500,40 @@ def _build_openai_tool_manifests() -> list[dict[str, Any]]:
     return manifests
 
 
+def _engine_circuit_wait(engine: str | None) -> float | None:
+    """Seconds until a probe of ``engine`` is allowed, or ``None`` when its circuit is closed.
+
+    The endpoint bridge opens a circuit after consecutive timeouts and refuses calls until a
+    probe window (``core/external_endpoints/timeout_breaker.py``). While it is open every
+    call fails at once, so a loop that keeps iterating burns its whole step budget in
+    milliseconds and ends ``failed`` over an outage that is already over a few minutes
+    later. Read structurally from the breaker, never from error text.
+    """
+    if not engine:
+        return None
+    try:
+        from core.external_endpoints import timeout_breaker
+
+        breaker = timeout_breaker.get_breaker(str(engine))
+        if breaker.is_open and breaker.retry_in() > 0:
+            return float(breaker.retry_in())
+    except Exception:
+        return None
+    return None
+
+
+def _brief_args(args: Any) -> str:
+    """The arguments of a tool call in one short line, for the activity shown in the panel."""
+    if not isinstance(args, dict) or not args:
+        return ""
+    parts: list[str] = []
+    for key, value in list(args.items())[:4]:
+        text = value if isinstance(value, str) else json.dumps(value, default=str)
+        text = " ".join(str(text).split())
+        parts.append(f"{key}={text[:60]}")
+    return " ".join(parts)
+
+
 async def _call_with_hard_timeout(
     coro: Coroutine[Any, Any, str], timeout: float
 ) -> str:
@@ -929,7 +965,7 @@ class AgentLoopManager:
     ) -> Optional[Dict[str, Any]]:
         """Find a paused (``pending``) agentic task for the given interface.
 
-        A single interface (a Telegram chat, a Discord channel, a WebUI
+        A single interface (a Matrix room, a chat channel, a WebUI
         session) must never own two parallel pending agentic tasks. When a
         turn exhausts its budget without an explicit completion it is parked as
         ``pending``; the very next message from that same ``interface_path``
@@ -1003,7 +1039,7 @@ class AgentLoopManager:
         Unlike :meth:`find_resumable_task_for_interface` this does NOT match on
         the originating interface: the user may refer to a task created on a
         different interface (e.g. a Grillo-originated task referenced from a
-        Telegram chat). The task id is chosen by the model — this method only
+        chat). The task id is chosen by the model — this method only
         loads and validates it, it never parses user text.
 
         Returns a dict ``{"task_id", "goal", "engine", "prior_observations"}``
@@ -1268,7 +1304,7 @@ class AgentLoopManager:
 
         This is the single, source-agnostic persistence point for
         :meth:`run_agentic_turn`. Every caller — the message-chain Agent Lane
-        (Telegram / Discord / API), the WebUI ``/api/agent/run`` route, or any
+        (a chat / API), the WebUI ``/api/agent/run`` route, or any
         future entry point — produces a row visible in the WebUI Agent panel,
         regardless of which interface originated the turn.
 
@@ -1288,7 +1324,11 @@ class AgentLoopManager:
                 "delivery_failed",
             }:
                 status = "failed"
-            elif stop_reason in ("paused_max_iterations", "paused_timeout"):
+            elif stop_reason in (
+                "paused_max_iterations",
+                "paused_timeout",
+                "paused_engine_unresponsive",
+            ):
                 # Iteration or TIME budget exhausted without an explicit
                 # completion: the goal is not finished. Park the task as
                 # ``pending`` so the user can grant more iterations via
@@ -1445,6 +1485,7 @@ class AgentLoopManager:
             log_warning(f"[agent_core] _persist_agentic_turn failed: {e}")
             return None
 
+    @background_llm
     async def run_agentic_turn(
         self,
         *,
@@ -1605,7 +1646,13 @@ class AgentLoopManager:
                     "agent_task_id": task_id,
                 }
 
-        observations: list[Dict[str, Any]] = list(prior_observations or [])
+        # A resumed task carries what it did, not the engine errors of the attempt that
+        # failed: they say nothing about the goal and only inflate the prompt.
+        observations: list[Dict[str, Any]] = [
+            o
+            for o in (prior_observations or [])
+            if not (isinstance(o, dict) and o.get("role") == "error")
+        ]
         final_text = ""
         stop_reason = "max_iterations"
 
@@ -1627,7 +1674,7 @@ class AgentLoopManager:
 
         # Interim-message damper: even NON-identical re-worded status messages
         # must not spam the user on every iteration (observed live: one turn
-        # sent three near-identical Telegram updates because each iteration
+        # sent three near-identical chat updates because each iteration
         # re-narrated the same status slightly differently — exact-text dedup
         # can not catch that; also observed: four distinct rewordings of a
         # weather answer delivered to the SAME chat because each one landed on
@@ -1726,6 +1773,13 @@ class AgentLoopManager:
                 if not isinstance(args, dict):
                     args = {}
 
+                agent_activity.set_phase(
+                    task_id,
+                    agent_activity.TOOL,
+                    f"{name} {_brief_args(args)}",
+                    iteration=i,
+                    max_iterations=max_iterations,
+                )
                 exec_result = await agent_tool_executor.execute(
                     name,
                     args,
@@ -1774,11 +1828,39 @@ class AgentLoopManager:
             if stop_reason == "timeout":
                 stop_reason = "max_iterations"
 
+        text_only_streak = 0  # consecutive replies with text and no action
         persisted_observations = 0
+        lease_credit = [
+            0.0
+        ]  # seconds queued behind people's messages, not the loop's own
         for i in range(1, max_iterations + 1):
+            start += lease_credit[0]
+            lease_credit[0] = 0.0
             elapsed = time.monotonic() - start
             if elapsed > timeout_seconds:
                 stop_reason = "timeout"
+                break
+
+            circuit_wait = _engine_circuit_wait(engine)
+            if circuit_wait is not None:
+                # The engine has stopped answering. Park the task, resumable with
+                # "Continue", instead of failing it by spinning through the steps.
+                observations.append(
+                    {
+                        "iteration": i,
+                        "role": "error",
+                        "content": (
+                            f"engine_unresponsive: '{engine}' timed out repeatedly and is not "
+                            f"being called for now (next probe in {circuit_wait:.0f}s). The "
+                            "task is paused: continue it once the engine answers again."
+                        ),
+                    }
+                )
+                log_warning(
+                    f"[agent_core] Pausing agent turn at iteration {i}: engine '{engine}' "
+                    f"is unresponsive (circuit open, probe in {circuit_wait:.0f}s)"
+                )
+                stop_reason = "paused_engine_unresponsive"
                 break
 
             remaining_budget = max(1.0, timeout_seconds - elapsed)
@@ -1814,18 +1896,26 @@ class AgentLoopManager:
                     # override) — call it directly through the Cortex registry so
                     # the agentic loop actually runs on the selected engine
                     # instead of the generic active plugin.
-                    raw_response = await _call_with_hard_timeout(
-                        self._call_engine_direct(prompt, engine, cortex_scope),
+                    raw_response = await self._in_model_slot(
+                        lambda: self._call_engine_direct(prompt, engine, cortex_scope),
+                        task_id=task_id,
+                        iteration=i,
+                        max_iterations=max_iterations,
                         timeout=per_call_timeout,
+                        credit=lease_credit,
                     )
                 else:
                     from core import plugin_instance
 
-                    raw_response = await _call_with_hard_timeout(
-                        plugin_instance.handle_incoming_message(
+                    raw_response = await self._in_model_slot(
+                        lambda: plugin_instance.handle_incoming_message(
                             bot=None, message=None, context_memory_or_prompt=prompt
                         ),
+                        task_id=task_id,
+                        iteration=i,
+                        max_iterations=max_iterations,
                         timeout=per_call_timeout,
+                        credit=lease_credit,
                     )
             except asyncio.TimeoutError:
                 # Recover the REAL cause before reporting a bare timeout: an
@@ -1911,14 +2001,22 @@ class AgentLoopManager:
                 )
                 if not structural:
                     try:
+                        start += lease_credit[0]
+                        lease_credit[0] = 0.0
                         remaining_after_primary = max(
                             1.0, timeout_seconds - (time.monotonic() - start)
                         )
-                        fallback_text = await _call_with_hard_timeout(
-                            self._call_engine_direct(prompt, engine, cortex_scope),
+                        fallback_text = await self._in_model_slot(
+                            lambda: self._call_engine_direct(
+                                prompt, engine, cortex_scope
+                            ),
+                            task_id=task_id,
+                            iteration=i,
+                            max_iterations=max_iterations,
                             timeout=max(
                                 2.0, min(engine_timeout, remaining_after_primary)
                             ),
+                            credit=lease_credit,
                         )
                     except asyncio.TimeoutError:
                         fallback_text = ""
@@ -1976,12 +2074,18 @@ class AgentLoopManager:
                                 f"agent-engine fallback: {notify_exc}"
                             )
                     try:
+                        start += lease_credit[0]
+                        lease_credit[0] = 0.0
                         remaining_after_base = max(
                             1.0, timeout_seconds - (time.monotonic() - start)
                         )
-                        base_text = await asyncio.wait_for(
-                            self._call_engine_direct(prompt, base_engine),
+                        base_text = await self._in_model_slot(
+                            lambda: self._call_engine_direct(prompt, base_engine),
+                            task_id=task_id,
+                            iteration=i,
+                            max_iterations=max_iterations,
                             timeout=max(2.0, min(engine_timeout, remaining_after_base)),
+                            credit=lease_credit,
                         )
                     except asyncio.TimeoutError:
                         base_text = ""
@@ -2144,7 +2248,7 @@ class AgentLoopManager:
                 break
 
             # Synth actions vs tools. A plain outbound message action (e.g.
-            # ``message_telegram_bot``) is Synth talking to the user, NOT a tool
+            # ``send_message``) is Synth talking to the user, NOT a tool
             # the agent should feed back into its loop. Recognise those synth
             # actions and split them out: the message text becomes the turn's
             # reply, while the tool executor keeps handling real tools. This
@@ -2153,7 +2257,7 @@ class AgentLoopManager:
             # CRITICAL: a pure-message call must still be ACTUALLY DELIVERED to
             # the originating interface via the tool executor. Historically the
             # text was only captured into ``final_text`` and never executed, so
-            # on an asynchronous interface (Telegram/Discord) the message was
+            # on an asynchronous interface (a chat) the message was
             # silently never sent while the turn still claimed to have replied.
             # We now execute every pure-message through ``agent_tool_executor``
             # exactly like any other action, recording the delivery outcome.
@@ -2281,6 +2385,13 @@ class AgentLoopManager:
                             continue
                         if text:
                             collected.append(text)
+                        agent_activity.set_phase(
+                            task_id,
+                            agent_activity.TOOL,
+                            f"{mc_name} {_brief_args(args)}",
+                            iteration=i,
+                            max_iterations=max_iterations,
+                        )
                         exec_result = await agent_tool_executor.execute(
                             mc_name,
                             args,
@@ -2357,7 +2468,7 @@ class AgentLoopManager:
             # Under the explicit-completion contract, the ONLY structural
             # end-of-turn signal is ``attempt_completion`` (handled above) or
             # exhausting the iteration budget. A plain outbound message — even on
-            # a synchronous interface like Ollama — is NOT proof the goal is
+            # a synchronous interface like the HTTP API — is NOT proof the goal is
             # done: weak models routinely emit an intent statement ("I'll check
             # the codebase now...") as a message and would otherwise stop there.
             require_explicit_completion = bool(
@@ -2552,6 +2663,19 @@ class AgentLoopManager:
                 # the text as an intermediate observation, re-inject a structural
                 # nudge, and continue the loop. The turn only ends via a user
                 # message, ``attempt_completion``, or exhausting iterations.
+                text_only_streak += 1
+                if require_explicit_completion and text_only_streak >= 2:
+                    # Told once to act and it answered in text again: it has nothing more to
+                    # do. Nudging a third time only pushes a model that is done into
+                    # inventing actions (a live run answered the same question over and over
+                    # and then ran ``uname -a``). The latest text is the answer.
+                    observations.append(
+                        {"iteration": i, "role": "assistant", "content": raw_text}
+                    )
+                    final_text = raw_text
+                    stop_reason = "model_done"
+                    break
+
                 if require_explicit_completion and i < max_iterations:
                     observations.append(
                         {"iteration": i, "role": "assistant", "content": raw_text}
@@ -2601,6 +2725,7 @@ class AgentLoopManager:
             # iteration; suppress them on the intermediate working iterations so
             # a single task produces at most one opening and one closing entry.
             prev_iteration_message_only = False
+            text_only_streak = 0
             diary_allowed_this_iteration = i == 1 or i == max_iterations
             iteration_results: list[Dict[str, Any]] = []
             for call in tool_calls:
@@ -2668,6 +2793,13 @@ class AgentLoopManager:
                         }
                     )
                     continue
+                agent_activity.set_phase(
+                    task_id,
+                    agent_activity.TOOL,
+                    f"{name} {_brief_args(args)}",
+                    iteration=i,
+                    max_iterations=max_iterations,
+                )
                 exec_result = await agent_tool_executor.execute(
                     name,
                     args,
@@ -2772,7 +2904,7 @@ class AgentLoopManager:
         # author the "I'm not done, shall I continue?" message itself, in the
         # conversation's own language/tone, instead of shipping a hardcoded
         # English string. Overwrite ``final_text`` with the composed message so
-        # every delivery path (Telegram/Discord/API) shows Synth's own words.
+        # every delivery path (chat/API) shows Synth's own words.
         if stop_reason == "paused_max_iterations":
             actions_executed = 0
             for obs in observations:
@@ -2795,7 +2927,7 @@ class AgentLoopManager:
         # an empty ``final_text`` and NOTHING is delivered — the user sees
         # silence even though the agent diagnosed the situation mid-loop
         # (observed live: a stuck-queued download was analysed in every
-        # iteration's reasoning, yet Telegram never received a word because
+        # iteration's reasoning, yet the chat never received a word because
         # the turn died at the budget with no message). Compose the same
         # model-authored "here's where I am, shall I continue?" pause message
         # and re-classify the stop reason so the task parks as resumable
@@ -2860,7 +2992,7 @@ class AgentLoopManager:
         # Observability: a burst of delivery failures within one turn — even
         # when the turn otherwise ends normally because a DIFFERENT message
         # got through — previously left no trace outside raw logs. Live
-        # incident that surfaced this: ~186 failed ``message_telegram_bot``
+        # incident that surfaced this: ~186 failed ``send_message``
         # retries with an empty/malformed payload inside one turn, invisible
         # to ``list_llm_failures``. Best-effort and fire-and-forget: logging
         # here must never affect the turn's own outcome.
@@ -3158,6 +3290,46 @@ class AgentLoopManager:
             )
         return "\n".join(lines)
 
+    async def _in_model_slot(
+        self,
+        make_call: Callable[[], Coroutine[Any, Any, str]],
+        *,
+        task_id: int | None,
+        iteration: int,
+        max_iterations: int,
+        timeout: float,
+        credit: list[float],
+    ) -> str:
+        """Run one model call of the loop behind people's messages.
+
+        The loop takes the same lease as a chat turn, as background work, so a message
+        goes to the model first (see ``core/llm_priority.py``). The time spent queued is
+        added to ``credit`` and given back to the turn budget by the caller: waiting for
+        someone else's turn is not time the loop used. ``timeout`` bounds only the call.
+        """
+        import time as _t
+
+        from core import plugin_instance
+
+        agent_activity.set_phase(
+            task_id,
+            agent_activity.WAITING,
+            "waiting for the model (people's messages go first)",
+            iteration=iteration,
+            max_iterations=max_iterations,
+        )
+        asked = _t.monotonic()
+        async with plugin_instance._llm_chain_lease():
+            credit[0] += _t.monotonic() - asked
+            agent_activity.set_phase(
+                task_id,
+                agent_activity.THINKING,
+                "the model is working on the next step",
+                iteration=iteration,
+                max_iterations=max_iterations,
+            )
+            return await _call_with_hard_timeout(make_call(), timeout=timeout)
+
     async def _call_engine_direct(
         self,
         prompt: Dict[str, Any],
@@ -3342,17 +3514,31 @@ class AgentLoopManager:
                 + " — it does the mechanical work, you do the talking. It "
                 "produced this result to report to the user:\n\n"
                 f"{final_text.strip()}\n\n"
-                "Deliver this result to the user now, in YOUR own voice — "
-                "same language and tone as this conversation. Keep every "
-                "fact and outcome intact (paths, names, numbers, successes, "
-                "failures); change only the voice, and keep it about as "
-                "short as the original. Reply ONLY with the message text."
+                "Deliver this result to the user now, in YOUR own voice, as you would "
+                "say it in this very conversation: same language, same tone, in the "
+                "first person, as if you did the work yourself. Keep the facts and "
+                "outcomes true (numbers, successes, failures) but do not recite file "
+                "paths, tool names or internal steps unless the person needs them, and "
+                "do not write a report: it can be shorter and more natural than the "
+                "original. Reply ONLY with the message text."
             )
+            # The same shape the queue gives a merged message: the prompt builder reads
+            # these off every message, and a missing one (``message_id``, then ``date``)
+            # made the whole voiceover fail silently, so the flat agent text went to
+            # the chat as it was. Taken from the original message when there is one.
+            from datetime import datetime, timezone
+
             synth_message = SimpleNamespace(
                 interface_path=interface_path,
                 text=instruction,
                 sender_id=getattr(message, "sender_id", None),
                 chat_id=getattr(message, "chat_id", None),
+                message_id=None,
+                from_user=getattr(message, "from_user", None),
+                date=getattr(message, "date", None) or datetime.now(timezone.utc),
+                thread_id=getattr(message, "thread_id", None),
+                chat=getattr(message, "chat", None),
+                reply_to_message=None,
                 is_from_self=False,
             )
             prompt = await build_prompt_request(
@@ -3360,8 +3546,14 @@ class AgentLoopManager:
                 {"interface_path": interface_path} if interface_path else {},
                 interface_name,
             )
-            payload = (prompt.get("input") or {}).get("payload") or {}
-            persona_system = str(payload.get("system") or "")
+            # The prompt an ordinary chat reply on this interface would get, as it is: the
+            # persona sits in ``instructions`` and the conversation, memories and emotions
+            # in ``context``. (The first version read ``input.payload.system``, a key the
+            # chat prompt does not have, and sent the model an empty persona and no
+            # conversation: the result was polite, neutral and not the person talking.)
+            # Not ``agent_mode``: that would render the agent's own message pair.
+            if not isinstance(prompt, dict) or not prompt.get("instructions"):
+                return ""
 
             # Route through the Base Cortex (the persona chat engine), prose
             # only — no thinking, no native tools. Same bounded/detachable
@@ -3371,26 +3563,15 @@ class AgentLoopManager:
             base_engine = await get_active_cortex_engine()
             if not base_engine:
                 return ""
-            voice_prompt: Dict[str, Any] = {
-                "input": {
-                    "payload": {
-                        "text": instruction,
-                        "system": persona_system,
-                    }
-                },
-                "system_message": {
-                    "type": "agent_turn",
-                    "engine": base_engine,
-                    "goal": goal,
-                },
-                "agent_mode": True,
-                "observation_history": [],
-            }
-            if context:
-                voice_prompt["context"] = context
+            voice_prompt: Dict[str, Any] = dict(prompt)
+            voice_prompt.pop("agent_mode", None)
+            # Delivery is detached and a flat message is the worse outcome, so give the
+            # persona turn the time one takes on this stack: the engine is shared (the
+            # lease waits for the turns of people first) and the chat prompt is large.
+            # Measured: 45 s timed out on the first real run, a complete turn took ~110 s.
             text = await _call_with_hard_timeout(
                 self._call_engine_direct(voice_prompt, base_engine, native_tools=False),
-                timeout=30.0,
+                timeout=180.0,
             )
             if not isinstance(text, str):
                 return ""
@@ -3421,7 +3602,11 @@ class AgentLoopManager:
                 return ""
             return text
         except Exception as exc:
-            log_debug(f"[agent_core] persona_voiceover failed: {exc}")
+            # A warning, not a debug line: a broken voiceover is silent to the user (the flat
+            # agent text is delivered instead) and went unseen for exactly that reason.
+            log_warning(
+                f"[agent_core] persona_voiceover failed, sending the agent text: {exc!r}"
+            )
             return ""
 
     async def _compose_pause_message(
@@ -3571,7 +3756,7 @@ class AgentLoopManager:
         observation_block = "\n".join(history_lines)
 
         # Expose the originating conversation to the model. Message-delivery
-        # actions (e.g. message_telegram_bot / audio_telegram_bot) declare
+        # actions (e.g. send_message) declare
         # ``interface_path`` as a REQUIRED field, but the agentic prompt only
         # carried GOAL + TOOLS + OBSERVATIONS — the model never saw the source
         # interface_path and therefore either omitted it (payload validation
@@ -3599,7 +3784,7 @@ class AgentLoopManager:
                     "message or command to someone else or to a bot (e.g. "
                     "'send /embark to @some_bot'), do it with send_message using "
                     "that recipient's own interface_path (e.g. "
-                    "'telegram/@some_bot') and the exact text asked, then tell "
+                    "'example_chat/@some_bot') and the exact text asked, then tell "
                     "the user here that you sent it. Never answer with "
                     "instructions for the user to do it themselves."
                 )

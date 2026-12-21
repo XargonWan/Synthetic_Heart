@@ -7,10 +7,7 @@ still referenced it, 404ing on every page load.
 import re
 from pathlib import Path
 
-TEMPLATES = [
-    Path("core/webui_templates/synth_webui_shell.html"),
-    Path("core/webui_templates/synth_webui_index.html"),
-]
+TEMPLATES = [Path("core/webui_templates/synth_webui_shell.html")]
 JS_ROOT = Path("res/synth_webui/js")
 
 

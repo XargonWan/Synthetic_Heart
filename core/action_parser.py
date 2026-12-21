@@ -8,6 +8,7 @@ import time
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Dict, List, Tuple
 
+from core.interface_traits import message_action_if_known
 from core.json_utils import dumps as json_dumps, redact_multimodal_for_logging
 from core.logging_utils import log_debug, log_info, log_warning, log_error
 from core.validation_registry import get_validation_registry
@@ -15,6 +16,7 @@ from core.config_manager import config_registry
 from core.action_safety import register_action_safety_config
 from core.image_processor import RESTRICT_ACTIONS
 import json
+from core import turn_cards
 from core.transport_layer import run_corrector_middleware
 from core.core_initializer import INTERFACE_REGISTRY
 
@@ -204,7 +206,7 @@ async def _maybe_record_grillo_outbound_message(
     """Best-effort: if a message_* action was produced by a Grillo beat, store its outbound text.
 
     Grillo beats carry an `activity_log_id` in the context dict (see GrilloPlugin._enqueue_with_low_priority).
-    When the LLM decides to send an outbound message (e.g. Telegram), we persist that text to
+    When the LLM decides to send an outbound message (e.g. a chat reply), we persist that text to
     `grillo_activity_log.response_text` so History > Grillo shows what was actually said.
     """
     try:
@@ -493,7 +495,7 @@ _INT_ID_FIELDS = {"chat_id", "user_id", "message_id"}
 # numbers (``"limit": "5"``) — valid JSON, but the string then breaks downstream
 # int math and SQL ``LIMIT`` clauses. Normalizing here fixes every such action at
 # once rather than per-plugin. Genuinely string-typed numeric fields (e.g. the
-# Telegram ``target`` id, free text) are intentionally absent so they stay strings.
+# chat ``target`` id, free text) are intentionally absent so they stay strings.
 _NUMERIC_PARAM_FIELDS = {
     "limit",
     "offset",
@@ -525,7 +527,7 @@ _NUMERIC_PARAM_FIELDS = {
 
 
 # Field names small/local models substitute for the required ``text`` field
-# on message_* actions (telegram, discord, matrix, reddit, x, ...). Order is
+# on message_* actions (matrix, reddit, x, ...). Order is
 # priority — first match wins if a model somehow emits more than one.
 _TEXT_FIELD_ALIASES = ("message_text", "content", "message", "reply", "speech", "body")
 
@@ -629,7 +631,7 @@ def _normalize_emotion_payload_alias(payload: dict) -> None:
     the ``update_emotion_state`` payload (``payload['feelings']``) instead of at
     the response top level. The action schema requires ``payload['emotions']``,
     so without normalization the action fails validation and the whole turn's
-    output is rejected — the "output failure" seen on Telegram. Rename the
+    output is rejected — the "output failure" seen on chat interfaces. Rename the
     payload-level ``feelings`` dict to ``emotions`` when ``emotions`` is absent.
     The feelings values use a 0-1 scale while the schema/executor use 0-10, so
     they are scaled up only when every value is a 0-1 float.
@@ -680,7 +682,7 @@ def _normalize_payload(action_type: str, payload: dict) -> None:
       when integral, ``float`` otherwise.
 
     Non-numeric strings, already-numeric values, and string-typed fields such as
-    the Telegram ``target`` id are left untouched.
+    the chat ``target`` id are left untouched.
     """
 
     _normalize_text_field_alias(action_type, payload)
@@ -1147,16 +1149,6 @@ def _plugins_for(action_type: str) -> List[Any]:
                 )
                 break
 
-    # Special handling for trigger_weather_report: explicitly check for WeatherPlugin if not found
-    if action_type == "trigger_weather_report" and not plugins:
-        for plugin in loaded_plugins:
-            if plugin.__class__.__name__ == "WeatherPlugin":
-                plugins.append(plugin)
-                log_info(
-                    "[action_parser] ✅ Explicitly added WeatherPlugin for trigger_weather_report"
-                )
-                break
-
     try:
         from core.core_initializer import INTERFACE_REGISTRY, core_initializer
 
@@ -1304,6 +1296,33 @@ ACTIVE_CORTEX_ENGINE = None
 AVAILABLE_PLUGINS = []
 
 
+async def _persist_outbound_message(payload: Dict[str, Any]) -> None:
+    """Record a delivered ``send_message`` as the persona's own line in the chat.
+
+    The Core owns the conversation history, so it writes the persona's side
+    itself instead of relying on each interface to do it. Live 2026-12-16: once
+    the interfaces moved out of the Core, no Telegram/Discord line of the
+    persona was stored after 2026-12-10, so a proactive beat saw a chat idle for
+    days, the AWAITING-REPLY gate never closed, and the same outreach went out
+    every run. ``save_chat_message`` drops an identical line stored in the last
+    few seconds, so an interface that still saves its own copy adds no duplicate.
+    Structural only (path + delivered text), never inspects what the text means;
+    a storage failure never affects the delivery.
+    """
+    try:
+        interface_path = payload.get("interface_path")
+        text = payload.get("text")
+        if not isinstance(interface_path, str) or not interface_path.strip():
+            return
+        if not isinstance(text, str) or not text.strip():
+            return
+        from core.chat_context_manager import save_response_message
+
+        await save_response_message(interface_path.strip(), text)
+    except Exception as exc:
+        log_debug(f"[action_parser] outbound message not persisted: {exc!r}")
+
+
 async def _dispatch_send_message(
     action: Dict[str, Any], context: Dict[str, Any], bot, original_message
 ) -> Dict[str, Any]:
@@ -1419,8 +1438,8 @@ async def _dispatch_send_message(
             # A completely unregistered interface name (e.g. an internal
             # pseudo-interface like "grillo" that was never registered via
             # register_interface) can never start working by retrying the
-            # same action — unlike a real, registered interface (telegram_bot,
-            # discord_bot, matrix) failing on a bad chat_id/target, which
+            # same action — unlike a real, registered interface (example_chat,
+            # telegram_bot, matrix) failing on a bad chat_id/target, which
             # fails later inside interface.send_message() itself and stays
             # correctable. Marking this unfixable stops the selective
             # correction loop (and the LLM-chain lock contention it causes)
@@ -1441,6 +1460,15 @@ async def _dispatch_send_message(
         payload.pop("media", None)
     if any(d.get("feature") == "send_as_voice" for d in drops):
         payload["send_as_voice"] = False
+    if any(d.get("feature") == "media_type" for d in drops):
+        # Only the files the chat cannot take are left out; the rest is sent.
+        from core.message_registry import split_media
+
+        kept, _ = split_media(payload, iface_name)
+        if kept:
+            payload["media"] = kept
+        else:
+            payload.pop("media", None)
 
     # Normalize text payloads to recover double-escaped sequences
     try:
@@ -1473,11 +1501,61 @@ async def _dispatch_send_message(
         except Exception:
             pass
 
+    # A background beat's line passes the same two gates on every delivery path
+    # (public-chat and repeat-of-own-line); before, only the legacy ``message_*``
+    # path had them and a beat re-sent its own line verbatim into a group.
+    try:
+        from core.beat_delivery_guard import beat_block_reason
+        from core.interface_path_utils import parse_interface_path
+
+        _target_path = str(interface_path or "").strip()
+        _, _levels = parse_interface_path(_target_path)
+        _held = await beat_block_reason(
+            context=context,
+            interface_name=iface_name,
+            target=_levels[0] if _levels else None,
+            target_interface_path=_target_path,
+            text=str(payload.get("text") or ""),
+        )
+    except Exception as e:
+        log_debug(f"[action_parser] beat delivery guard failed (sending): {e}")
+        _held = None
+    if _held:
+        return {"ok": True, "delivered": False, "suppressed": _held}
+
     # Grillo beat bookkeeping (best-effort).
     try:
         await _maybe_record_grillo_outbound_message("send_message", payload, context)
     except Exception:
         pass
+
+    if (
+        any(d.get("feature") == "media_type" for d in drops)
+        and not str(payload.get("text") or "").strip()
+        and not payload.get("media")
+    ):
+        # The only thing the message carried is a file this chat cannot take: there is
+        # nothing to deliver, and a failure would make the model send it again. It is told why.
+        log_info(
+            f"[action_parser] send_message to '{iface_name}': nothing left to send "
+            "after the files this chat does not take were left out"
+        )
+        return {"ok": True, "delivered": False, "capability_drops": drops}
+
+    # A voice message goes out in the audio format the chat takes as one (an Ogg/Opus
+    # clip for Telegram): the Core owns the file, the interface only sends it. Without the
+    # flag an audio file is a file and is not touched.
+    _voice_temp_files: list = []
+    if payload.get("send_as_voice") and payload.get("media"):
+        try:
+            from core.message_registry import media_paths
+            from core.voice_delivery import prepare_voice_media
+
+            payload["media"], _voice_temp_files = await prepare_voice_media(
+                iface_name, media_paths(payload)
+            )
+        except Exception as e:
+            log_warning(f"[action_parser] voice media conversion failed: {e!r}")
 
     log_info(f"[action_parser] ✉️ Dispatching send_message to interface '{iface_name}'")
     try:
@@ -1487,6 +1565,8 @@ async def _dispatch_send_message(
         out: Dict[str, Any] = {"ok": bool(result), "result": result}
         if drops:
             out["capability_drops"] = drops
+        if result:
+            await _persist_outbound_message(payload)
         return out
     except Exception as e:
         log_error(
@@ -1494,6 +1574,9 @@ async def _dispatch_send_message(
             f"{iface_name}: {repr(e)}"
         )
         return {"ok": False, "error": str(e)}
+    finally:
+        for _temp in _voice_temp_files:
+            _temp.unlink(missing_ok=True)
 
 
 async def _handle_plugin_action(
@@ -1681,7 +1764,6 @@ async def _handle_plugin_action(
                 # === facial expression tag handling ===
                 try:
                     from core.facial_expression_parser import parse_facial_expressions
-                    from plugins.facial_expression_plugin import FacialExpressionPlugin
                     from core.animation_handler import get_karada_state_server
 
                     original_text = payload.get("text", "") or ""
@@ -1696,57 +1778,10 @@ async def _handle_plugin_action(
                     # second, char-estimate-based timeline here would race the
                     # audio-driven one and make the avatar's face differ between
                     # Vox engines for the same emotion tag.
-                    is_voice_reply = bool(payload.get("send_as_voice"))
-                    if (
-                        events
-                        and not is_voice_reply
-                        and get_karada_state_server().has_connected_clients()
-                    ):
-                        # find our plugin instance (if loaded)
-                        expr_plugin = None
-                        from core.core_initializer import PLUGIN_REGISTRY
-
-                        if isinstance(PLUGIN_REGISTRY, dict):
-                            for p in PLUGIN_REGISTRY.values():
-                                if isinstance(p, FacialExpressionPlugin):
-                                    expr_plugin = p
-                                    break
-                        if expr_plugin:
-                            total_chars = len(clean_text)
-                            # read settings via persona manager as plugin does
-                            from core.persona_manager import get_persona_manager
-
-                            persona_json = None
-                            pm = get_persona_manager()
-                            current_persona = (
-                                getattr(pm, "_current_persona", None) if pm else None
-                            )
-                            if pm and current_persona is not None:
-                                try:
-                                    persona_json = pm._load_persona_json(
-                                        current_persona.name
-                                    )
-                                except Exception:
-                                    persona_json = None
-                            chars_per_sec = (
-                                persona_json.get("facial_expression_chars_per_sec", 12)
-                                if persona_json
-                                else 12
-                            )
-                            expr_section = (
-                                persona_json.get("facial_expressions", {})
-                                if persona_json
-                                else {}
-                            )
-                            asyncio.create_task(
-                                expr_plugin._play_expression_timeline(
-                                    events,
-                                    total_chars,
-                                    getattr(original_message, "session_id", ""),
-                                    chars_per_sec,
-                                    expr_section=expr_section,
-                                )
-                            )
+                    if events and not bool(payload.get("send_as_voice")):
+                        get_karada_state_server().schedule_expressions(
+                            events, len(clean_text)
+                        )
                 except Exception:
                     pass
 
@@ -2527,6 +2562,20 @@ async def run_actions(actions: Any, context: Dict[str, Any], bot, original_messa
                 "[action_parser] Errors found but message is not from LLM; skipping correction to prevent loops"
             )
 
+    # What the turn did, for its card: the kinds of action that ran and how many failed
+    # (never each error: only the outcome counts).
+    turn_cards.note(
+        "actions",
+        {
+            "processed": [
+                str(a.get("type")) for a in processed_actions if isinstance(a, dict)
+            ],
+            "failed": [
+                str(a.get("type")) for a in failed_actions if isinstance(a, dict)
+            ],
+        },
+    )
+
     # Debrief hooks (postflight) before diary creation
     if not (context or {}).get("from_debrief"):
         try:
@@ -2820,7 +2869,7 @@ def _generate_context_tags(
         context_tags.append("technical")
     if "event" in action_types:
         context_tags.append("scheduling")
-    if "speech_zen_elevenlabs" in action_types or "audio_telegram_bot" in action_types:
+    if "speech_zen_elevenlabs" in action_types:
         context_tags.append("audio")
 
     # Content-based analysis for specific topics
@@ -3095,6 +3144,15 @@ def _add_core_injections(injections: dict[str, Any]) -> dict[str, Any]:
             injections["scene"] = scene
     except Exception as exc:  # pragma: no cover - config safety net
         log_debug(f"[action_parser] core static injection skipped: {exc}")
+    try:
+        # The face is Karada's: it teaches the model the [em_NAME:INTENSITY] tags.
+        from core.animation_handler import get_karada_state_server
+
+        injections["facial_expression_guidance"] = (
+            get_karada_state_server().expression_guidance()
+        )
+    except Exception as exc:  # pragma: no cover - guidance is optional
+        log_debug(f"[action_parser] facial expression guidance skipped: {exc}")
     return injections
 
 
@@ -3102,12 +3160,15 @@ async def _add_runtime_state_injections(injections: dict[str, Any]) -> dict[str,
     """Add what the persona should know about its own running state.
 
     * ``active_interfaces`` — the interfaces that are on right now, so it knows
-      it can reach (say) both ``telegram`` and ``telegram_bot``. Recomputed on
+      it can reach (say) both ``example_chat`` and ``telegram_bot``. Recomputed on
       every turn, hence it follows a runtime enable/disable with no restart.
       Only the ids are listed (a few tokens); the path formats are added on
       demand by ``plugins/recon/recon_interface_reference``.
     * ``system_events`` — the last few restarts / plugin toggles
       (``core.system_events``), empty once they fall outside the window.
+    * ``avatar_skin`` — the avatar skin in use and how it looks, every turn.
+    * ``trainer`` — who the trainer is and how to reach them (``TRAINER_NAME`` /
+      ``TRAINER_IDS``), every turn.
 
     Both fail safe to "nothing added": a prompt is never lost to this.
     """
@@ -3130,6 +3191,16 @@ async def _add_runtime_state_injections(injections: dict[str, Any]) -> dict[str,
         events = await get_system_events_block()
         if events:
             injections["system_events"] = events
+        from core.system_events import get_avatar_skin_block
+
+        avatar = get_avatar_skin_block()
+        if avatar:
+            injections["avatar_skin"] = avatar
+        from core.persona_manager import build_trainer_block
+
+        trainer = build_trainer_block()
+        if trainer:
+            injections["trainer"] = trainer
     except Exception as exc:  # pragma: no cover - safety net
         log_debug(f"[action_parser] system events injection skipped: {exc}")
     return injections
@@ -3389,9 +3460,12 @@ async def gather_static_injections(message=None, context_memory=None):
     # what this turn actually carries. Without the replacement present nothing is
     # touched and the built-in provider behaves exactly as before.
     try:
-        from core.prompt_engine import _PLUGIN_CONTEXT_BLOCKS
+        from core.prompt_engine import _PLUGIN_CONTEXT_BLOCKS, _extension_blocks
 
-        for _pkey, _pheading, _plegacy in _PLUGIN_CONTEXT_BLOCKS:
+        for _pkey, _pheading, _plegacy in (
+            *_PLUGIN_CONTEXT_BLOCKS,
+            *_extension_blocks(),
+        ):
             if _plegacy and _pkey in injections and _plegacy in injections:
                 injections.pop(_plegacy, None)
                 log_info(
@@ -3566,17 +3640,6 @@ async def corrector_orchestrator(
                 ]
 
                 if extra_keys:
-                    # Mapping from interface prefix to the correct message
-                    # action type — mirrors _INTERFACE_TO_MESSAGE_ACTION in
-                    # message_chain but kept inline to avoid circular imports.
-                    _iface_msg_map: dict[str, str] = {
-                        "telegram_bot": "message_telegram_bot",
-                        "telegram": "message_telegram",
-                        "discord_bot": "message_discord_bot",
-                        "synth_webui": "message_synth_webui",
-                        "matrix_chat": "message_matrix_chat",
-                        "ollama_serve": "message_ollama_serve",
-                    }
                     _message_like_keys = {"message", "text", "reply", "response"}
                     ctx_ipath = (context or {}).get("interface_path")
 
@@ -3610,7 +3673,7 @@ async def corrector_orchestrator(
                             synthetic_type = key
                             if ctx_ipath:
                                 iface_prefix = str(ctx_ipath).split("/")[0]
-                                resolved = _iface_msg_map.get(iface_prefix)
+                                resolved = message_action_if_known(iface_prefix)
                                 if resolved:
                                     synthetic_type = resolved
                                 payload["interface_path"] = str(ctx_ipath)

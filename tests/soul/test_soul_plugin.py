@@ -10,13 +10,16 @@ import time
 
 import pytest
 
-import plugins.radio_host.recon_radio_status  # noqa: F401  (registers the radio's on-demand sessions)
+from core.soul.service import register_on_demand_session_prefixes
 from plugins.soul_plugin import SoulPlugin
 from plugins.soul_plugin import _SessionState
 from core.plugin_base import PluginBase
 from core.soul.emotion_engine import EmotionalEngine
 from core.soul.models import EmotionalProfile, EmotionalTag, MemCell, MemCellRecall
 from core.soul.repository import InMemorySoulRepository, PostgresSoulRepository
+
+# The radio is an extension now: what it registers is stood in for here, the test is about SOUL.
+register_on_demand_session_prefixes("radio_host:", "radio_host_")
 
 
 @pytest.fixture(autouse=True)
@@ -1976,7 +1979,7 @@ async def test_compile_marks_cells_from_a_dm_private() -> None:
         ("diary_merge_-1", True),  # how an interface path is stored once normalised
         ("web_search_-1", True),
         ("telegram_bot_111", False),
-        ("radio_host_-2", True),  # on demand only: the radio plugin registers it
+        ("radio_host_-2", True),  # on demand only: a prefix someone registered
         ("journal", False),
     ],
 )

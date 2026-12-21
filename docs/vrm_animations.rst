@@ -218,16 +218,18 @@ Animation Assets
 
 - ``res/synth_webui/animations/Happy Idle.fbx`` - Idle pose animation
 - ``res/synth_webui/animations/talking.fbx`` - Talking animation
-- ``res/synth_webui/js/mixamoVRMRigMap.js`` - Bone mapping definitions
-- ``res/synth_webui/js/loadMixamoAnimation.js`` - Animation loader utility
+- ``extensions/vrm_renderer/web/mixamoVRMRigMap.js`` - Bone mapping definitions
+- ``extensions/vrm_renderer/web/loadMixamoAnimation.js`` - Animation loader utility
+
+(The viewer and its loaders belong to the ``vrm_renderer`` extension in the official plugins
+repository, not to the Core.)
 
 Code Integration
 ----------------
 
-- ``res/synth_webui/js/vrm-viewer.mjs`` - Main WebUI animation logic (frontend handler)
-- Lines 2950-2960: Import statements for FBX and animation loaders
-- Lines 3000-3020: Animation system initialization
-- Lines 3170-3250: Animation state management functions
+- ``extensions/vrm_renderer/web/vrm-viewer.mjs`` - Main animation logic (frontend handler):
+  it imports the FBX and animation loaders, initialises the animation system and keeps the
+  animation state in step with the Karada state server
 
 Troubleshooting
 ===============
@@ -266,7 +268,7 @@ Performance Issues
 1. Reduce VRM model polygon count
 2. Check if multiple animations are playing simultaneously
 3. Verify GPU acceleration is enabled in browser
-3. Monitor AnimationMixer update delta time
+4. Monitor AnimationMixer update delta time
 
 Browser Compatibility
 =====================

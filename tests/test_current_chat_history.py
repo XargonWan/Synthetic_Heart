@@ -397,7 +397,7 @@ def test_load_chat_history_for_guild_queries(monkeypatch):
                 def isoformat(self):
                     return "2026-01-01T00:00:00"
 
-            return [("Alice", "alice", "hello", T(), "discord_123_456")]
+            return [("Alice", "alice", "hello", T(), "live_text_123_456")]
 
         async def __aenter__(self):
             return self
@@ -438,13 +438,13 @@ def test_load_chat_history_for_guild_queries(monkeypatch):
     result = asyncio.run(load_chat_history_for_guild(123, since=None, limit=5))
     assert len(result) == 1
     msg = result[0]
-    assert msg["interface_path"] == "discord_123_456"
+    assert msg["interface_path"] == "live_text_123_456"
     # check that query included LIKE pattern and limit
     cur = cursor_holder.get("cur")
     assert cur is not None
     assert "interface_path LIKE" in cur.last_query
     # interface paths start with the guild prefix, no leading wildcard necessary
-    assert cur.last_params[0].startswith("discord_123_")
+    assert cur.last_params[0].startswith("live_text_123_")
     assert cur.last_params[0].endswith("%")
     assert cur.last_params[-1] == 5
 
@@ -643,20 +643,6 @@ def test_cross_chat_source_label_tags_telegram_group_vs_dm():
     assert "telegram_bot/-100987654321" not in group_line
     assert "[from your DM]" in dm_line
     assert "telegram_bot/5551234567" not in dm_line
-
-
-def test_telegram_chat_kind_classifies_group_and_dm():
-    """telegram_chat_kind is the reusable primitive behind the cross-chat
-    label above -- also consumed directly by prompt_engine to tell the model
-    whether the *current* turn itself is happening in the group or a DM."""
-    assert history_engine.telegram_chat_kind("telegram_bot/-100987654321") == "group"
-    assert history_engine.telegram_chat_kind("telegram_bot/5551234567") == "dm"
-
-
-def test_telegram_chat_kind_none_for_non_telegram_or_unparseable():
-    assert history_engine.telegram_chat_kind("discord_bot/123456") is None
-    assert history_engine.telegram_chat_kind("telegram_bot/not_a_number") is None
-    assert history_engine.telegram_chat_kind("telegram_bot") is None
 
 
 def test_source_label_is_none_for_current_chat():

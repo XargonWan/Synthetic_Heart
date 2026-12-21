@@ -17,6 +17,10 @@ from typing import Optional, Any, List, Dict
 from core.ai_plugin_base import AIPluginBase
 from core.logging_utils import log_debug, log_info, log_error, log_warning
 from core.config_manager import config_registry
+from plugins.grillo.common_instructions import (
+    BEAT_OPEN_OUTCOME,
+    OPEN_OUTCOME_BEAT_TYPES,
+)
 
 
 class GrilloPlugin(AIPluginBase):
@@ -441,6 +445,9 @@ class GrilloPlugin(AIPluginBase):
             from core import message_queue
 
             allowed_action_types = self._get_allowed_action_types_for_beat(beat_type)
+            # Reflective beats may end empty: see BEAT_OPEN_OUTCOME.
+            if beat_type in OPEN_OUTCOME_BEAT_TYPES:
+                prompt = prompt + BEAT_OPEN_OUTCOME
             # A beat plugin may need to hand the executor a decision it cannot
             # put in the prompt itself, e.g. the diary consolidator saying how
             # much of a day a part-merge covers so the write keeps the rest of
@@ -1047,6 +1054,20 @@ class GrilloPlugin(AIPluginBase):
         except Exception as e:
             log_debug(f"[grillo] _fallback_read_activities failed: {e}")
             return []
+
+
+async def _record_beat_suppression(activity_log_id: Any, reason: str) -> None:
+    await GrilloPlugin.record_suppressed_event(
+        activity_log_id=activity_log_id, reason=reason
+    )
+
+
+try:
+    from core.beat_delivery_guard import register_suppression_recorder
+
+    register_suppression_recorder(_record_beat_suppression)
+except Exception as _exc:  # noqa: BLE001 - the guard is optional for this plugin
+    log_debug(f"[grillo] beat suppression recorder not registered: {_exc}")
 
 
 PLUGIN_CLASS = GrilloPlugin

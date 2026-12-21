@@ -119,7 +119,7 @@ async def test_play_animation_fallback_to_idle_reports_actual_state(
     assert animation_handler.current_animation in {"Idle.fbx", "Idle2.fbx"}
 
     sent = [c[0][0] for c in mock_ws.send_json.call_args_list]
-    anim_msgs = [m for m in sent if m.get("type") == "vrm_animation_v2"]
+    anim_msgs = [m for m in sent if m.get("type") == "avatar_animation"]
     assert anim_msgs
     msg = anim_msgs[-1]
     assert msg["state"] == "idle"
@@ -227,7 +227,7 @@ async def test_stop_current_context_restores_highest_remaining_context(
 
     sent = [call.args[0] for call in mock_ws.send_json.call_args_list if call.args]
     anim_msgs = [
-        payload for payload in sent if payload.get("type") == "vrm_animation_v2"
+        payload for payload in sent if payload.get("type") == "avatar_animation"
     ]
     assert anim_msgs
     assert anim_msgs[-1]["state"] == "write"
@@ -319,7 +319,7 @@ async def test_get_current_animation(animation_handler, mock_webui):
 
 @pytest.mark.asyncio
 async def test_vrm_animation_broadcast_on_play():
-    """Ensure that play_animation broadcasts a vrm_animation_v2 message to all
+    """Ensure that play_animation broadcasts a avatar_animation message to all
     connected WebSocket clients (KaradaStateServer architecture)."""
     handler = KaradaStateServer()
 
@@ -343,9 +343,9 @@ async def test_vrm_animation_broadcast_on_play():
         AnimationState.THINK, session_id=None, loop=True, context_id="ctx"
     )
 
-    # At least one vrm_animation_v2 message must have been sent
-    anim_msgs = [m for m in sent_messages if m.get("type") == "vrm_animation_v2"]
-    assert anim_msgs, f"Expected vrm_animation_v2 message, got: {sent_messages}"
+    # At least one avatar_animation message must have been sent
+    anim_msgs = [m for m in sent_messages if m.get("type") == "avatar_animation"]
+    assert anim_msgs, f"Expected avatar_animation message, got: {sent_messages}"
     assert isinstance(anim_msgs[-1].get("descriptor"), str)
     assert isinstance(anim_msgs[-1].get("started_at"), (int, float))
 
@@ -389,7 +389,7 @@ async def test_idle_animation_rotation_task_created(animation_handler, mock_webu
 
 @pytest.mark.asyncio
 async def test_websocket_message_format(animation_handler, mock_webui):
-    """Test WebSocket message format for vrm_animation_v2 broadcast."""
+    """Test WebSocket message format for avatar_animation broadcast."""
     session_id = "test_session"
     mock_ws = AsyncMock()
     mock_webui.connections[session_id] = mock_ws
@@ -401,14 +401,14 @@ async def test_websocket_message_format(animation_handler, mock_webui):
     # send_json may be called multiple times (preloads + animation command)
     assert mock_ws.send_json.called, "Expected send_json to be called at least once"
 
-    # Find the vrm_animation_v2 command among all calls
+    # Find the avatar_animation command among all calls
     sent = [c[0][0] for c in mock_ws.send_json.call_args_list]
-    anim_msgs = [m for m in sent if m.get("type") == "vrm_animation_v2"]
+    anim_msgs = [m for m in sent if m.get("type") == "avatar_animation"]
     assert anim_msgs, (
-        f"Expected a vrm_animation_v2 message, got types: {[m.get('type') for m in sent]}"
+        f"Expected a avatar_animation message, got types: {[m.get('type') for m in sent]}"
     )
 
-    msg = anim_msgs[-1]  # Last vrm_animation_v2 is the final play command
+    msg = anim_msgs[-1]  # Last avatar_animation is the final play command
     assert msg["state"] == "think"
     assert isinstance(msg.get("descriptor"), str)
     assert msg["descriptor"].endswith("/thinking")
@@ -458,7 +458,7 @@ def test_vrm_expression_weights_follow_the_skin_not_a_fixed_emotion_table(
 
     # The transient override wins over what the emotions say.
     server._current_expression = {
-        "type": "vrm_expression_set",
+        "type": "avatar_expression_set",
         "targets": {"mouth_smile": 0.9},
     }
     assert server.get_vrm_expression_weights(now=1001.5)["happy"] == pytest.approx(0.9)
@@ -512,3 +512,50 @@ def test_the_playing_animation_is_offered_to_a_renderer_without_a_browser(
     assert playing["path"] == clip
     assert playing["started_at"] == pytest.approx(1234.0)
     assert playing["descriptor"] == {"fps": 30, "play_once": True}
+
+
+def test_a_skin_without_face_sections_uses_the_reference_skins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A skin that defines no ``emotions`` / ``blendshape_map`` borrows Rei's, entry by entry: a bare
+    ``happy`` would otherwise reach the model's own preset (VRoid's whole open-mouth smile)."""
+    import sys
+    import types
+
+    skins = {
+        "Rei": {
+            "emotions": {
+                "happy": {"mouth_smile": 0.25},
+                "sad": {"mouth_frown": 0.25},
+            },
+            "blendshape_map": {"mouth_smile": "happy", "mouth_frown": "sad"},
+        },
+        "Mine": {"emotions": {"happy": {"mouth_smile": 0.5}}},
+        "Bare": {"name": "Bare"},
+    }
+
+    class _Persona:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+    class _Manager:
+        _current_persona = _Persona("Mine")
+
+        def _load_persona_json(self, name: str) -> dict | None:
+            return skins.get(name)
+
+    manager = _Manager()
+    fake = types.SimpleNamespace(get_persona_manager=lambda: manager)
+    monkeypatch.setitem(sys.modules, "core.persona_manager", fake)
+    server = KaradaStateServer()
+
+    mine = server._emotion_presets()
+    assert mine["happy"] == {"mouth_smile": 0.5}  # its own wins, entry by entry
+    assert mine["sad"] == {"mouth_frown": 0.25}  # the rest is the reference's
+    assert server._persona_blendshape_map()["mouth_smile"] == "happy"
+
+    manager._current_persona = _Persona("Bare")
+    assert server._emotion_presets()["happy"] == {"mouth_smile": 0.25}
+
+    manager._current_persona = _Persona("Rei")
+    assert server._emotion_presets()["happy"] == {"mouth_smile": 0.25}

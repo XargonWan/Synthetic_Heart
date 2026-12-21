@@ -160,3 +160,40 @@ def test_real_plugin_actions_follow_runtime_enablement(monkeypatch) -> None:
         asyncio.run(core_initializer._build_actions_block())
     except Exception:
         pass
+
+
+def test_a_plugin_registered_while_the_actions_block_builds_does_not_break_it() -> None:
+    """Extensions register their interfaces at the same time, each one rebuilding the block."""
+    from core.core_initializer import PLUGIN_REGISTRY, core_initializer
+
+    original_registry = dict(PLUGIN_REGISTRY)
+
+    class Late:
+        display_name = "Late"
+        enabled = True
+
+        def get_supported_actions(self):
+            return {}
+
+    class Slow:
+        display_name = "Slow"
+        enabled = True
+
+        def get_supported_actions(self):
+            return {}
+
+        async def get_static_injection(self):
+            await asyncio.sleep(0)
+            PLUGIN_REGISTRY["late_plugin"] = Late()  # registered during the iteration
+            return {}
+
+    try:
+        PLUGIN_REGISTRY["slow_plugin"] = Slow()
+        asyncio.run(core_initializer._build_actions_block())  # must not raise
+    finally:
+        PLUGIN_REGISTRY.clear()
+        PLUGIN_REGISTRY.update(original_registry)
+        try:
+            asyncio.run(core_initializer._build_actions_block())
+        except Exception:
+            pass

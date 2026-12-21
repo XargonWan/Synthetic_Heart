@@ -332,9 +332,9 @@ class ExternalEndpointRegistry:
         log_debug(f"[ext_endpoints] Updated subsystem_map for id={endpoint_id}")
 
     async def record_vision_probes(
-        self, endpoint_id: int, outcomes: list[tuple[str, bool, int]]
+        self, endpoint_id: int, outcomes: list[tuple[str, bool, int, bool]]
     ) -> None:
-        """Store image-probe outcomes ``(model_id, ok, elapsed_ms)`` on the endpoint.
+        """Store image-probe outcomes ``(model_id, ok, elapsed_ms, blind)`` on the endpoint.
 
         The Iris model selector reads them (see ``vision_filter``). Registries are
         re-synced so the engine instance the WebUI lists from carries the new data.
@@ -349,8 +349,10 @@ class ExternalEndpointRegistry:
         if ep is None:
             return
         metadata = list(ep.models_metadata or [])
-        for model_id, ok, elapsed_ms in outcomes:
-            metadata = record_probe(metadata, model_id, ok=ok, elapsed_ms=elapsed_ms)
+        for model_id, ok, elapsed_ms, blind in outcomes:
+            metadata = record_probe(
+                metadata, model_id, ok=ok, elapsed_ms=elapsed_ms, blind=blind
+            )
         async with get_conn_ctx() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -626,6 +628,34 @@ class ExternalEndpointRegistry:
     # Registry synchronisation
     # ------------------------------------------------------------------
 
+    async def sync_protocol(self, protocol: str) -> None:
+        """A protocol became available or went away: register or drop its endpoints.
+
+        An extension can provide a protocol (see ``core.extensions.protocols``), and it may
+        start after the endpoints were registered at boot, or stop while they exist.
+        """
+        from core.external_endpoints import probe
+
+        try:
+            endpoints = await self.list_endpoints(enabled_only=True)
+        except Exception as exc:
+            log_warning(f"[ext_endpoints] Could not load endpoints from DB: {exc}")
+            return
+        available = EndpointProtocol(protocol) in probe._ADAPTER_FACTORIES  # noqa: SLF001
+        for ep in endpoints:
+            if ep.protocol.value != protocol:
+                continue
+            try:
+                if available:
+                    await self._sync_registries(ep)
+                else:
+                    self._unregister_from_all(ep.engine_name())
+            except Exception as exc:
+                log_warning(
+                    f"[ext_endpoints] Could not sync '{ep.name}' after protocol "
+                    f"{protocol!r} changed: {exc}"
+                )
+
     async def register_all_enabled(self) -> None:
         """Load all enabled endpoints and register them in SyntH subsystems.
 
@@ -674,6 +704,16 @@ class ExternalEndpointRegistry:
         try:
             adapter: BaseProtocolAdapter = get_adapter_for_endpoint(ep, api_key)
         except Exception as exc:
+            from core.extensions.protocols import CoreProtocolHost
+
+            if ep.protocol.value not in CoreProtocolHost.BUILTIN:
+                # A protocol an extension provides: the extension starts after boot and
+                # registers the endpoint itself when it is up (``sync_protocol``).
+                log_info(
+                    f"[ext_endpoints] '{ep.name}' waits for the extension that provides "
+                    f"the protocol {ep.protocol.value!r}"
+                )
+                return
             log_error(f"[ext_endpoints] Cannot build adapter for '{ep.name}': {exc}")
             return
 
@@ -873,85 +913,3 @@ def get_external_endpoint_registry() -> ExternalEndpointRegistry:
     if _registry is None:
         _registry = ExternalEndpointRegistry()
     return _registry
-
-
-# ---------------------------------------------------------------------------
-# Zen LLM Engine bootstrap / self-heal
-# ---------------------------------------------------------------------------
-
-# Base URLs a Zen endpoint may have been persisted with under its pre-rename
-# container name ("selenium-llm-engine" -> "zen-llm-engine", see
-# providers/zen_llm_engine.json). These no longer resolve on the Docker
-# network once docker-compose.yml is updated to the new hostname, silently
-# leaving the endpoint with zero probed models.
-_LEGACY_ZEN_BASE_URLS = frozenset({"http://synth-selenium-llm-engine:8000"})
-
-
-async def ensure_default_zen_endpoint() -> None:
-    """Bootstrap the bundled Zen LLM Engine endpoint, and self-heal it.
-
-    Zen ships as a companion container alongside SyntH itself (see
-    ``docker-compose.yml``), so it should always be registered without a
-    manual wizard step. Two situations are handled here, both derived from
-    ``providers/zen_llm_engine.json``:
-
-    1. The registry is completely empty -> create it from the preset.
-       A user-deleted Zen stays deleted once other endpoints exist;
-       endpoints are never added behind a configured user.
-    2. A Zen endpoint exists but its ``base_url`` still points at the old
-       "selenium-llm-engine" container hostname from before the rename ->
-       correct it in place. Only an exact match against a known legacy URL
-       is corrected; a user-customized base_url is never touched.
-    """
-    try:
-        from core.external_endpoints.preset_registry import load_presets
-
-        zen_preset = next(
-            (p for p in load_presets() if p.get("provider_id") == "zen_llm_engine"),
-            None,
-        )
-        if zen_preset is None:
-            return  # preset file removed by the user — nothing to bootstrap
-
-        registry = get_external_endpoint_registry()
-        endpoints = await registry.list_endpoints()
-
-        suggested_name = zen_preset["suggested_name"]
-        correct_base_url = zen_preset["base_url"]
-
-        existing = next(
-            (
-                ep
-                for ep in endpoints
-                if ep.name in (suggested_name, "selenium-llm-engine")
-            ),
-            None,
-        )
-
-        if existing is None:
-            # Seed only on a fresh registry — a user-deleted Zen stays deleted.
-            if not endpoints:
-                await registry.add_endpoint(
-                    name=suggested_name,
-                    base_url=correct_base_url,
-                    protocol=zen_preset["protocol"],
-                    display_label=zen_preset["suggested_label"],
-                    extra_config=zen_preset.get("extra_config"),
-                    subsystem_map=zen_preset.get("default_capabilities"),
-                )
-                log_info(
-                    f"[ext_endpoints] Bootstrapped default '{suggested_name}' endpoint"
-                )
-            return
-
-        if (
-            existing.base_url in _LEGACY_ZEN_BASE_URLS
-            and existing.base_url != correct_base_url
-        ):
-            await registry.update_endpoint(existing.id, base_url=correct_base_url)
-            log_info(
-                f"[ext_endpoints] Corrected stale Zen base_url for endpoint "
-                f"id={existing.id}: {existing.base_url!r} -> {correct_base_url!r}"
-            )
-    except Exception as exc:
-        log_warning(f"[ext_endpoints] ensure_default_zen_endpoint failed: {exc}")

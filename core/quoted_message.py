@@ -31,6 +31,13 @@ _MEDIA_ATTRIBUTES: tuple[tuple[str, str], ...] = (
 )
 
 
+#: The kinds of media a quoted message can carry, as an interface may name them (the
+#: attribute names above). An extension's ``reply_to.media`` is checked against this set.
+QUOTED_MEDIA_KINDS: frozenset[str] = frozenset(
+    attribute for attribute, _ in _MEDIA_ATTRIBUTES
+)
+
+
 def media_kind(reply: Any) -> str | None:
     """What kind of media the quoted message carries, from the wrapper's attributes."""
     for attribute, label in _MEDIA_ATTRIBUTES:

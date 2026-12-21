@@ -43,7 +43,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import plugins.radio_host.recon_radio_status  # noqa: E402,F401  (registers the radio's sessions)
+from core.soul.service import register_on_demand_session_prefixes  # noqa: E402
+
+# The radio is an extension now and registers nothing in this process: name its sessions here.
+register_on_demand_session_prefixes("radio_host:", "radio_host_")
 from core.db import get_conn_ctx  # noqa: E402
 from core.soul.service import (  # noqa: E402
     is_housekeeping_session,

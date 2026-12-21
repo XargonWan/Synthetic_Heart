@@ -59,12 +59,10 @@ except Exception as e:
 # Global restart flag
 _restart_requested = False
 _restart_event = None
-# Global flag to preserve dev components state across restarts
-_dev_components_enabled = False
 
 # Set by signal_handler, awaited by the main loop to perform an orderly shutdown.
 # Deliberately NOT handled by raising SystemExit inside the raw OS signal frame:
-# uvicorn (interface/openai_api_server/openai_api_server.py) installs its own SIGINT/SIGTERM capture
+# uvicorn (the WebUI server) installs its own SIGINT/SIGTERM capture
 # around `await server.serve()` and re-raises the signal to whatever handler was
 # previously registered once it unwinds, so a synchronous sys.exit() here fires deep
 # inside that task's stack. SystemExit is a BaseException, so it isn't caught by
@@ -82,18 +80,6 @@ def request_restart():
     _restart_requested = True
     if _restart_event:
         _restart_event.set()
-
-
-def set_dev_components_enabled(enabled: bool):
-    """Set whether dev components should be loaded (preserved across restarts)."""
-    global _dev_components_enabled
-    _dev_components_enabled = enabled
-    log_info(f"[main] Dev components {'ENABLED' if enabled else 'DISABLED'} globally")
-
-
-def are_dev_components_enabled() -> bool:
-    """Check if dev components are enabled."""
-    return _dev_components_enabled
 
 
 def cleanup_components():
@@ -148,6 +134,17 @@ async def stop_interfaces() -> None:
             log_warning(f"[main] Interface '{name}' did not stop within 10s")
         except Exception as e:
             log_warning(f"[main] Error stopping interface '{name}': {e}")
+
+    # Extension processes are stopped here too, so every shutdown and restart path
+    # that already calls this function also stops them. A no-op when disabled.
+    try:
+        from core.extensions.runtime import stop_extension_runtime
+
+        await asyncio.wait_for(stop_extension_runtime(), timeout=30)
+    except TimeoutError:
+        log_warning("[main] Extension runtime did not stop within 30s")
+    except Exception as e:
+        log_warning(f"[main] Error stopping extension runtime: {e}")
 
 
 async def stop_synth_mcp() -> None:
@@ -248,12 +245,10 @@ async def initialize_database():
         await config_registry.persist_bootstrap_configs()
         log_debug("[main] Bootstrap configurations persisted")
 
-        # Ensure the bundled Zen LLM Engine companion endpoint is registered,
-        # and self-heal its base_url if it still points at the pre-rename
-        # "selenium-llm-engine" container hostname.
-        from core.external_endpoints.registry import ensure_default_zen_endpoint
+        # Finished turns (the cards of Activity > Turns) are kept in the database.
+        from core import turn_cards
 
-        await ensure_default_zen_endpoint()
+        turn_cards.set_store(turn_cards.DbStore())
 
         # NOTE: load_all_from_db() is called later in core_initializer.initialize_all()
         # after all variable registrations are complete. Do not call it here as it would
@@ -402,11 +397,6 @@ if __name__ == "__main__":
                 log_info("[main] Initializing core components...")
                 from core.core_initializer import core_initializer
 
-                # Restore dev components state if it was enabled before restart
-                if _dev_components_enabled:
-                    log_info("[main] Restoring dev components enabled state...")
-                    core_initializer.enable_dev_components(True)
-
                 await core_initializer.initialize_all()
                 log_info("[main] Core components initialized successfully")
 
@@ -478,6 +468,16 @@ if __name__ == "__main__":
                 sys.exit(1)
 
             log_info("[main] All components auto-discovered and initialized")
+
+            # Extensions run in their own processes and are off unless
+            # EXTENSIONS_ENABLED is set. Whatever happens here must never stop the
+            # Core, so the call is isolated on its own.
+            try:
+                from core.extensions.runtime import start_extension_runtime
+
+                await start_extension_runtime()
+            except Exception as e:
+                log_warning(f"[main] Extension runtime could not start: {e}")
 
             # 🎯 Display startup summary after all components are ready (this should be the last message)
             log_info("[main] All components initialized, displaying startup summary...")

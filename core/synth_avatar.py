@@ -19,7 +19,7 @@ resend, so skip any "already applied" shortcut of its own.
 
 ``def uses_synth_avatar(self) -> bool`` (optional)
     Opt-in switch; when absent the interface is treated as opted in. Accounts
-    whose avatar is visible to real people (a Telegram user account) default to
+    whose avatar is visible to real people (a user account) default to
     off.
 
 The picture is a presentation asset, not a secret; it is served unauthenticated
@@ -122,14 +122,42 @@ def version_of(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:16]
 
 
-def load_avatar() -> Optional[tuple[bytes, str]]:
-    """Return ``(png_bytes, version)`` or ``None`` when no avatar is set."""
+def default_avatar_path() -> Path:
+    """The SyntH logo (the heart with the eye), shipped with the WebUI's static files."""
+    return (
+        Path(__file__).resolve().parent.parent
+        / "res"
+        / "synth_webui"
+        / "static"
+        / "synth_icon_512.png"
+    )
+
+
+def load_custom_avatar() -> Optional[tuple[bytes, str]]:
+    """Return ``(png_bytes, version)`` of the avatar somebody uploaded, or ``None``."""
     path = avatar_path()
     try:
         data = path.read_bytes()
     except OSError:
         return None
     return (data, version_of(data)) if data else None
+
+
+def load_avatar() -> Optional[tuple[bytes, str]]:
+    """Return ``(png_bytes, version)`` of the avatar every interface shows: the one
+    somebody uploaded, else the SyntH logo. ``None`` only if the logo file is missing."""
+    custom = load_custom_avatar()
+    if custom is not None:
+        return custom
+    try:
+        data = default_avatar_path().read_bytes()
+    except OSError:
+        return None
+    return (data, version_of(data)) if data else None
+
+
+def has_custom_avatar() -> bool:
+    return load_custom_avatar() is not None
 
 
 def current_version() -> Optional[str]:
@@ -291,13 +319,12 @@ async def _apply_one(
     try:
         if callable(opt) and not opt():
             return "skipped: not enabled for this interface"
-        # A catch-up (startup, interface switched on) only repairs an interface
-        # that is out of date; it never makes a first, unrequested change to an
-        # account. That is what an upload or "Resend avatar" is for.
-        if catch_up and not applied_version(name):
-            return "skipped: never synced (use Resend avatar)"
-        # Unchanged since the last time: nothing to send (and Discord, for one,
-        # rate-limits avatar changes hard). A resend skips this.
+        # A catch-up (start-up, an interface that connects or is switched on) brings an
+        # interface that is out of date up to date, a first avatar included: the
+        # per-interface "Use Synth Avatar" option is the consent, and the interface
+        # itself refuses when it is off.
+        # Unchanged since the last time: nothing to send (and some platforms
+        # rate-limit avatar changes hard). A resend skips this.
         if not force and applied_version(name) == (version or ""):
             return "skipped: already applied"
         call_kwargs: dict[str, Any] = {}
@@ -320,6 +347,30 @@ async def _apply_one(
         return f"failed: {type(exc).__name__}"
 
 
+#: Callables told ``(version_or_None)`` when the avatar really changed (an upload, a
+#: removal, a resend), so anything that mirrors it, extensions included, can stay in
+#: sync. Not called for a start-up or switch-on catch-up: nothing changed then.
+_change_listeners: list[Callable[[Optional[str]], None]] = []
+
+
+def add_change_listener(listener: Callable[[Optional[str]], None]) -> None:
+    if listener not in _change_listeners:
+        _change_listeners.append(listener)
+
+
+def remove_change_listener(listener: Callable[[Optional[str]], None]) -> None:
+    if listener in _change_listeners:
+        _change_listeners.remove(listener)
+
+
+def _notify_listeners(version: Optional[str]) -> None:
+    for listener in list(_change_listeners):
+        try:
+            listener(version)
+        except Exception as exc:  # a listener must never break the save
+            log_warning(f"[synth_avatar] change listener failed: {type(exc).__name__}")
+
+
 async def broadcast_avatar_changed(
     *, force: bool = False, only: Optional[str] = None, catch_up: bool = False
 ) -> dict[str, str]:
@@ -328,12 +379,15 @@ async def broadcast_avatar_changed(
     One interface failing or hanging never affects the others or the save.
     ``force`` re-sends even where the same version was already applied (the
     "Resend avatar" button); ``only`` limits the push to one interface (used when
-    an interface starts or is switched on); ``catch_up`` restricts the push to
-    interfaces that already received an avatar from here and are now out of date.
+    an interface starts or is switched on); ``catch_up`` is that kind of push: it only
+    brings interfaces whose picture is out of date up to date, and does not announce a
+    change to the listeners.
     Returns ``{interface_name: status}``.
     """
     loaded = load_avatar()
     data, version = loaded if loaded else (None, None)
+    if only is None and not catch_up:
+        _notify_listeners(version)
     targets = _avatar_interfaces()
     if only is not None:
         targets = {k: v for k, v in targets.items() if k == only}

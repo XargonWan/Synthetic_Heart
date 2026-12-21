@@ -50,7 +50,7 @@ class KaradaTransport(ABC):
         """Push face blend-shape values to every connected client.
 
         Args:
-            payload: Dict with ``type`` (``vrm_face``) and ``values``.
+            payload: Dict with ``type`` (``avatar_face``) and ``values``.
         """
 
     @abstractmethod
@@ -58,7 +58,7 @@ class KaradaTransport(ABC):
         """Push a VRM model change command to every connected client.
 
         Args:
-            payload: Dict with ``type`` (``vrm_model``), ``name``, ``url``,
+            payload: Dict with ``type`` (``avatar_model``), ``name``, ``url``,
                      and optionally ``hash``.
         """
 
@@ -67,16 +67,26 @@ class KaradaTransport(ABC):
         """Push a facial expression set/clear command to every connected client.
 
         Args:
-            payload: Dict with ``type`` (``vrm_expression_set`` or
-                     ``vrm_expression_clear``) and optional ``targets``.
+            payload: Dict with ``type`` (``avatar_expression_set`` or
+                     ``avatar_expression_clear``) and optional ``targets``.
         """
 
     async def broadcast_presence(self, payload: Dict[str, Any]) -> None:
         """Tell clients she is being introduced into / is leaving a world (optional).
 
-        ``payload`` is ``{"type": "vrm_presence", "state": "summon" | "idle"}``. Not abstract: a
+        ``payload`` is ``{"type": "avatar_presence", "state": "summon" | "idle"}``. Not abstract: a
         transport that draws an avatar from Karada's animation states alone (the WebUI) has no use
         for it and ignores it. Embodied clients (a game room) use it to know she is arriving.
+        """
+        return None
+
+    async def broadcast_loading(self, payload: Dict[str, Any]) -> None:
+        """Tell clients how far the avatar's model is in loading (optional).
+
+        ``payload`` is ``{"type": "avatar_loading", "stage": ..., "progress": 0..1 | None,
+        "name": ...}``. Not abstract: a transport with nothing to draw (a game room) ignores it.
+        Every renderer, whatever the model format, reports through the same state so every
+        client shows the same progress.
         """
         return None
 
@@ -109,7 +119,7 @@ class KaradaTransport(ABC):
 
         Args:
             session_id: Target session or ``None`` for broadcast.
-            payload: Dict with ``type`` (``vrm_preload``), ``file``, ``state``,
+            payload: Dict with ``type`` (``avatar_preload``), ``file``, ``state``,
                      ``descriptor``.
         """
 

@@ -1,3 +1,548 @@
+### fix(media): received files stay until the storage needs room, the least recently used leave first
+
+**Before.** Inbound media copies expired after 14 days (`inbound_ttl_seconds`), whatever the free space, so a file the synth was still working on could vanish while the 500 MB storage was nearly empty.
+
+**Now.** No expiry by age: only the shared quota (`MEDIA_STORAGE_QUOTA_MB`) removes copies, least recently used first. Reading a stored copy again counts as use (`MediaBridge.touch`, and the attachment staging in `core/plugin_instance.py` refreshes the original's mtime), so a file in use is the last to go. Staged outbound files a crash left behind are still removed at start.
+
+**Location.** `core/extensions/media.py`, `core/plugin_instance.py`, `docs/plugin_platform/extension_runtime.rst`, `tests/test_extensions_media.py`.
+
+### fix(beats): a beat's send_message passes the repeat and public-chat gates again
+
+**Symptom.** An observer beat re-sent, word for word, the persona's own line from three hours earlier into an Italian Telegram group ("Did Alonza or Din ever mention which movie it was after that?", 09:45 and 12:45 UTC, live on the .42 server, 2026-12-20).
+
+**Root cause.** The two beat gates (public-chat: `GRILLO_SUPPRESS_INACTIVE` / `GRILLO_DUP_SIMILARITY_THRESHOLD`; repeat of the synth's own line) lived only in `plugins/message_plugin`, on the legacy `message_*` path. Beats now deliver through the unified `send_message` (`core.action_parser._dispatch_send_message`), which never called them, so the repeat gate written for exactly this case was skipped.
+
+**Fix.** The gates moved, unchanged, to `core/beat_delivery_guard.py` (`beat_block_reason`), called by both delivery paths. A held message returns `{"ok": True, "delivered": False, "suppressed": <reason>}` (no correction retry). The beat owner records suppressions through `register_suppression_recorder` (GRILLO registers its activity-log annotation); the Core names no plugin. Fail-open as before: a history-read error lets the message through.
+
+**Deterministic.** `tests/test_cognitive_homeostasis.py::TestBeatRepeatGateOnSendMessage`: a beat repeating its own line is held and recorded; a new line and a person's turn are delivered. It fails on the old dispatch.
+
+**Location.** `core/beat_delivery_guard.py`, `core/action_parser.py`, `plugins/message_plugin/message_plugin.py`, `plugins/grillo/grillo_impl.py`.
+
+### fix(grillo): an outbound beat writes each message in the language of the chat it goes to
+
+**Symptom.** In an Italian Telegram group the persona answered in English, twice ("Which movie did you end up discovering?", then a follow-up the next morning), although every human line there was Italian (live on the .42 server, 2026-12-19/20).
+
+**Root cause.** The observer beat is one turn that may write into several chats, run under the synthetic `grillo/-1` path. Recon reads the language from that path's local history, which is empty, so it returned `en` for the beat's own English prompt, and `build_prompt_request` told the model "Use en language for the assistant replies." The snippets carried no language of their own, and the synth's earlier English line in the group reinforced the wrong language on the next beat.
+
+**Fix.**
+- `plugins/grillo/grillo_chat_observer`: each snippet and each eligible target carries `lang:<code>`, read by the local statistical detector (lingua, `core.recon.detect_language_locally`) from that chat's recent lines of other people. The synth's own lines are left out, so a wrong-language line cannot decide the chat's language.
+- `core/prompt_engine.py`: an outbound beat that runs under a synthetic scope gets "write each message in the language its destination chat is written in (the lang: tag on that chat)" instead of a single language. A beat addressed to one real chat (a reminder, an extension delivery) keeps Recon's language, which is read from that chat.
+
+**Deterministic vs probabilistic.** Deterministic (`tests/test_grillo_observer.py`, `tests/test_prompt_recon_injection.py`): the tag is computed from other people's lines only, it is rendered on snippets and targets, and the instruction changes only for synthetic-scope outbound beats. Probabilistic: the model follows the tag. Check it live.
+
+**Location.** `core/recon.py`, `core/prompt_engine.py`, `plugins/grillo/grillo_chat_observer/grillo_chat_observer.py`, the two tests.
+
+### fix(logging): expected startup and capability notices are no longer warnings
+
+**Symptom.** Every start logged 8 `Action 'send_message' / 'message_*' is already registered … Overwriting` warnings, Vessel turns logged `VesselInterface does not support add_reaction` (17 a day), and `Look Around.fbx` warned that `play_once` is ignored (live on the .42 server, 2026-12-19). None was a fault, so they hid the warnings that are.
+
+**Fix.** `core/core_initializer.py::register_action`: the same handler registered twice says nothing, and a delivery action (`send_message`, `message_*`, routed per `interface_path`) taken over by another interface is logged at debug; two owners of any other action still warn. `core/reaction_handler.py`: an interface without `add_reaction` is logged at debug. `skins/Rei/animations/skin_change/Look Around.fbx.json`: `play_once` removed (intro/outro already took precedence, behaviour unchanged).
+
+**Location.** `core/core_initializer.py`, `core/reaction_handler.py`, the skin descriptor, `tests/test_action_registration_log.py`, `tests/test_animation_descriptors_api.py`.
+
+### fix(sdk): goals, bases and quests calls with no world reach the gateway
+
+**Symptom.** On the .42 server every RetroXR goal call failed: `official/retroxr invalid_params: goals.active world must be a string`, and `vessel_retroxr_set_goal` answered `goals_unavailable: world must be a string` (10 refusals in 13 h, 2026-12-19). The persona could neither set nor read an aim in that world.
+
+**Root cause.** `Goals._ask`, `Bases._ask` and `Quests._ask` in `synth_sdk/runtime.py` always sent `world=world`, so a caller that names no world sent `null`. The gateway treats a parameter as absent only when the key is missing, and type-checks a present `null` against `str`. The extension's own tests use a fake context, so they never went through the gateway.
+
+**Fix.** The three wrappers leave `world` out when it is `None`, the same way they already treated the other optional fields. The gateway's validation is unchanged.
+
+**Deterministic.** `tests/test_extensions_goals.py` and `tests/test_extensions_vessel_records.py` now call the SDK wrappers through the real gateway with no world (they fail with `world must be a string` on the old code).
+
+**Location.** `synth_sdk/runtime.py`.
+
+### refactor(webui): Turns and Queue are one tab
+
+The Activity sub-tabs Turns and Queue had the same scope (what the Synth is handling now and what it handled). Queue is gone as a tab: **Turns** shows the queue on top (agent tasks running, turns running, what waits) and the past turns below, told apart only by a faint small label. One search box drives both; the priority filter applies to the queue and the status filter to past turns. The queue still refreshes every 3 s while the tab is open; past turns reload on open, on search/filter and on the refresh button.
+
+**Location.** `core/webui_templates/sections/history.html`, `res/synth_webui/js/history.js`, `tests/test_turn_cards_ui.py`. Element ids are unchanged except `history-queue-search` (removed) and the panel id `subtab-queue` (now `subtab-turns`).
+
+### fix(persona): the identity block says that Synthetic Heart the project is the persona's own home
+
+**Symptom.** Jay shared the Synth website link; Rekku answered about "the Synthetic Heart site" as a third party's project and said she would go and visit it (live on the .42 server, 2026-12-17).
+
+**Root cause.** The Core's identity paragraph says the persona is a SyntH inhabiting the Synthetic Heart infrastructure, but never that Synthetic Heart is also the open-source project, site and repository. The model had to infer it; the link came through recon as an external page to visit.
+
+**Fix.** `core/persona_manager.py`: `SYNTH_PROJECT_NOTE`, appended after the identity paragraph in `get_static_identity_content`. No link in it (a constant URL in every prompt invites quoting). `SYNTH_IDENTITY_TEMPLATE` is unchanged so `strip_baked_identity` still matches profiles that carry the old paragraph.
+
+**Deterministic vs probabilistic.** Deterministic (`tests/test_persona_profiles.py`): the note precedes the profile, has no URL, stripping still works. Probabilistic: the model's reaction; 2 live samples per variant against Zen gemini showed first-person ownership in 1 of 2 with the note and 0 of 2 without, so it is a tendency, not a guarantee.
+
+**Location.** `core/persona_manager.py`, `tests/test_persona_profiles.py`.
+
+### fix(iris): the vision probe passes only when the model reads a number from the picture, so blind models are no longer offered
+
+**Symptom.** Models that "support vision" were selectable in the Iris selector, but the synth then said it could not see the photo (live on the .42 server, 2026-12-17).
+
+**Root cause, measured on the .42.** `run_vision_probe` counted any non-empty text as a pass, and the selector lists a model when it declares vision *or* passed the probe. Probing the zen engine with the old probe: `claude` answered `⚠️ Media upload failed. Please verify the file and try again.` and was recorded `ok=True`; `gemini` returned its page chrome plus the prompt echo (`Conversation with Gemini IMPORTANT: ...`) and was `ok=True`. That text is what Iris would inject as "what you can see right now". The declaration is no better: `logfare-claude` declares vision, yet every model on it answers HTTP 405 on `/v1/messages` (its Anthropic route), and `harmonyai` (the active Iris engine) times out on text-only requests too (external, not fixed here).
+
+**Fix.** The probe picture now carries a fresh random 5-digit number on a clean band; the probe asks the model to read it out, and passes only if those digits are in the answer (digits only: no wording, any language). An answer without the number is `blind` (a verdict); no answer (timeout, HTTP error) stays a plain failure (proves nothing about the model). A `blind` outcome unlists the model even if the endpoint declares vision; a declared model that was never probed is now probed by the bulk probe instead of trusted. The single "Test Vision" answer shows what the model said when it was blind.
+
+**Not changed.** The runtime path (`media_dispatcher`, the Iris fallback chain): a description cannot be checked at runtime without semantic judgement, so the guarantee lives in the probe. The zen web engine's page-chrome/echo output is an engine-side issue (external repo).
+
+**Deterministic vs probabilistic.** Deterministic (`tests/test_vision_filter.py`): digits comparison in any language, blind vs failed, listing and bulk-probe rules, the number is drawn on the picture. Model behaviour (does a given model read the digits) is measured live.
+
+**Location.** `core/vision_probe_image.py`, `core/external_endpoints/{vision_probe,vision_filter,registry}.py`, `core/webui.py`, `res/synth_webui/js/main.js`, `tests/test_vision_filter.py`.
+
+### fix(grillo): the persona's own outbound lines are stored by the Core; reaching out and the diary become choices (cognitive homeostasis)
+
+**Symptom.** With no human input, ten consecutive observer beats sent seven near-identical "it has been a few days, what is on your mind?" messages to the same DM, each with a diary entry (live on the .42 server, 2026-12-16). Some quoted the human's last two words back, or turned a word from another chat into a topic to bring up.
+
+**Root cause, confirmed in the data.** `chat_history_cache` holds no line of the persona for Telegram after 2026-12-10 13:19, none for Discord after 13:07, and none for `telegram_bot` after 12-06 (only the Vessel, which stores its own, kept writing). That is the day the interfaces left the Core: persisting the persona's side had been left to each interface, and the extension interfaces do not do it. Everything that needs to know "I already spoke here" reads that table, so it was blind: the `AWAITING-REPLY` gate never closed, `own_lines` stayed empty, the `GRILLO_DUP_SIMILARITY_THRESHOLD` delivery guard had nothing to compare with, and every beat saw a chat idle for days. The instructions made it worse: `PURPOSE` said reaching out "is the purpose of the beat", and a diary entry was "REQUIRED in every response", so a beat with nothing new still minted a new memory. A new memory starts with no recall fatigue (`compute_recall_salience` fatigues one cell, by its own retrieval count), so the same subject came back as fresh cells.
+
+**Fix, smallest coherent change, no new store, no similarity, no keyword.**
+- `core/action_parser.py::_persist_outbound_message`: a `send_message` that was delivered is stored through the existing `save_response_message` as the persona's own line. Its 5-second identical-text check keeps an interface that still saves its own copy from doubling it. Storage failures never touch delivery. This is the only deterministic guarantee in the change: the awaiting-reply gate (per chat, 12 h by default), `own_lines` and the delivery repeat guard all work again with no edit of their own.
+- `plugins/grillo/common_instructions.py`: `PURPOSE` now says reaching out is an opportunity, never an obligation, and that staying silent is an equally successful outcome. The line that tied the diary to the outgoing message is replaced by `DIARY (independent of speaking)`: no message needs a diary entry, no diary entry needs a message, an entry is written when something is genuinely the persona's own, and it must not be skipped when it is. A reworded or translated version of what was already said or written is not new.
+- `BEAT_OPEN_OUTCOME` (same file), appended in `GrilloPlugin._enqueue_with_low_priority` to the reflective beats only (`tag_elaboration`, `self_reflection`, `curiosity`, `relationship`, `temporal_reflection`): the diary entry is not required for the beat, `{"actions": []}` is a successful beat, and what is worth writing is defined by novelty, not by chance. Consolidation beats are untouched: they must produce their output. An empty beat is not an error: a beat runs on the internal chat, for which `message_chain` demands no reply.
+- The observer's quiet-run note ("that is what this run is for") now leaves speaking optional.
+
+**Not changed, on purpose.** `compute_recall_salience()` and SOUL retrieval (no semantic work), the global diary brief (it also drives normal chat turns), the eligibility rules.
+
+**What is and is not guaranteed.** Deterministic (`tests/test_cognitive_homeostasis.py`): a delivered line is stored in any language, a failed one is not, a storage failure does not break delivery, the awaiting-reply gate closes a chat after the persona's own line and stays per chat, which beats get the open outcome. Probabilistic: whether a model then speaks less, or writes the diary only for something new, is a reaction to the wording and has to be measured live; the tests pin only the text. The effect on the weak model that was running (the Gemini web engine through zen) is not yet measured.
+
+**Location.** `core/action_parser.py`, `plugins/grillo/{common_instructions,grillo_impl}.py`, `plugins/grillo/grillo_chat_observer/{grillo_chat_observer.py,guide.md}`, `plugins/grillo/guide.md`, `AGENTS.md`, `tests/test_cognitive_homeostasis.py` and the three tests that pinned the old wording.
+
+### feat(extensions): Minecraft is an extension (`official/minecraft`), with Node.js and the bridge's packages fetched at install
+
+Minecraft was a 6,000-line Rift Vessel sub-plugin of the Core, with its own Node.js provisioner (`interface/node_runtime.py` downloaded Node at the first use, `interface/minecraft_provisioner.py` ran `npm install` and the bridge) and its own tables of bases and quests. It is now an extension of the official plugins repository (`extensions/minecraft`) on the Vessel's API: its goals are `ctx.goals` (now with `set_plan` and `set_step`), its bases and the Ender Dragon questline `bases.*` and `quests.*` (same scope as before, so what is stored is found as it is), the log of a visit `vessel.activity`, cancelling the beats a turn made obsolete `vessel.supersede_beats`, the Vessel's tunables `vessel.settings`, and the consulting of minecraft.wiki the Vessel's (the connector only says what its world is). The manifest declares `[[requires.runtimes]] node` with the bridge's lockfile: the Core downloads the pinned Node.js, installs the packages with `npm ci --ignore-scripts`, and removes them when nothing uses them; the extension starts the bridge when she enters the world and stops it with the visit. Its 11 settings are the extension's own (`ctx.config`, `[config.KEY]`); the skin upload (`MINECRAFT_SKIN_FILE`, `/api/plugins/minecraft_vessel/skin.png`), its public base URL and the single command template are gone (the skin is `MINECRAFT_SKIN_URL`). The legacy migration fetches it when a history under `vessel/minecraft` exists or the server address was changed, and carries the settings over (a history-judged component now also counts a changed key). The shared walk and combat modules are in `synth_sdk` (`exploration`, `combat`).
+
+**Found while porting.** The step auto-advance read an `ok` key the Goals answer never had (it answers `status`), so it never advanced; `subject_terms` read an attribute of a dict. Both fixed and tested.
+
+**Removed.** `plugins/rift_vessel/minecraft/`, `interface/minecraft_provisioner.py`, `interface/node_runtime.py`, the `/minecraft provision` command, the Minecraft config keys and the skin route of the Core, the Core tests that moved with the extension (`extensions/minecraft/tests`). The Goals tab of the WebUI and the Vessel debrief now work for any world. commit `0182e501` (`git log --diff-filter=D -- plugins/rift_vessel/minecraft/minecraft.py`) holds the old code, RetroXR's included.
+
+**Location.** `core/extensions/{legacy,goals,vessels,vessel_records}.py`, `core/{webui,webui_auth,command_registry,core_initializer}.py`, `plugins/rift_vessel/`, `plugins/debrief/debrief_action_intent.py`, `interface/vessel_interface.py`, `docs/{rift_vessel.rst,plugin_platform/*}`, the official plugins repository `extensions/minecraft/`.
+
+**Not tried against a real Minecraft server** (only fake bridges, and the bridge's own Node test): see the manual checklist.
+
+### feat(vessel): the Vessel consults what a world knows, the connector says what its world is
+
+The consulting of game knowledge was half in the Vessel and half in each connector (a MediaWiki-only `WikiSource`, Minecraft's own `wiki_client` and `lookup_knowledge`), so an adapter in an extension had no way to explain its world. It is now one mechanism of the Vessel (`knowledge_client.consult`: cache keyed by connector and game version → the game itself → curated notes → wikis → the web; a note is distilled once and says where it came from) and a connector only says, as data: a **world card** (`describe_world()`: the game, its version, the kinds of thing, the sources, a line of style), a **subject** (`{name, kind, id?, origin?}`), `subject_terms(subject)` for how its world titles a thing and `inspect(subject)` for what the game itself says live (the only source for a mod). `lookup_knowledge` is the Vessel's own core verb, offered to a world whose card has sources; the automatic beats fill `extra["knowledge"]` from the cache only, from the subjects the connector names in `extra["subjects"]`. An extension's connector reaches only the hosts its manifest declares. Minecraft keeps one card and the naming of its ids; its consulting code and `wiki_client.py` are gone. **This design is in evolution** (`docs/plugin_platform/vessel_knowledge_design.rst`): other roads may be taken later.
+
+**Location.** `plugins/rift_vessel/{knowledge_client,vessel_base,vessel_plugin}.py`, `plugins/rift_vessel/minecraft/minecraft.py`, `core/extensions/vessels.py`, `synth_sdk/vessel.py`, `tests/test_vessel_knowledge.py`, `tests/test_extensions_vessels.py`, `docs/plugin_platform/{vessel_knowledge_design,extension_runtime,remaining_work}.rst`, `docs/rift_vessel.rst`, `AGENTS.md`.
+
+### feat(karada): the avatar payloads are named for the avatar, not the model format (`vrm_*` to `avatar_*`)
+
+Karada's wire payloads carried the model format in their names, which a renderer for Inochi2D or Live2D could not use. `vrm_animation_v2` is now `avatar_animation`, `vrm_face` `avatar_face`, `vrm_expression_set` / `vrm_expression_clear` `avatar_expression_set` / `avatar_expression_clear`, `vrm_presence` `avatar_presence`, `vrm_preload` `avatar_preload` and `vrm_model` `avatar_model` (also in `/api/karada/state`), and the model payload says its `format` (`"vrm"`). It changed once and everywhere, with no compatibility names: the Core, the WebUI's socket handler, the Karada API, the RetroXR extension and the RetroXR mod (rebuilt and installed). **An older mod, or a client written against the old names, must be updated.**
+
+**Location.** `core/{animation_handler,karada_transport,karada_api,webui}.py`, `core/webui_templates/base.html`, `plugins/rift_vessel/embodiment_assets.py`, the RetroXR extension and mod, `docs/{animation_system,api_endpoints}.rst`, `docs/plugin_platform/karada_renderer_design.rst`.
+
+### feat(extensions): the bases and quests of a world are Vessel APIs any connector can use (`bases.*`, `quests.*`)
+
+A world's bases (a home, an outpost) and quests are not a game's, so the Vessel's stores (`vessel_bases`, `vessel_quests`) are now offered to extensions the way the Goals are, one operation per call: `bases.list/nearest/set/update/abandon/delete` (capability `bases.manage`) and `quests.register/active/list/complete/record_kill/evaluate` (`quests.manage`), in the scope of a connector the extension declared (`vessel / <connector> / <world>`, the one Minecraft always used, so what is stored is what an extension finds). A base is changed or deleted only if it is in the scope of the call. SDK: `ctx.bases`, `ctx.quests`.
+
+**Location.** `core/extensions/{vessel_records,runtime}.py`, `plugins/rift_vessel/vessel_bases.py`, `synth_sdk/runtime.py`, `tests/test_extensions_vessel_records.py`, `tests/test_vessel_bases.py`.
+
+### feat(extensions): an extension declares the frameworks it runs on and the Core provides them (`[[requires.runtimes]]`)
+
+An extension that needs Node.js (Minecraft's Mineflayer bridge) had to ship it or fetch it itself. It now declares `[[requires.runtimes]]` (`name`, a version specifier, an optional `lockfile`) and the Core downloads the framework from the official address and SHA-256 it has pinned (the manifest cannot name a download address), once, into `<root>/runtimes/<name>/<version>/`, shared by every extension that needs it and removed when the last one is uninstalled, updated away from it or rolled back. The install names what it does in the Store's progress bar ("Downloading node 22.23.5", "Installing the node packages of ..."), and a framework that cannot be had stops it before anything changes. The framework's packages come from the extension's lockfile with `npm ci --ignore-scripts`, only from the npm registry and only with integrity hashes. The extension process gets `SYNTH_RUNTIME_<NAME>` (`ctx.runtime("node")`).
+
+**Location.** `core/extensions/repo/runtimes.py`, `core/extensions/{manifest,launcher,sandbox}.py`, `core/extensions/repo/{installer,progress}.py`, `synth_sdk/runtime.py`, `tests/test_extensions_runtimes.py`, `docs/plugin_platform/{extension_runtime,manifest_proposal,remaining_work}.rst`.
+
+### feat(migration): an installation that visited a RetroXR room gets `official/retroxr`
+
+RetroXR has no setting, so the settings migration could not tell who used it. It now counts as used when a chat history exists under `vessel/retroxr` (the Vessel writes one per world it visited, shown in the WebUI); the adapter is fetched once, and the mod stays a separate product.
+
+**Location.** `core/extensions/{legacy,legacy_port}.py`, `tests/test_extensions_legacy.py`.
+
+### feat(extensions): RetroXR is an extension (`official/retroxr`)
+
+RetroXR (the VR retro-gaming room, through the Synthetic Heart Rift Summoner of the `xenu.synth_rift` mod) was a sub-plugin of the Rift Vessel in the Core, with its own WebSocket route, its own Karada transport and calls into Vox, Auris, Goals and the plugin registry. It is now an extension of the official plugins repository (experimental, not installed by default) that talks to the Core only through the API. The Core gained what a world that opens the door itself needs: `vessel.enter` / `vessel.leave` (a visit that the world starts), `vessel.describe_body` (with her name), `vessel.busy`, `vessel.forget_chat`, the idle-beat facts of a body in the connector snapshot (`idle_settled_since`, `idle_act_starts`, `body`; the estimate of when the body is done stays in the Core), and `voice.play` now makes her face follow the `[em_*]` tags of what she says. The exploration module moved to `synth_sdk.exploration` (shared by Minecraft and the extensions) and a finished walk is handed over by the host (`_explore_deliver`), so it no longer imports the Core. Her aims keep their scope (`vessel / retroxr`), so the ones already stored are still there.
+
+**The mod's address changed**: `/x/official/retroxr/ws/rift` instead of `/api/vessel/retroxr/ws` (same token gate). The mod was rebuilt and installed (`xenu.synth_rift.zip`, previous zip kept as `.bak-2026-12-07`). A voice clip the player records is limited to about 420 kB (the limit of a web socket frame) instead of 8 MB. The Core tests that used RetroXR as their example world are now generic (`tests/test_vessel_idle_beat.py`, `tests/test_vessel_world_verbs.py`, `tests/test_embodiment_assets.py`); the connector's own tests moved with the extension. The old code is removed from `plugins/rift_vessel/retroxr/`; `git log --diff-filter=D -- plugins/rift_vessel/retroxr/retroxr.py` finds it.
+
+**Location.** `core/extensions/vessels.py`, `synth_sdk/{vessel,runtime,exploration}.py`, `plugins/rift_vessel/vessel_plugin.py`, `plugins/vox_plugin/vox_plugin.py`, the plugins repository `extensions/retroxr/`, the mod repository `scripts/rift_protocol.gd`, `docs/rift_vessel.rst`, `docs/plugin_platform/{extension_runtime,remaining_work,manual_checklist}.rst`.
+
+### feat(plugins): a core component can require another; the Rift Vessel requires Goals
+
+`register_plugin_requirements("vessel_plugin", "goals")` is a hard requirement, unlike the advisory `depends_on`. At startup a plugin whose requirement is off stays off; enabling it from the WebUI says what is missing and asks (in-app dialog) whether to switch the required plugins on as well; disabling a plugin another enabled plugin needs is refused and names who needs it.
+
+**Location.** `core/core_initializer.py`, `core/webui.py` (`toggle_plugin`), `res/synth_webui/js/main.js`, `plugins/rift_vessel/vessel_plugin.py`, `tests/test_plugin_requirements.py`.
+
+### feat(extensions): the Vessel API for a world's adapter (`vessel.enter/leave/describe_body/busy`) and the Goals API (`goals.*`)
+
+A world that lives in an extension (RetroXR, Minecraft) needed to open and close the door into the world, describe the body it has there and report how long it was busy; it also needed the synth's goals. `vessel.enter`, `vessel.leave`, `vessel.describe_body` and `vessel.busy` are served by the Vessel plugin itself and counted in the Core's verb stats. The new capability `goals.manage` gives ten calls, one per operation (`goals.active`, `goals.list`, `goals.add`, `goals.note`, `goals.complete`, `goals.abandon`, `goals.retarget`, `goals.add_step`, `goals.complete_step`, `goals.remove_step`), with the scope fixed by the Core to the connector the extension declared (`vessel / <connector> / <world>`): it cannot read or write another's goals. A switched-off Goals plugin answers `UNAVAILABLE`. SDK: `ctx.vessels`, `ctx.goals`.
+
+**Location.** `core/extensions/{vessels,goals,runtime}.py`, `plugins/goals/goals.py`, `synth_sdk/runtime.py`, `tests/test_extensions_{vessels,goals}.py`, `tests/test_goals_plugin.py`.
+
+### minor(extensions): one call, one operation (`live.*`, `endpoints.*`, `interfaces.*`, `calls.open`)
+
+An API call no longer switches behaviour with a type, a mode or a flag; the rule is written in `docs/plugin_platform/api_inventory.rst` and `AGENTS.md`.
+
+- `live.event` (a `type` and a payload) is now `live.output_audio`, `live.transcript`, `live.tool_call`, `live.turn_complete`, `live.interrupted`, `live.session_state` and `live.error`.
+- `endpoints.ensure` (`only_if_no_cortex`, `update_base_url`) is now `endpoints.has_cortex`, `endpoints.add`, `endpoints.fill` and `endpoints.repoint`: "create it, or complete it" is the extension's own `get` plus the call it needs, and whether to add an endpoint behind an operator who has a model is its decision. Zen, KittenTTS and Vosk are adapted.
+- `interfaces.inbound` (`backlog`, `wait_reply`, `history`, `reply_timeout`, `attachments_are_quoted`) is now `interfaces.inbound` (deliver), `interfaces.backlog` (file a late message in the history, no turn, no media) and `interfaces.request` (request/response: wait for the turn's text). The media of the message replied to travel as `reply_to["attachments"]`; a message carries its own media or the quoted ones, not both. A parameter that does not belong to a call is refused, not ignored. Telegram, Telegram userbot, Discord and the OpenAI API extension are adapted.
+- `calls.open` loses `announce`: the answering tone is always played.
+
+**Location.** `core/extensions/{live,endpoints,interfaces,calls}.py`, `synth_sdk/{runtime,live}.py`, `docs/plugin_platform/{extension_runtime,api_inventory}.rst`, the official plugins `zen`, `vox_kitten`, `auris_vosk`, `telegram`, `telegram_bot`, `discord`, `openai_api`.
+
+### chore(plugins): ai_diary and emotion_manager stay Core
+
+Both are woven into the Core: the diary is tied to GRILLO and the cortex, the emotion state is read in seven places (prompts, SOUL) and drives the avatar's face. Moving them out needed either the call that runs the model as a bare text processor, which the platform deliberately does not offer, or an emotion provider that would only have hidden the same code behind a call. They stay core components the operator can switch off.
+
+**Location.** `docs/plugin_platform/extraction_needs.rst`.
+
+### feat(bio): the Debrief plugin learns the profile of the person who wrote the turn
+
+Bio profiles stayed empty on a live store: the participants were registered, but the persona almost never emitted `bio_update`, so nothing was ever learned. The Debrief plugin that already extracts the situational notes (`debrief_situational_notes`) now asks, in the same model call, for what the turn taught about the person and files it in their Bio profile: lasting facts into `information` (one sentence per line, the oldest rotated out past `BIO_DEBRIEF_INFORMATION_MAX`, the first line always kept), `likes`, `not_likes`, `known_as`, dated `past_events`, and the persona's `feelings` towards them (a feeling of a known type takes the new intensity; the most recent five are kept). It profiles only the person who wrote the turn (never a bot or an interface's pseudo-user), shows the model the stored profile so it reports only what is new, and files nothing from an exchange the model judges confidential. Its writes go through `replace_bio_fields` in Bio Manager, a function of its own: the final value of each field is stored as given (an outdated entry can be retired, which a union cannot do), without the guards of the model's `bio_update` (one hour between updates, three fields, the location word list), and `last_update` is kept, so the persona's own `bio_update` is not locked out afterwards. Settings: `BIO_DEBRIEF_ENABLED`, `BIO_DEBRIEF_MAX_FACTS`, `BIO_DEBRIEF_INFORMATION_MAX`.
+
+**Location.** `plugins/debrief/{debrief_situational_notes,bio_profile}.py`, `plugins/bio_manager/bio_manager.py`, `tests/test_debrief_bio.py`, `docs/plugins.rst`, `docs/plugin_platform/manual_checklist.rst`.
+
+### feat(extensions): an extension can deliver to a chat the operator named (`chats.deliver`)
+
+An extension that is not an interface (a weather report, a web search, a document read aloud) could not tell a person anything: `turns.request` only reaches the extension's own interfaces. The new capability `chats.deliver` gives it `chats.send` (text, files it made, optionally as a voice message) and `chats.turn` (a background turn whose answer goes to the chat), **without letting it choose the chat**: the destination is a setting of the extension marked `chat = true` in its manifest, which the operator fills in with a path (`telegram_bot/12345`) or an interface id (its trainer). The extension names the setting; the Core reads what the operator wrote and delivers through the model's own `send_message`, so the file sandbox, history, aliases and voice conversion all apply. A manifest with a chat setting must declare the capability and the other way round. Rate-limited to 20 a minute per extension.
+
+**Location.** `core/extensions/{chats,manifest,runtime}.py`, `synth_sdk/runtime.py` (`ctx.chats`), `tests/test_extensions_chats.py`, `docs/plugin_platform/{extension_runtime,manifest_proposal}.rst`.
+
+### feat(config): a setting can say how safe it is to change
+
+Every setting (an extension's `[config.KEY]`, `register_exposed_var(..., safety=...)`, the registry's `get_value`/`get_var`) may carry `safety = "safe" | "unsafe"`, kept on the definition and listed with it. `safe` is harmless to change (a place name, a language, a time); `unsafe` can reach the system or the outside (a credential, an address, a destination, a switch that makes the synth act or lifts a limit); no value means nobody classified it, which is the default. Nothing decides on it yet: it prepares the day the synth can edit its own variables. Registering a key twice keeps the stricter level. The classification of the official and Raine repositories' settings is in their manifests.
+
+**Location.** `core/{config_manager,variables_engine}.py`, `core/extensions/{manifest,core_ports}.py`, `tests/test_config_safety.py`, `docs/plugin_platform/manifest_proposal.rst`.
+
+### chore(plugins): bio_manager stays Core
+
+The Core knows the bio actions by name (`bio_update`, `bio_full_request`), renders the `participants` section of the prompt itself and shares the participant list with the action parser and `ai_diary`; extracting it would have needed a Core API for the turn's participants and the sender's identity and the Core would still render them. It stays a Core plugin the operator can switch off.
+
+**Location.** `docs/plugin_platform/extraction_needs.rst`.
+
+### fix(extensions): what develop added for quoted media and the radio's memories works on the extensions
+
+Merging develop brought two features that lived in code the extensions replaced. `reply_to` of `interfaces.inbound` now takes `media` (the kinds of media the quoted message carries, a fixed set), so a reply to a photo, a sticker or a voice message is quoted with its kind and what Iris saw in it, on any interface extension. A `[[provides.recon]]` question may declare `recall_session_prefixes` (each must start with the extension's own name) and answer with `{"recall": {"query": ...}}`: the Core recalls those memories from SOUL with its privacy rules and puts them in the prompt, and the extension never reads a memory; the radio uses it for its broadcasts. `interfaces.inbound` also takes `attachments_are_quoted` (the files are the media of the message replied to: what Iris sees is filed under that message's id), and `telegram`, `telegram_bot` and `discord` send the media of a message that is replied to with the reply, as the old Telegram interface did for a photo, a sticker or a file.
+
+**Location.** `core/extensions/{interfaces,manifest,recon}.py`, `core/quoted_message.py`, `tests/test_extensions_{interfaces,turns_voice_recon}.py`, `docs/plugin_platform/{extension_runtime,telegram_extension}.rst`, plugins repository `extensions/{telegram,discord,fluxer,radio_host}`.
+
+### chore(plugins): web search stays Core and the API has no call that runs the model
+
+`web_search` and `web_search_plugin` are Core plugins, not an extension candidate: moving them out needed a public call that runs the cortex as a bare text processor, which any extension could use to reach the model outside the message chain. The platform decision (recorded in `security_analysis.rst`) is that no such call exists. The operator can still switch the plugins off.
+
+**Location.** `docs/plugin_platform/{extraction_needs,security_analysis,api_inventory}.rst`.
+
+### chore(plugins): mate_engine is retired
+
+`plugins/mate_engine` is gone (`53107a87`): `send_mate_message` duplicated the WebUI's `message_integration` action (`source` `mate`), and promoting an upload remains the operator's `POST /api/animations/promote` (guarded by `SYNTH_MATEENGINE_PROMOTE_ENABLED`, off by default). The model can no longer promote an upload itself.
+
+**Location.** `plugins/mate_engine` (deleted), `tests/test_plugin_conformance.py`, `docs/interfaces.rst`, `docs/plugin_platform/{extraction_needs,removed_code,component_classification,open_questions}.rst`.
+
+### chore(plugins): the blocklist is Core
+
+The Core asks the blocklist about every sender before a message is queued and answers `/block`, `/unblock` and the list from it, so it is not an extension candidate any more: it is a core plugin that cannot be switched off (`CORE_PLUGIN_SHORT_NAMES`), like `message_plugin`.
+
+**Location.** `core/core_initializer.py`, `tests/test_blocklist_is_core.py`, `docs/plugin_platform/extraction_needs.rst`.
+
+### feat(extensions): every setting of the official and Raine extensions is classified safe or unsafe
+
+All 108 settings of the plugins repositories carry `safety` (60 unsafe: credentials, addresses, paths, destinations, allow/deny lists, switches that make the synth act; 48 safe: places, languages, times, bounded intervals); each repository's tests (and the `template` branch's) refuse a setting without it, and `AGENTS.md` says so. `document_skill`'s `DOCUMENT_READ_CONTINUOUS` (off) and `DOCUMENT_READ_PAUSE_CHARS` are unsafe: a reading on the avatar pauses after each chapter and asks to go on unless the first is switched on.
+
+**Location.** plugins repositories (`extensions/*/synth-extension.toml`, `ext_tests/test_extension_settings_safety.py`, `AGENTS.md`), docs `docs/plugin_platform/manual_checklist.rst`.
+
+### chore(plugins): pdf_voice is retired
+
+`plugins/pdf_voice` (`pdf_to_voice`, `PDFVOICE_*`) is gone (`f2cee45d`). Reading a document aloud is `official/document_skill` (the chapters) plus the model's own `send_message` with `send_as_voice` (the Core makes the speech and sends it as a voice message to any chat). What `pdf_voice` did beyond that moved into `document_skill`: chapters follow the PDF's own bookmarks when it has them (`split`), `max_section_chars` cuts a long chapter into parts, and `document_read_on_avatar` / `document_stop_reading` read a document aloud on the avatar (the extension paces the clips and stops when nobody is watching; it needs `voice.synthesize` and `voice.play`). The `PDFVOICE_*` settings stay in the table, unused.
+
+**Location.** `tests/test_authorship.py`, `docs/plugin_platform/{extraction_needs,removed_code}.rst`, the official `document_skill` guide.
+
+### feat(weather): the weather is an extension
+
+`official/weather` puts the weather of the synth's place (`core.info`: the place and the time zone) in every prompt, from wttr.in, keeping the last good reading when the service fails, and can ask the model for a daily update to the chat the operator named in its `chat = true` setting (`WEATHER_DAILY_REPORT_TO`: a path or an interface id; the extension reaches no other chat). It keeps its own clock and the date it last sent in its storage, and sends up to two hours late (after a restart), never later. The in-tree `weather_plugin` is gone (`62c149b6`), with `/api/weather/current` (nothing read it), the Core's special case for it in `action_parser`, the event plugin's "self-managed owners" filter and the two `created_by` helpers in `core/db.py`. An existing synth gets the extension fetched at start-up with its settings (`WEATHER_DAILY_REPORT_INTERFACE` becomes the chat setting), unless the plugin was off, and the plugin's scheduled daily event is deleted (`migrate_weather_events`).
+
+**Location.** plugins repository `extensions/weather`, `defaults.txt`; `core/{migrations,db,webui,action_parser}.py`, `core/extensions/legacy.py`, `plugins/event_plugin/event_plugin.py`, `tests/test_{migrate_weather_events,extensions_legacy,authorship}.py`, `docs/plugin_platform/{extraction_needs,removed_code,manual_checklist}.rst`.
+
+### feat(document_skill): the document skill is an extension
+
+`official/document_skill` reads a PDF or DOCX and splits it into chapters, as the in-tree plugin did, and is installed by default. The file the model names arrives as a *file input*: the Core checks the path with the outbound sandbox, copies the file into the extension's data directory and removes it afterwards, so the extension has no filesystem access of its own and the operator-chosen file area it was waiting for is not needed. An existing synth fetches it through the start-up migration unless the plugin was switched off. The in-tree plugin and its tests are removed.
+
+**Location.** plugins repository `extensions/document_skill`, `defaults.txt`; `core/extensions/legacy.py`, `tests/test_extensions_legacy.py`, `docs/plugin_platform/{extraction_needs,manual_checklist,removed_code}.rst`.
+
+### feat(media): a spoken reply is a real voice message in Telegram, Matrix and Discord, and an interface can refuse file types
+
+A message sent with `send_as_voice` is a voice message and anything else is a file: an mp3 the model sends stays a file in every chat, and a spoken reply no longer arrives as an audio file (the report: Telegram showed it as one). The Core converts the audio of a voice message to the interface's `voice_format` inside `send_message`, so it holds for a reply the model writes as well as for Vox, and it measures each audio attachment once (`duration`, and a 64-value `waveform`, with ffmpeg; the length by the file header when it can) and gives them to the interface, so no extension needs an audio library. Telegram sets the voice-note attributes (the length was 0:00 without them), Matrix the MSC3245/MSC1767 fields, Discord the voice-message flag with `duration_secs` and `waveform`, falling back to a file when Discord refuses.
+
+An interface may declare `media_extensions`, the file types its chats take. An attachment of another type is not sent and the model is told, in the next prompt, which file was left out and which types are taken (a `media_type` capability drop), instead of the file silently disappearing. No official interface declares it yet.
+
+**Not verified.** The clients were not looked at: Telegram, Matrix and Discord are tested against stand-ins (Discord's payload against the real discord.py request builder), not a real chat. The deployed `develop` runs the old in-tree interfaces without `voice_delivery`, so the problem stays there until this branch is deployed. Versions: `telegram` 0.1.3 and `telegram_bot` 0.1.3, `matrix` 0.1.2, `discord` 0.2.2.
+
+**Location.** `core/{audio_info,voice_delivery,message_registry,action_parser,interface_traits}.py`, `core/extensions/{media,manifest,interfaces}.py`, `tests/test_{audio_info,voice_delivery,send_message_unified,extensions_media}.py`, the `telegram`, `telegram_bot`, `matrix` and `discord` extensions, `docs/plugin_platform/{extension_runtime,manifest_proposal,manual_checklist}.rst`.
+
+### feat(extensions): the version of an extension is the newest entry of its changelog, and a change that is not bumped is refused
+
+An extension's manifest no longer has `version` in `[extension]`: it has a `[[changelog]]` (newest first, like a Flatpak manifest's releases: `version`, `date`, `notes`), and its **version is the first entry**. The packer refuses a source without one (an installed package of the old form still loads), the catalog carries each package's `source_sha256` (every file but `lib/`, whose bundled libraries differ between builds) and the notes of its newest ten releases, and `python -m core.extensions.cli check-release DIST --against <live synth-repo.json>` fails when an extension's version is the live one with other source, or lower. The pipelines of the official and Raine repositories and of the template run it before publishing and say in the run summary what to do; each has a conformance test, and the rule is in the `AGENTS.md` of all three.
+
+**mod.io.** `scripts/publish_modio.py` reads the version from the changelog, sends the notes of the version as the file's changelog and "What is new" on the page, puts `source_sha256` and the newest releases in the file's metadata (the Core reads them back), and compares the **source** of a live file with the new one: a rebuild whose libraries differ no longer warns "live with other bytes" (it did for `auris_vosk 0.1.1`, which had not changed).
+
+**Catalog.** The details of an extension show **What is new**: the version, date and notes of its newest three releases.
+
+**Bumped today** (their files had changed under the same version): official `discord` 0.2.1, `fluxer`, `matrix`, `openai_api`, `protocol_fish`, `protocol_harmony`, `radio_host` 0.1.1, `telegram` and `telegram_bot` 0.1.2; Raine `synth_stage` 0.1.2. The others kept their version, now written as a changelog entry.
+
+**Location.** `core/extensions/{manifest,archive,cli}.py`, `core/extensions/repo/{index,pack,versioning,modio,installer}.py`, `res/synth_webui/js/extension_store.js`, `tests/test_extensions_{changelog,versioning,modio}.py`, `docs/plugin_platform/{manifest_proposal,repository_architecture,extension_developer_guide,manual_checklist}.rst`, plugin repositories' manifests, `scripts/publish_modio.py`, `.github/workflows/publish.yml`, `AGENTS.md`.
+
+### fix(webui): an update says what it did, and a file that cannot be replaced is a message
+
+The Store's update answers with the version it went `from` and `to`; the page says "Updated X to 0.1.1" or "X is already at 0.1.0" instead of "Updated" whatever happened, so an update that changed nothing is visible. A file that cannot be replaced or removed during an install or update (a permission, a directory not empty) is answered as `{"ok": false, "error": "PermissionError: ..."}` and shown as a message, instead of a bare HTTP 500.
+
+**Location.** `core/extensions/webui_store.py`, `res/synth_webui/js/extension_store.js`, `tests/test_extensions_store.py`.
+
+### feat(extensions): mod.io as a repository, with no address to type
+
+The game on mod.io (https://mod.io/g/synthetic-heart) is a repository kind of its own, `modio`: **Plugins > Repositories > Add mod.io** (or `repo add modio --kind modio`), nothing to enter, because the game is one and everybody publishes to it. Its mods that carry the package's description in the active file's metadata (the official repository's `scripts/publish_modio.py` writes it; anyone can use it) are listed in the Catalog like any extension and installed, updated and rolled back the same way.
+
+**Trust.** mod.io signs nothing, so the repository is never trusted: every install asks for confirmation, and installing grants nothing. The SHA-256 in the metadata pins the download to the listing; the archive and its manifest are checked as for every repository. `official/...` is never taken from mod.io, and an extension id already claimed by an older mod cannot be claimed again.
+
+**Wrapped packages.** mod.io's firewall (Cloudflare) refuses some uploads of a package, because its stored Python sources contain text that looks like an attack (a line of anyio). The publisher then sends the package inside a compressed zip, and the transport takes it out again (one `.zip` member, bounded by the listed `size`) before the installer checks its SHA-256.
+
+**Not verified here.** Tested against a fake mod.io only: the official extensions are now published there (six of them wrapped), but this transport has not been run against them, and the game's page was not accepted yet. The new button was not looked at in a browser (no Node here to run the script through a syntax check either). The game's read-only API key is in `core/extensions/repo/modio.py`.
+
+**Location.** `core/extensions/repo/{modio,config,installer,transports}.py`, `core/extensions/{cli,webui_store}.py`, `res/synth_webui/js/extension_store.js`, `tests/test_extensions_modio.py`, `docs/plugin_platform/repository_implementation.rst`, plugins repository `scripts/publish_modio.py`, `.github/workflows/publish.yml`.
+
+### fix(extensions): a GitHub address means its releases, and the field is called Release tag
+
+Adding `https://github.com/owner/name` (or its clone URL, or `github:owner/name`) was read as a plain HTTP or Git address and looked for `synth-repo.json` in the repository's files; the catalog is an asset of a **release**. Any way of writing a GitHub repository is now a `github:owner/name` repository, the form's field says **Release tag** (and *Branch* for another Git address) as soon as the address is typed, the API takes `tag` as well as `branch`, the command line `--tag` as well as `--branch`, and the 404 message names the tag it looked for (`latest` by default; a develop build is `latest-develop`) and where to change it. `--kind git` still reads a catalog committed to the repository.
+
+**Location.** `core/extensions/repo/transports.py` (`github_shorthand`, `guess_kind`), `core/extensions/{webui_store,cli}.py`, `res/synth_webui/js/extension_store.js`, `tests/test_extensions_repo_form.py`.
+
+### feat(extensions): an action can take a file, and the first two plugins are ported
+
+A field of type `file` in `actions.provide` takes a path the model names: the Core checks it with the same outbound sandbox rule as an attachment (allowed folders, no credential files), copies it into the extension's own data directory, gives the extension that copy and removes it when the call returns; a refused path fails the action before the extension is called. With it, `files` and `data` in an answer, `inject` with `when`/`beat_types`/`supersedes`, `timezone.set` and the beat flag, two plugins of Scarlet-Raine are extensions in her repository: `scarlet-raine/home_assistant` (tested against a fake Home Assistant; `hass_image_edit` and the notification picture are not carried yet) and `scarlet-raine/agpeer` (tested against a fake agpeer core: the download sandbox and the destructive-verb gate are checked). The in-tree plugins are still there until a run against the real services. The HTTP voice engine turned out to be redundant (the custom endpoint and `protocol_fish` cover both payload styles) and is to be retired, not ported.
+
+**Location.** `core/extensions/actions.py`, `docs/plugin_platform/{extension_runtime,extraction_needs}.rst`, `tests/test_extensions_actions.py`.
+
+### feat(extensions): only the official repository has first-start defaults, enforced by the Core
+
+A rule of the Core, not a courtesy of publishers: `default_install` in the catalog of any repository that is not the built-in official one (one the operator added, mod.io, or one the Core provisions such as Scarlet-Raine's) is ignored (`without_default` in `Installer.available`). Nothing installs itself from them, they do not show as defaults, and removing what was installed by hand does not mark it as a default to keep removed. Scarlet-Raine's repository no longer names defaults: the Stage and the Dashboard are in her Catalog, installed by hand (an installation that already had them keeps them). Files in `Installer`, `tests/test_extensions_provisioned.py`.
+
+### feat(extensions): blocks that ride only some turns or replace the weather, and the house time zone
+
+The two couplings that kept a home-automation plugin from being an extension. `actions.inject` blocks take `when` (`always`, `chat`, `beat`: chosen from the turn's routing markers, never its text) and `supersedes` (`weather` or `location`: the built-in provider's text is dropped while the block is present, as Home Assistant's block does today). `timezone.set` (capability `time.house_zone`, SDK `ctx.timezone.set`) lets such an extension tell the Core's clock the zone the household lives in; it is given back when the extension stops, unless another one set it since. An action may answer with `files` (pictures it made in its own data directory): the Core copies them into its media tree under the inbound checks and the model gets its own paths to attach.
+
+**Location.** `core/extensions/{actions,timezone,runtime}.py`, `core/context_blocks.py`, `core/prompt_engine.py`, `core/action_parser.py`, `synth_sdk/runtime.py`, `tests/test_extensions_{actions,timezone}.py`.
+
+### feat(extensions): actions for the model from any extension, .packignore, and the Stage client inside its own extension
+
+**Actions.** `actions.provide` (capability of the same name; SDK `ctx.actions.provide` and `ctx.actions.on_execute`): an extension that is not an interface describes the actions it declared in `provides.actions`, and the Core registers a plugin standing for it: the actions reach the prompt, the payload is validated, the safety policy applies, and each use is an `action.execute` call back to the extension. This is the missing piece for moving the plugins that only give the model things to do (weather, documents, PDF voice, Home Assistant). `actions.inject` puts blocks of text in every prompt (`core/context_blocks.py`, drawn by the prompt engine under the extension's heading), which is what the weather and Home Assistant need.
+
+**`.packignore`.** An extension keeps what builds its files inside its own folder and lists it in `.packignore` (one path per line): it is not packed. `node_modules` never is.
+
+**Stage.** The Stage client (Vue 3, with its git history, 9 commits by Scarlet-Raine) is now `extensions/synth_stage/client/` of her repository, built by the extension's own `build.sh`; this repository's `frontend/` and `scripts/build_stage_extension.sh` are removed (commit `07c33bd3`; `git log --diff-filter=D -- frontend/package.json` finds them).
+
+**Not verified here.** The release build in the plugins repository was run with a stand-in page; the client itself was built once with `pnpm` on a copy.
+
+**Location.** `core/extensions/{actions,core_interfaces,runtime}.py`, `synth_sdk/runtime.py`, `core/extensions/repo/pack.py`, `docs/plugin_platform/extension_runtime.rst`, `docs/synth_stage_frontend.rst`, `tests/test_extensions_{actions,packignore}.py`.
+
+### feat(extensions): Scarlet-Raine's repository, added at the first start, and the Stage and the Dashboard move to it
+
+**Before.** The Stage and the Dashboard, written by Scarlet-Raine, were published from the official repository as `official/synth_stage` and `official/synth_dashboard`.
+
+**Now.** They are in their own repository (`synthetic-heart-raine-plugins`, built, signed with its own key and published exactly like the official one, to be transferred to her). It is **not official** but the Core adds it to the list at the first start (`provisioned_repositories`, once: `State.seeded_repos`), pinned to its key, trusted, and **removable**; what it offers as a default installs and is granted like the official defaults. The extensions are now `scarlet-raine/synth_stage` and `scarlet-raine/synth_dashboard`: an installation that had them follows them (`Installer.migrate_renamed`, `RENAMED_EXTENSIONS`: files, data, permissions and record move, and updates come from her repository).
+
+**Not verified here.** The GitHub repository does not exist yet and nothing was pushed: the release, the signed catalog and the first-start install were only run against local stand-ins (the packer builds and signs both packages; the Stage client's own build needs `pnpm`, which this sandbox lacks).
+
+**Location.** `core/extensions/repo/{config,installer}.py`, `core/extensions/runtime.py`, `tests/test_extensions_provisioned.py`, `tests/conftest.py`, the new repository `synthetic-heart-raine-plugins`.
+
+### feat(endpoints): the legacy LLM engines' keys and options become endpoints, and the endpoints learn what they did
+
+**Before.** Anthropic, Gemini, OpenAI-style, OpenRouter and xAI each had an in-tree engine (`engines/external_engines/`, 7,249 lines) that read its own settings (`OPENROUTER_API_KEY`, `GEMINI_SEARCH_GROUNDING`, ...), next to the endpoint system that serves the same providers.
+
+**Now.** At start-up, once, every legacy engine whose key (OpenAPI: address) is set gets an endpoint **named like the engine**, with the key encrypted, the old base URL and model and its options as `extra_config`; `BASE_CORTEX` and the other cortex settings need no rewrite (`core/migrations_llm_engines.py`, `LEGACY_LLM_ENGINES_MIGRATED`). Two things the engines did and the endpoints did not: `extra_config.search_grounding` (Gemini endpoints add Google Search) and `extra_config.headers` (extra request headers on OpenAI-style endpoints, which also lets OpenRouter's site and app name travel). OpenRouter's per-scope model routes are not carried: the scope settings do it for every endpoint. The engines are not deleted yet (see `docs/plugin_platform/legacy_engines_audit.rst`).
+
+**Not verified here.** Tested with a fake database and fake adapters only; no real key was used. A real turn per provider is in the manual checklist.
+
+**Location.** `core/migrations_llm_engines.py`, `core/migrations.py`, `core/external_endpoints/{probe,bridges/cortex_bridge,adapters/openai_compat,adapters/gemini_adapter}.py`, `tests/test_migrations_llm_engines.py`.
+
+### feat(webui): Update all in the Catalog, interface icons, a Dashboard that follows what is installed, and the small fixes of the list
+
+**Catalog.** The top right of Catalog (Plugins and Skins) says how many of the listed extensions have an update ("3 updates available"), then **Update all** in the highlight colour (`pill-accent`), then Refresh. Update all there updates only what that list shows (`POST /api/extensions/store/update-all` takes `ids`). Every install, update or removal done in the Catalog now also refreshes the update marks of the Installed tab and its bar (they kept showing an update for an extension that had just been updated, as with OpenAI API).
+
+**Skin pictures.** A skin whose preview is bigger than the 2 MB catalog limit was published **without** its picture, silently: the release script ran the packer without Pillow, which shrinks it. The script now has `--with pillow`, and the packer warns on stderr when a skin's preview cannot be published. An uninstalled skin is shown with its picture again from the repository (tested).
+
+**Icons.** An interface an extension provides (Telegram, Matrix, Discord, ...) is listed with the `icon.svg` of its package, through the Store's icon route, instead of the SyntH logo. **Mate Engine Integration** declares the category *Interfaces*. Stage's settings drawer no longer has the *Open classic WebUI* button.
+
+**Dashboard (`official/synth_dashboard` 0.2.0).** It is no longer a fixed page of knobs. It shows a card per installed extension (state, what it provides, the statistics it publishes with `ctx.stats`) and the Core's own statistics, and the cards follow the installation. It reads the Core only through two new read-only gateway methods, `extensions.list` (capability `extensions.list`) and `stats.snapshot` (capability `stats.read`; SDK `ctx.extensions.all()` and `ctx.stats.snapshot()`), and the page asks only its own route (`./api/overview`), never the Core's HTTP API. The knobs for every setting are gone: settings are edited in the WebUI's Settings tab.
+
+**Not verified here.** Not looked at in a browser. The Dashboard needs the plugins repository rebuilt and the new capabilities granted to it (Plugins > Store).
+
+**Location.** `core/extensions/{overview,runtime,webui_store,repo/pack}.py`, `synth_sdk/runtime.py`, `core/webui.py`, `res/synth_webui/js/extension_store.js`, `frontend/src/components/settings/SettingsDrawer.vue`, `plugins/mate_engine/mate_engine.py`, plugins repository `extensions/synth_dashboard/`, `scripts/build_release.sh`.
+
+### fix(webui): the Installed plugin list is the same grid as the Catalog, no longer resizable by hand
+
+The list of Plugins > Installed was a draggable split that remembered its width in the browser and could start very small. It is now the Catalog's layout: a list of 220 to 340 px and the details taking the rest, no divider, no frame around the details. The width the old splitter had saved (`synth.plugins.leftPaneWidth`) is forgotten the first time the tab opens. The page scrolls as a whole, like the Catalog; on a narrow screen it is still the list first, the details once a plugin is opened.
+
+**Not verified here.** Not looked at in a browser.
+
+**Location.** `core/webui_templates/synth_webui_shell.html`, `core/webui_templates/sections/plugins.html`, `res/synth_webui/js/main.js`, `tests/test_extensions_ui.py`.
+
+### fix(webui): the Queue shows what waits, scrolls when a card is open; Catalog and Repositories refresh; skins show their picture
+
+**Queue.** The turn being processed is the live card under *Running now*; it is no longer listed a second time in the queue below (the list holds what waits, "Queue is empty" when nothing does). The Queue panel scrolls as a whole, with the filters kept at the top: before, only the list below had a scrollbar, so an expanded card taller than the window could not be reached with the mouse wheel. The live cards are drawn again on every poll (3 s); the scroll position inside an open card and of the panel is now kept, which also stopped a block snapping back to the top while read.
+
+**Catalog and Repositories** (Plugins and Skins) have a **Refresh** button that reads the repositories' indexes again (`GET /api/extensions/store?refresh=true`), and they refresh by themselves after every change: install, update, remove, roll back, a repository added or removed.
+
+**Skins in the Catalog** are shown with their picture, as in the Skins tab: the skin's own `preview.png` is the first picture of its package in the repository index (a preview over the 2 MB limit, such as Miku's 4.3 MB one, is scaled to at most 1280 px, to PNG or WebP, so it is published at about 1.5 MB instead of dropped), it is the icon in the list and a large picture, with zoom, at the top of the details; the other pictures stay in the strip. An installed skin shows the preview of its own package (`core/extensions/repo/previews.py`).
+
+**Not verified here.** None of it was looked at in a browser (Firefox does not start in this sandbox): the scrolling, the sticky filter bar and the pictures need your eyes. The behaviour is tested with a stand-in DOM and Node (the URLs the store asks for, the queue filter, the kept scroll) and the picture pipeline with real PNGs.
+
+**Location.** `core/webui_templates/sections/history.html`, `res/synth_webui/js/{history,turn_cards,extension_store}.js`, `core/extensions/repo/{previews,pack,installer}.py`, `tests/test_turn_cards_ui.py`, `tests/js/turn_cards_check.js`, `tests/test_extension_skins.py`.
+
+### feat(extensions): the duplex audio API: Live engines in extensions, and calls held by them
+
+**Before.** A Live conversation (the model hears, answers, calls tools and can be interrupted) could only run inside the Core: `core/live_session_manager.py` builds Gemini objects, and its only host was the in-tree Discord interface, which is gone. Gemini Live had no way back, and no extension could provide a Live engine or carry a Live call.
+
+**Now.** Two halves. **The model side** (capability `live.provider`, manifest `provides.engines = ["live"]`): an extension announces an engine with `live.provider` and reports what the model does with `live.event` (audio, transcript, tool call, turn complete, interrupted, state with a resume handle, error); the Core drives it through `live.open`, `live.audio`, `live.text`, `live.tool_result` and `live.close`. It is a `RemoteLiveEngine`, an ordinary `LiveEngineBase`, registered in the Live registry and offered in the Live selector (`LIVE_CORTEX`); the tools are described neutrally, so each extension turns them into its provider's declarations. **The call side**: an interface that announces `stream=True` gets `mode: "live"` from `calls.open` when `CALL_LIVE_ENGINE_ENABLED` is on and an engine resolves; the model's voice then reaches it as `call.stream` and a barge-in as `call.flush`, while `calls.audio` keeps flowing the same way. `core/live_call_bridge.py` holds the call, whatever the provider: persona and tools at open, tool calls through the action pipeline (a failure is told to the model and the call goes on), both sides of each turn to the chat history (`live_<path>`) and memory, a diary entry at the end, the call hung up if the stream ends or the engine fails five times in a row, and a refused session leaves the call on the classic path. The SDK gets `synth_sdk.live` (`LiveEngine`, `LiveSession` with 100 ms audio coalescing) and `ctx.live.serve(...)`; `ctx.calls.provider(..., stream=True)`, `on_stream`, `on_flush`.
+
+**Gemini Live as an extension.** `official/gemini_live` (plugins repository): the model connection ported out of `core/live_session_manager.py`: the same configuration (voice, thinking level or budget, affective dialog and proactive audio on the 2.5 model, sliding-window compression, session resumption, manual or server-side speech detection), tool declarations rendered from the neutral description, transcripts reported per turn (a cut-off answer is dropped), and reconnection handled inside the extension (go-away, the ten-minute limit, a dead socket; with the resumption handle, or restarted with the last exchanges). The Core's callers moved with it: `memory_search` answers into the call through `LiveCallBridge.tell`, and `chat_history_cache` forwards chat messages to every running call; the persona's emotion tags are stripped from stored turns in the bridge.
+
+**Discord plays it.** `official/discord` 0.2.0 announces `stream=True`, converts the model's voice (16-bit mono PCM, 24 kHz) to 48 kHz stereo with the resampler's state kept between chunks, queues it in the call's always-on buffer, and empties the buffer on `call.flush`.
+
+**Not done.** **Nothing has been run against the real Gemini Live API** (the engine is tested against a fake connection and the wire contract with the Core end to end). The in-tree manager, `plugins/live_engines/gemini.py` and `engines/live/` are still there, uncalled, until that run. The settings migration fetches `official/gemini_live` with `GEMINI_API_KEY` and the `LIVE_*` options only for an installation that *chose* a Live engine (`LIVE_CORTEX` is not `Default`): the key alone also serves the LLM engines (`Component.unset_values` in `core/extensions/legacy.py`; never run against a real old database). A Live call has no lip-sync (Karada takes a file, not a stream). Syncing the whole chat into the model during a call is not carried over (only new messages are forwarded).
+
+**Location.** Plugins repository: `extensions/gemini_live/` (tests in its own `tests/`, as every extension's now are), `extensions/discord/{calls,voice,ext_main}.py`. Here: `core/extensions/live.py`, `core/live_call_bridge.py`, `core/chat_history_cache.py`, `plugins/memory_search/memory_search.py`, `core/extensions/calls.py`, `synth_sdk/live.py`, `synth_sdk/runtime.py`, `plugins/live_base.py` (`TURN_COMPLETE`, `INTERRUPTED`, `STATE`, `send_text(kind=)`), `tests/test_extensions_live.py`, `docs/plugin_platform/extension_runtime.rst`, `docs/plugin_platform/remaining_work.rst`.
+
+### feat(discord): the Discord interface as an extension (not yet replacing the built-in one)
+
+`official/discord` in the plugins repository: servers, channels, threads and direct messages; replies, files in and out, reactions, typing, names and the synth avatar; voice channels and calls (`join_voice_discord`, `leave_voice_discord`, `/leave`, hearing and speaking through the Core's call service, DAVE decryption and the resilience patches for discord-ext-voice-recv). It uses the same interface id, paths (a thread repeats its id) and settings (`DISCORD_BOT_TOKEN`, `DISCORD_BOT_USE_SYNTH_AVATAR`) as the built-in interface, so a later switch keeps every stored conversation. It is not a default and nothing migrates to it yet: the built-in interface stays until the extension has been tried against a real server and the Gemini Live voice session (which only Discord hosts) has an answer. Installing it while the built-in one runs is safe: the Core refuses the second `discord_bot` and the extension disconnects, saying why. Other bots' messages are ignored, as in Fluxer.
+
+**Not carried over yet.** Gemini Live voice (needs the duplex-audio API); the in-tree trainer-only Live gate (`DISCORD_VOICE_TRAINER_ONLY` covers joining).
+
+**Location.** Plugins repository: `extensions/discord/`, `ext_tests/test_extension_discord*.py`. Here: `docs/plugin_platform/remaining_work.rst`.
+
+### feat(webui): screenshots in the catalog, a progress bar for installs, questions as an in-app modal
+
+**Screenshots.** A plugin can ship a `screenshots/` folder (up to 8 pictures of at most 2 MB, shown in file-name order). They are published next to the package, listed in the signed index with their SHA-256, and shown in the catalog before the plugin is installed (a click shows one large).
+
+**Progress.** Install and Update turn into a bar in the highlight colour with the percentage while they run (`GET /api/extensions/store/progress`).
+
+**Dialogs.** The permission question ("This extension asks for ... Grant these capabilities now?"), the untrusted-repository question and every uninstall/remove question are a modal inside Synth (`synth-dialog.js`), not the browser's own box.
+
+**Fixed.** An extension could be offered an update for ever: the marker looked at the newest version in any repository while Update installs from the repository it came from. Both use the repository it came from now. The More menu closes the collapsed (hamburger) menu when an entry is chosen. The plugin guide text is smaller. The catalog lists Available before Installed; its Uninstall button is red; Turn off is only the toggle of the Installed tab; Roll back names the version it returns to and appears only after an update.
+
+**Skins** have the same Installed / Catalog / Repositories tabs as Plugins; Catalog shows skins only and Repositories is the same frame.
+
+**Location.** `core/extensions/repo/{progress,index,pack,installer}.py`, `core/extensions/webui_store.py`, `res/synth_webui/js/{synth-dialog,extension_store,extension_slots,skins-ui}.js`, `core/webui_templates/`.
+
+### refactor(docker): a slim image; the official repository is built in; SearXNG is its own container
+
+**The image.** Multi-stage: the Python environment is built in a throwaway stage (no dev dependencies, no uv cache, no compiler) and only `/app/venv` is copied. The runtime image keeps `tini`, TLS, `openssl`, `git`, `ffmpeg`, `postgresql-client` and the headless-GL libraries; it no longer has Node.js (only the Minecraft Vessel used it; it will carry its own when it becomes an extension), MariaDB client and headers (the legacy MariaDB drivers are pure Python), vim, nano, htop, ping, wget, unzip, espeak (the KittenTTS extension brings its own), Debian's own Python 3.13 and the compilers. The build no longer needs Node, and the image no longer holds the extensions, `docs/`, `.gitnexus/`, `.synth-ab/`, `data/`, the second copy of Rei, or the S6 overlay. PID 1 is `tini`; `container/entrypoint.sh` does what the S6 run script did.
+
+**The official repository** is no longer baked into the image: it is a built-in, non-removable repository of the extension runtime (pinned address and key, release `latest-develop`, `SYNTH_OFFICIAL_CHANNEL` for another). The defaults are downloaded and installed at the first start; with no network the step is retried at each start. The Repositories tab shows it as *built in*.
+
+**SearXNG** leaves the image: `docker-compose.yml` runs it as `synth-searxng` (`searxng/searxng`, configuration inline) and the web_search plugin's `SEARXNG_URL` defaults to `http://synth-searxng:8080`; a stored `http://127.0.0.1:8888` is moved by a startup migration.
+
+**Nothing for an existing installation to do.** Extensions installed from the old baked-in repository are recorded as coming from the official one (so they update from it); the Minecraft Vessel downloads Node.js into the data volume the first time it needs it (`interface/node_runtime.py`, pinned version and SHA-256; a hash mismatch is refused). Only a *fresh* installation needs the network at its first start, to download the default extensions.
+
+**Removed** (find them with `git log --diff-filter=D -- scripts/build_bundled_extensions.py container/s6-services container/searxng`): `scripts/build_bundled_extensions.py`, `tests/test_stage_bundle.py`, the S6 services and the in-container SearXNG settings.
+
+**Location.** `Dockerfile`, `.dockerignore`, `container/entrypoint.sh`, `docker-compose*.yml`, `core/extensions/repo/{config,installer}.py`, `core/extensions/runtime.py`, `plugins/web_search_plugin/`.
+
+### feat(skins): skins are extensions of kind skins
+
+A skin can be an extension that only ships files (`[[provides.skins]]` with `name`, `type` and `path`, no `[entry]`: nothing runs). The index marks it `kind = "skins"`; the **Skins** tab has a *Get more skins* list from the repositories with Install / Update, and the Plugins Catalog no longer lists them. Installing copies the folder into `skins/<Name>` with a marker file naming the extension; turning it off or uninstalling removes exactly that folder (a folder without the marker, such as one the user made, is never touched), and the start-up sync restores them on a fresh image. `type` is `vrm` for now; `inochi2d` and `live2d` will be added with their renderers. **Rei** and **Zero** stay bundled and cannot be deleted; a skin from an extension shows an **Uninstall** button instead of Delete (the delete route answers 409 and names the extension). **Miku** and **Riko** moved to the official plugins repository (`official/skin_miku`, `official/skin_riko`, not installed by default).
+
+**Not verified here.** The Skins tab was not looked at in a browser; the install/remove cycle was run with the real Riko package against a local repository.
+
+**Location.** `core/extensions/skins.py`, `core/extensions/manifest.py`, `core/extensions/repo/`, `core/webui.py`, `res/synth_webui/js/skins-ui.js`, `tests/test_extension_skins.py`.
+
+### fix(webui): frames put floating windows away; Uninstall button in Installed
+
+While Synth Stage or Dashboard (a frame) is open, the chat window and the minimized-windows stack are hidden instead of floating over it, and the frame's close button moved to the bottom-left so it no longer covers the page's own top-right controls. The detail pane of every extension-backed plugin in Installed has a red **Uninstall** button (confirms, removes the extension and its data, refreshes the list).
+
+### feat(extensions): a GitHub access token for private repositories and the download limit
+
+Settings > Extensions has **GitHub access token** (`GITHUB_TOKEN`, stored masked). With it the GitHub release transport reads private releases through the GitHub API and gets the authenticated rate limit; a repository's own token still wins, and the token is only ever sent to github.com / api.github.com. When GitHub refuses a download (HTTP 401/403/429) the error now says to enter a token and where (or, with a token set, to check it), and a 404 without a token mentions that a private repository needs one.
+
+### feat(webui): one button for the OpenAI-compatible and Claude APIs
+
+In Add External Endpoint, the providers that are only an OpenAI-compatible API (OpenAI, xAI Grok, OpenRouter, GitHub Models, Ollama, Venice AI, Custom) or the Claude API (Anthropic) are one **OpenAI / Claude API** button; a dropdown in the next step picks the provider and fills the protocol, address, name and key hint from its preset. Gemini and Harmony, which have their own protocol and extras, keep their own buttons. The presets themselves are unchanged.
+
+### feat(webui): update all, an update button per plugin, and Done/Error on the turn cards
+
+The Plugins page shows how many plugins have an update (in the highlight colour) with an **Update all** button next to it, and a plugin that is an extension with a newer version gets an update button beside its switch (`GET /api/extensions/store/updates`, `POST /api/extensions/store/update-all`; one that fails does not stop the others). On Activity, a turn card is **Done** in the highlight colour or **Error** in red, and a turn that sent no reply is an error ("no answer: ..." with the engine and reason, or that the model was not asked) instead of "processed".
+
+### refactor(karada): facial expressions are part of Karada, no longer a plugin
+
+**Before.** The `[em_NAME:INTENSITY]` tags of a reply were parsed and played by `plugins/facial_expression_plugin`; four places (the transport layer, the action parser, Vox, the debug inject route) each looked the plugin up in the plugin registry and repeated the persona lookup before calling a private method.
+
+**Now.** The Karada state server owns them: `expression_guidance()` (the prompt block, now a core injection of every turn), `schedule_expressions()`, `apply_expression_tags()` and `play_expression_timeline()` (`core/karada_expressions.py`). The persona lookup happens once, inside, and nothing is scheduled when nobody is watching. The plugin, its tests and its registry lookups are gone; the face can no longer be switched off by disabling a plugin.
+
+**Not verified here.** The face was not looked at in a browser: the timeline is tested against a recording Karada.
+
+**Location.** `core/karada_expressions.py`, `core/animation_handler.py`, `core/action_parser.py`, `core/transport_layer.py`, `plugins/vox_plugin/vox_plugin.py`, `core/webui.py`, `tests/test_karada_expressions.py`.
+
+### feat(webui): Plugins is Installed, Catalog, Repositories; the More menu; authors; why no answer arrived
+
+The Plugins page has **Installed**, **Catalog** (what the repositories offer: nothing is bought) and **Repositories** (list, add, remove: a development folder is one too); the "Development Components" warning and its route are gone. The extension menu is called **More** and sits before **About**. An extension of the More menu can be a **frame** under the top bar (the Stage and the Dashboard are) instead of a resizable window. A plugin or an extension names its author or authors (`author = "XargonWan"` or a list; `core/authorship.py`, shown in the plugin detail). A turn card that got no answer says why: the engine and the reason of the failed model call, or that the turn ended with an error.
+
+### feat(extensions): Karada and hearing for extensions, and a fresh install keeps its Zen endpoint
+
+**Before.** An extension could not follow what the avatar does or have a recording read by the hearing engine, so a body that draws her in a game room (RetroXR) could not leave the Core. `endpoints.ensure(only_if_registry_empty=true)` counted any endpoint: once the local voice and hearing engines became default extensions and created theirs first, a fresh install no longer got its Zen endpoint, and had no model at all.
+
+**Now.** `karada.subscribe` / `karada.unsubscribe` / `karada.state` / `karada.presence` (SDK `ctx.karada`) make an extension a Karada transport: it receives the frames the WebUI receives, in order, with a bounded queue, and announces or clears its own presence (released when it ends). `voice.transcribe` (`ctx.voice.transcribe`) has a recording of the extension's read by the hearing engine the person chose. `only_if_registry_empty` is now `only_if_no_cortex`: only an enabled endpoint that serves the cortex counts. A remote Vessel connector also declares `uses_idle_beat`, `core_verbs` and `core_verb_descriptions`.
+
+**Verified.** The ten default extensions were packed into a bundle with `scripts/build_bundled_extensions.py` and started from it as a first start would (real libraries, real processes): all ten run and `kitten`, `vosk` and `zen-llm-engine` are created.
+
+**Not verified here.** The same start against the real endpoint registry and database, the Docker build (the Dockerfile clones the plugins repository's `develop`, which has none of these commits until it is pushed), and the WebUI in a browser. No Rift Vessel connector has been moved to an extension yet.
+
+**Location.** `core/extensions/{karada,voice,endpoints,vessels,core_interfaces}.py`, `synth_sdk/`, `tests/test_extensions_karada.py`.
+
+### feat(voice): the local voice and hearing engines are default extensions, and speech to a chat is a voice note
+
+**Before.** KittenTTS and Vosk were built into the Core, behind a "local-voice" extra that pulled PyTorch, torchaudio and spaCy, a first-use package installer and a model manager with its own panel. A fresh image had neither working. A spoken reply that reached Telegram instead of a call arrived as a `vox_*.wav` file.
+
+**Now.** `official/vox_kitten` and `official/auris_vosk` are installed with the image and work from the first start: each carries its libraries (onnxruntime, espeak-ng; Vosk), downloads its model on first use into its data directory, and creates the `kitten` and `vosk` endpoints, so `ACTIVE_VOX_ENGINE`, `KITTEN_VOICE` and the old `KITTEN_*`/`VOSK_*` settings keep working (migrated by `core/extensions/legacy.py`). KittenTTS runs the upstream model code without PyTorch or spaCy. An interface declares `voice_format` (`ogg_opus`, `mp3`, `m4a`) and a spoken reply that goes to a chat instead of a call is converted with ffmpeg (`core/voice_delivery.py`) and sent with `send_as_voice`, so both Telegram interfaces send a voice note. `tts_lipsync` no longer names Discord or Telegram (`speech_as_media`). A Rift Vessel connector can be an extension (`provides.vessels`, capability `vessel.connector`, `ctx.vessels`, `synth_sdk.vessel`).
+
+**Removed.** `plugins/vox_engines/kitten.py`, `plugins/auris_engines/vosk_engine.py`, `vendor/kittentts`, `core/package_installer.py` (`AUTO_INSTALL_ENGINE_PACKAGES`), the `local-voice`, `vosk`, `whisper` and `tts-local` extras and the torch index, the Kitten and Vosk pickers of the WebUI, the model manager (`core/model_manager.py`, the "Manage Models" panel and `/api/models/*`, `scripts/generate_model_samples.py`, the `huggingface-hub` dependency and `SYNTH_MODELS_DIR`), `/api/auris/vosk/download`, the `VOSK_*` settings of the Core, the Vosk language detection with Whisper, and the Core's Kitten text cleaning (the extension does it). The extension SDK now logs from worker threads (it raised before) and prints why a handler raised.
+
+**Not verified here.** The two engines were run for real (KittenTTS speaks a sentence and Vosk hears it, as separate extension processes with their real libraries and models); not through the WebUI, not against a real Telegram account (the voice note), and the Docker image was not rebuilt (it grows by about 235 MB for the two engines).
+
+**Location.** `core/voice_delivery.py`, `core/interface_traits.py`, `core/extensions/{manifest,legacy,vessels}.py`, `synth_sdk/`, `plugins/{vox_plugin,auris_plugin,tts_lipsync}/`, `pyproject.toml`, `uv.lock`; the engines in the plugins repository (`extensions/vox_kitten`, `extensions/auris_vosk`).
+
+### chore(extensions): the official extensions' sources and tests move to the plugins repository
+
+**Before.** `extensions_src/` held the sources of every official extension and `tests/test_extension_*.py` their tests, so the Core repository carried code that is released and versioned on its own.
+
+**Now.** They live in `synthetic-heart-official-plugins` (`extensions/<name>/`, tests in `ext_tests/`, which run against a SyntH checkout through `SYNTH_CORE`). The release pipeline there runs those tests, then builds and publishes. The Core tests of the platform use stand-in extensions; the Docker image clones the plugins repository (`PLUGINS_REPO`, `PLUGINS_REF`) to bundle the defaults, and `scripts/build_stage_extension.sh` takes the destination folder.
+
+**Not verified here.** The Docker build was not run, nor the GitHub pipeline with the new test step.
+
+**Location.** `Dockerfile`, `scripts/build_bundled_extensions.py`, `scripts/build_stage_extension.sh`, `tests/test_stage_bundle.py`, `tests/test_extensions_legacy.py`; in the plugins repository `extensions/`, `ext_tests/`, `scripts/build_release.sh`, `.github/workflows/publish.yml`.
+
+### feat(extensions): Matrix, Harmony, Fish Audio and the KittenTTS voice are extensions; the manual engine is gone
+
+**Before.** The Matrix interface (`interface/matrix_interface/`), the Harmony and Fish Audio endpoint adapters (`core/external_endpoints/adapters/`) and the `EndpointProtocol.HARMONY`/`FISH_AUDIO` branches were Core code. The Core also carried a dev "manual" engine and `interface/message_send_utils.py`, a Telegram-era sender no production code used any more.
+
+**Now.** `official/matrix` (`extensions_src/matrix/`) serves the Matrix interface through the public API; its stored `matrix_chat/...` paths, `MATRIX_CHAT_*` keys and trainer ids are renamed to `matrix` by `core/migrations.py`, which also closes the old split between the `matrix_chat` and `matrix` history prefixes. `official/protocol_harmony` and `official/protocol_fish` are the first **endpoint protocol** extensions: `[[provides.protocols]]` (name, `base`, ops) plus the `endpoints.protocol` capability make the Core call the extension for chat/models/capabilities/health/tts/stt and the extra operations it declares (voice lists, model detail); files travel through the media bridge, and the proxy works from the worker-thread loops Vox and Auris use. Both are installed by default. `extensions_src/vox_kitten/` is the KittenTTS voice as an extension (source only: it is not in the release list yet because it needs torch and espeak, which are unverified). `official/synth_dashboard` is the Dashboard tab as an extension.
+
+**Removed.** `interface/matrix_interface/` and its test; the Harmony and Fish adapters and their enum branches (the registry accepts dynamic protocol names); `engines/external_engines/dev/manual.py` and the fallbacks to `manual` in the Grillo and diary plugins; `interface/message_send_utils.py` and its four tests; the Core's Matrix and Harmony names in the interface traits, the corrector and the message plugin. Recover any of it with `git log --diff-filter=D -- <path>`; the surviving code names the commits.
+
+**Not verified here.** Matrix was exercised against a fake homeserver, never a real one. Harmony and Fish Audio were exercised against fake HTTP servers and real extension processes, not the live services. The legacy-settings migration for Matrix and the new defaults were not run against a real database or a rebuilt Docker image.
+
+**Location.** `extensions_src/{matrix,protocol_harmony,protocol_fish,vox_kitten,synth_dashboard}/`, `core/extensions/protocols.py`, `core/extensions/{manifest,runtime,endpoints,media,legacy}.py`, `core/external_endpoints/`, `core/migrations.py`, `docs/plugin_platform/extension_runtime.rst`, `docs/matrix_interface.rst`.
+
+### feat(radio-host): the AzuraCast Radio DJ is an extension, on four new generic extension APIs
+
+**Before.** The radio host was an in-tree plugin (`plugins/radio_host`, about 3,300 lines) that imported the Core's message queue, Vox, persona manager, WebUI and database directly. The Core knew its name in four places (`radio_host` in the interface traits, `radio_speak` in the agent router, `PRIORITY_RADIO` in the message queue, a plugin-specific table).
+
+**Now.** `official/radio_host` (`extensions_src/radio_host/`) is a sandboxed extension. It watches the station through the AzuraCast API (httpx, `websockets`), and reaches the Core only through the public API: `turns.request` starts a background turn on its own `radio_host` interface (scoped to `radio_speak`, never in the chat history, priority `elevated`, below people), `voice.synthesize` and `voice.play` use the synth's voice and show the same clip on the stage, `[[provides.recon]]` adds the live radio status to the prompt when the conversation is about the radio, and `[[provides.ui]]` puts a Radio window in Activity (served from its own routes). The last 40 remarks live in the extension's storage, with a replay clip each. The scheduling rules (when to speak, a stale de-announce, the clean gap after a bumper) and their tests are carried over. The settings keep their old names, so an installation that had the radio switched on gets the extension fetched from the official repository with them (`core/extensions/legacy.py`); one that never switched it on is left alone.
+
+**Removed.** `plugins/radio_host/`, its tests, the table `radio_activity_log` (old rows are not carried over), `PRIORITY_RADIO` (the generic `PRIORITY_ELEVATED` replaces it), and the Core's knowledge of `radio_host`/`radio_speak` (an interface now declares the action it speaks with as `message_action`).
+
+**New API.** `turns.request`, `voice.synthesize`, `voice.play`, `recon.contribute` (capabilities of the same names), `[[provides.recon]]`, `message_action`, and the turn's `context` handed to `ctx.interfaces.on_action` handlers (whose handler now takes it as a fourth argument). Rate limited, scoped and checked like every gateway call.
+
+**Not verified here.** A real extension process is tested end to end against a fake AzuraCast (REST and WebDJ socket), a fake voice and a fake model answer. It was not run against a real station, a real model or a real voice engine, and the Radio window was not looked at in a browser. It needs `ffmpeg` on the machine, as the plugin did.
+
+**Location.** `extensions_src/radio_host/`, `core/extensions/{turns,voice,recon}.py`, `core/extensions/{core_interfaces,interfaces,manifest,runtime,legacy}.py`, `synth_sdk/runtime.py`, `core/message_queue.py`, `core/agent_router.py`, `core/interface_traits.py`, `docs/radio_azuracast.rst`, `docs/plugin_platform/extension_runtime.rst`.
+
+### feat(extensions): interfaces and services are installable extensions, each in its own process
+
+**Before.** Telegram (bot and userbot), Fluxer, the OpenAI/Ollama API server and the Stage client were Core code: they imported `core.*`, were found by scanning `interface/` and `plugins/`, and the Core named them (message actions, chat kinds, Telegram ids, Ollama routes, the `/stage` mount, a seeded Zen endpoint).
+
+**Now.** `official/telegram_bot`, `official/telegram`, `official/fluxer`, `official/openai_api`, `official/synth_stage`, `official/synth_dashboard` and `official/zen` live in `extensions_src/` and run as separate processes (`python -S -I`, clean environment, own data directory) that talk to the Core only through a JSON-RPC gateway (`core/extensions/`, SDK in `synth_sdk/`). Every call needs a capability that is declared in the manifest and granted by the operator; installing grants nothing. The Core learns what an interface is from its manifest (`core/interface_traits.py`), not from its name. Extensions are packed (`.synthx`, libraries inside), signed and installed from repositories (`python -m core.extensions.cli`, Plugins > Store), and the image bundles the defaults (`scripts/build_bundled_extensions.py`). Extensions can serve static pages, HTTP routes and WebSockets (`[provides.web]`), put a window in the Activity, Logs or "More..." slots (`[[provides.ui]]`), and register an external endpoint (`endpoints.ensure`). Static pages are sandboxed unless the extension holds `web.origin`.
+
+**Removed.** `interface/telegram_bot`, `interface/telegram`, `interface/fluxer_interface`, `interface/openai_api_server` (the OpenAI server is now `official/openai_api`: `/v1/models`, `/v1/chat/completions`, `/v1/completions`, standard SSE, optional API key; the Ollama routes and every `OLLAMA_*` setting are gone, and stored `ollama_serve/` paths become `openai_api/` at startup); the Core's `/stage` mount; the seeded `zen-llm-engine` endpoint, its preset and bootstrap, the default 24000-character prompt clamp for every endpoint, the `/splitprompt` command and the dead `/api/components/cortex/login` route; Telegram-specific logic in the Core.
+
+**Not verified here.** Not run against a live Telegram account, a live Fluxer instance, a Git remote or a real database migration; the "More..." menu script and the injected Activity/Logs tabs were not checked in a browser. The extension platform is on by default (`EXTENSIONS_ENABLED`); the defaults baked into the image are installed switched on and granted what they declare at the first start (other repositories' defaults and Store installs are not granted without confirmation). At the first start after the update the old plugins' settings (`BOTFATHER_TOKEN`, `TELEGRAM_*`, the Telegram login session, `FLUXER_*`, `OLLAMA_*` and the on/off flags) are carried over to the extensions that replaced them, only for what was really in use (`core/extensions/legacy.py`); not run against a real old installation, and the userbot package (not in the image) is installed from the official repository (`github.com/XargonWan/synthetic-heart-official-plugins`, branch `develop`), added automatically at the first start; it is a catalog served as the assets of a rolling GitHub release (`latest-develop` for the develop branch, `latest` for main), one zip per extension plus a signed `synth-repo.json`, built and published by a GitHub Actions pipeline in that repository (`python -m core.extensions.cli release`); the pipeline needs the `SYNTH_PUBLISHER_KEY` secret before its first run.
+
+**Dependencies.** `python-telegram-bot` and `telethon` are no longer dependencies of the Core (the Telegram extensions carry their own copies); `plugins/event_plugin` no longer has a Telegram-specific delivery path (a scheduled message needs an `interface_path`). `interface/message_send_utils.py` (the Telegram-era sender) has no production user left except the dev manual engine and is a candidate for a dedicated deletion commit.
+
+**Location.** `core/extensions/`, `synth_sdk/`, `extensions_src/`, `core/interface_traits.py`, `core/migrations.py`, `scripts/build_bundled_extensions.py`, `Dockerfile`, `docs/plugin_platform/`.
+
 ### minor(webui): the Settings search also matches the value a setting holds
 
 **Before.** The search box in Settings looked only at a setting's name, label, description and group, so "500" or "telegram_bot" found nothing unless a name or description happened to contain it.

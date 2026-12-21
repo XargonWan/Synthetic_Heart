@@ -61,7 +61,7 @@ class IrisResult:
 class IrisEngineBase(ABC):
     """Abstract base for all Iris vision engines.
 
-    The Iris core plugin calls these methods and handles everything else
+    The Iris core component calls these methods and handles everything else
     (chain injection, session tracking, etc.).
     """
 

@@ -2,15 +2,18 @@
 
 from core.prompt_engine import build_prompt_request
 from core.cortex_registry import get_cortex_registry
-from core import stats_registry
+from core import stats_registry, turn_cards
 import asyncio
 import contextvars
+import time as _time
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from datetime import datetime
 import json
 import base64
 import os
+import secrets
+import shutil
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -21,13 +24,12 @@ from core.json_utils import (
     redact_multimodal_for_logging,
     sanitize_for_json,
 )
-from core.image_processor import get_image_processor, process_image_message
+from core.image_processor import process_image_message
 from core.abstract_context import AbstractContext, AbstractUser, AbstractMessage
 from core.mention_utils import is_message_for_bot
 from core.config_manager import config_registry
+from core.llm_priority import PriorityLease, is_background
 from core.multimodal_attachment import (
-    extract_multimodal_from_telegram,
-    extract_multimodal_from_discord,
     get_mime_type,
     is_supported_type,
 )
@@ -127,8 +129,22 @@ def _restore_plugin_instance(instance: object) -> None:
     )
 
 
-# Global lease to serialize LLM chains (Recon + prompt + actions) across tasks
-_llm_chain_lock = asyncio.Lock()
+def _background_max_wait() -> float:
+    """Seconds a background chain may wait behind people's chains before it goes next."""
+    try:
+        return float(
+            config_registry.get_value(
+                "LLM_BACKGROUND_MAX_WAIT_SEC", 600, value_type=int
+            )
+        )
+    except Exception:
+        return 600.0
+
+
+# Global lease to serialize LLM chains (Recon + prompt + actions) across tasks. People's
+# chains go before the agent loop's and the drones' (see core/llm_priority.py), so a long
+# job such as reading a document never makes a message wait behind its every step.
+_llm_chain_lock = PriorityLease(max_background_wait=_background_max_wait)
 _llm_chain_depth = contextvars.ContextVar("llm_chain_depth", default=0)
 
 try:
@@ -150,6 +166,23 @@ try:
         component="agent",
         advanced=True,
         needs_component_reload=False,
+    )
+    register_exposed_var(
+        "LLM_BACKGROUND_MAX_WAIT_SEC",
+        label="Background LLM work: longest wait (s)",
+        default=600,
+        value_type=int,
+        ui_type="number",
+        description=(
+            "The agent loop and the drones (reading a long document, a research errand) wait "
+            "for people's messages: a message goes to the model first. After this many "
+            "seconds a waiting background step goes next anyway, so a busy chat slows a long "
+            "job down but never stops it. 0 = never (strict priority)."
+        ),
+        scope="agent",
+        component="agent",
+        advanced=True,
+        validator={"min": 0},
     )
 except Exception:
     pass
@@ -177,12 +210,21 @@ async def _llm_chain_lease():
         timeout = 2400
 
     acquired = False
+    asked_at = _time.monotonic()
     try:
         if timeout > 0:
-            await asyncio.wait_for(_llm_chain_lock.acquire(), timeout=timeout)
+            await asyncio.wait_for(
+                _llm_chain_lock.acquire(background=is_background()), timeout=timeout
+            )
         else:
-            await _llm_chain_lock.acquire()
+            await _llm_chain_lock.acquire(background=is_background())
         acquired = True
+        waited = _time.monotonic() - asked_at
+        if waited >= 2:
+            log_info(
+                f"[llm_lease] {'background' if is_background() else 'message'} chain "
+                f"waited {waited:.0f}s for the model"
+            )
     except asyncio.TimeoutError:
         log_warning(
             f"[plugin_instance] LLM chain lease acquire timed out after {timeout}s; proceeding without lock"
@@ -659,6 +701,9 @@ async def handle_incoming_message(
             attachments = await _extract_multimodal_attachments(
                 bot, message, interface_name
             )
+        # A file no engine can take inline is still a media the synth was sent: say so.
+        _announce_unopened_attachments(message)
+        _route_unopened_attachments(message, context_memory_or_prompt)
         if attachments:
             log_info(
                 f"[plugin_instance] Message contains {len(attachments)} attachments from user {user_id}"
@@ -998,25 +1043,9 @@ async def handle_incoming_message(
             # reply_preview). The key is internal and never part of a prompt.
             context_memory_or_prompt["_reason_trail"] = _reason_trail_dict
         elif _reason_trail_dict is not None:
-            # Non-dict context: there is no ctx thread to message_chain, so
-            # record directly here (the reply preview is not known yet).
-            try:
-                from core.turn_reason import record_reason
-
-                await record_reason(
-                    interface_path=getattr(message, "interface_path", None),
-                    reply_preview=None,
-                    memories=_reason_trail_dict.get("memories"),
-                    diary_sources=_reason_trail_dict.get("diary_sources"),
-                    emotion=_reason_trail_dict.get("emotion"),
-                    goal=_reason_trail_dict.get("goal"),
-                    beat_type=_reason_trail_dict.get("beat_type"),
-                    history_scope=_reason_trail_dict.get("history_scope"),
-                )
-            except Exception as _reason_exc:
-                log_debug(
-                    f"[plugin_instance] Reason trail fallback record skipped: {_reason_exc}"
-                )
+            # Non-dict context: there is no ctx thread to message_chain, so it goes
+            # to the turn's card directly.
+            turn_cards.note_reason(_reason_trail_dict)
 
     prompt = sanitize_for_json(prompt)
     log_debug("🌐 JSON PROMPT built for the plugin:")
@@ -1125,7 +1154,9 @@ async def handle_incoming_message(
         # cached safe response. Everything is fail-open: if the module cannot be
         # imported, or the wrapper raises, the primary outcome is preserved so
         # the direct call is indistinguishable from the pre-fallback behavior.
-        async def _call_engine(engine_name: str) -> Any:
+        async def _call_engine(engine_name: str, model: str | None = None) -> Any:
+            # ``model`` is the one chosen for a fallback entry; the primary engine runs with
+            # its scope's model, a fallback with its own pick (its default when none).
             instance = effective_plugin
             if engine_name != _primary_engine_name:
                 _fallback_reg = get_cortex_registry()
@@ -1135,7 +1166,10 @@ async def handle_incoming_message(
                 if instance is None:
                     raise ValueError(f"Cortex engine {engine_name!r} is not registered")
             with (
-                scope_model_override(instance, _scope_model),
+                scope_model_override(
+                    instance,
+                    _scope_model if engine_name == _primary_engine_name else model,
+                ),
                 stats_registry.scope(_scope),
             ):
                 return await instance.handle_incoming_message(
@@ -1143,6 +1177,7 @@ async def handle_incoming_message(
                 )
 
         _prompt_signature = _compute_prompt_signature(prompt_for_engine)
+        _body_started = _time.monotonic()
 
         try:
             from core import cortex_fallback
@@ -1178,6 +1213,15 @@ async def handle_incoming_message(
                 result = await effective_plugin.handle_incoming_message(
                     bot, message, prompt_for_engine
                 )
+        turn_cards.note(
+            "body",
+            {
+                "engine": _primary_engine_name,
+                "model": _scope_model,
+                "reply_chars": len(result) if isinstance(result, str) else None,
+            },
+            seconds=_time.monotonic() - _body_started,
+        )
         try:
             _log_llm_traffic(prompt, result, interface)
         except Exception as e:
@@ -2035,14 +2079,14 @@ async def _describe_attachment_images_with_iris(
                 else:
                     size_note = (
                         (
-                            " This is a small thumbnail/preview of a Telegram "
+                            " This is a small thumbnail/preview of a "
                             "sticker, so fine details may be unclear."
                         )
                         if is_thumb
                         else ""
                     )
                     effective_prompt = (
-                        "This is a Telegram sticker image. Stickers are often "
+                        "This is a sticker image. Stickers are often "
                         "small, simple, or stylized. Describe ONLY the most "
                         "prominent, clearly visible elements: main subject, "
                         "background color, and any obvious objects or text. "
@@ -2181,8 +2225,6 @@ def _persist_attachments_to_sandbox(attachments: list[dict]) -> list[str]:
         List of persisted absolute paths (possibly empty).
     """
     import base64 as _b64
-    import re as _re
-    import time as _time
 
     roots_raw = os.getenv("AGENT_FS_ROOTS") or ""
     if roots_raw.strip():
@@ -2215,13 +2257,10 @@ def _persist_attachments_to_sandbox(attachments: list[dict]) -> list[str]:
                 continue
 
             filename = str(att.get("filename") or "").strip() or "attachment"
-            # Sanitize: keep only safe filename characters (never a path).
-            safe_name = _re.sub(r"[^A-Za-z0-9._-]+", "_", filename).strip("._")
-            if not safe_name:
-                safe_name = "attachment"
             target_dir = sandbox_root / "attachments"
             target_dir.mkdir(parents=True, exist_ok=True)
-            target = target_dir / f"{int(_time.time() * 1000)}_{safe_name}"
+            # A short name, never a path: the model must be able to copy it exactly.
+            target = target_dir / _short_staged_name(filename)
             target.write_bytes(raw_bytes)
             att["path"] = str(target)
             persisted.append(str(target))
@@ -2231,6 +2270,108 @@ def _persist_attachments_to_sandbox(attachments: list[dict]) -> list[str]:
             )
             continue
     return persisted
+
+
+def _short_staged_name(filename: str) -> str:
+    """A short name for a file copied into the sandbox, with only its extension kept.
+
+    The model names the file back in a tool call, and a long title with dashes and
+    underscores gets mistyped (a live 38 MB ODT was lost to ``Volume_1-_Frammenti`` for
+    ``Volume_1_-_Frammenti``). The real title stays in what the model is told.
+    """
+    import re as _re
+
+    suffix = _re.sub(r"[^a-z0-9]", "", Path(filename or "").suffix.lower())[:8]
+    return f"att{secrets.token_hex(3)}{'.' + suffix if suffix else ''}"
+
+
+def _stage_unopened_attachments(message: Any) -> list[dict[str, Any]]:
+    """Copy the attachments the engines cannot take as input into the agent sandbox.
+
+    ``_extract_multimodal_attachments`` keeps only the kinds an engine can read inline
+    (images, audio, video, PDF and text); anything else, such as an OpenDocument or an
+    archive, used to be dropped without a word, so the synth never knew the file came with
+    the message. They are copied (the media storage is outside the sandbox the file actions
+    may read) under the first sandbox root and returned as ``{filename, mime_type, size,
+    path}`` so the turn can name them. Streams the copy, never reads a file into memory.
+    Fail-safe: a file that cannot be copied is skipped, never raises.
+    """
+
+    staged: list[dict[str, Any]] = []
+    try:
+        roots = agent_fs_roots()
+        if not roots:
+            return staged
+        target_dir = Path(roots[0]).resolve() / "attachments"
+        for attachment in getattr(message, "attachments", None) or []:
+            if not isinstance(attachment, dict):
+                continue
+            source = attachment.get("path")
+            filename = str(attachment.get("filename") or attachment.get("name") or "")
+            mime_type = str(
+                attachment.get("content_type") or attachment.get("mime_type") or ""
+            ) or get_mime_type(source, filename)
+            if not source or (mime_type and is_supported_type(mime_type)):
+                continue
+            try:
+                origin = Path(str(source))
+                if not origin.is_file():
+                    continue
+                target_dir.mkdir(parents=True, exist_ok=True)
+                target = target_dir / _short_staged_name(filename or origin.name)
+                shutil.copyfile(origin, target)
+                try:
+                    # Reading the stored copy counts as use: the media quota evicts
+                    # the least recently used file first, never by age alone.
+                    os.utime(origin, None)
+                except OSError:
+                    pass
+                staged.append(
+                    {
+                        "filename": filename or origin.name,
+                        "mime_type": mime_type or "application/octet-stream",
+                        "size": target.stat().st_size,
+                        "path": str(target),
+                    }
+                )
+            except Exception as exc:  # noqa: BLE001 - one bad file must not stop the turn
+                log_warning(f"[plugin_instance] Could not stage attachment: {exc}")
+    except Exception as exc:  # noqa: BLE001
+        log_warning(f"[plugin_instance] Staging unopened attachments failed: {exc}")
+    return staged
+
+
+def _route_unopened_attachments(message: Any, context: Any) -> None:
+    """Send a turn that carries an announced file to the Agent Lane, with its path.
+
+    The actions that open a document are agent-scoped (they have external effects), so the
+    chat catalog does not carry them; only the Agent Lane can act on the note. Structural
+    (a file was announced), never the message text.
+    """
+    paths = getattr(message, "unopened_attachment_paths", None)
+    if not paths or not isinstance(context, dict):
+        return
+    context["agent_needed"] = True
+    known = context.get("attachment_paths")
+    known = list(known) if isinstance(known, list) else []
+    context["attachment_paths"] = known + [p for p in paths if p not in known]
+
+
+def _announce_unopened_attachments(message: Any) -> int:
+    """Tell the current turn about the files it cannot be shown. Returns how many."""
+    from core import attachment_notice
+
+    staged = _stage_unopened_attachments(message)
+    if not staged:
+        return 0
+    note = attachment_notice.received_note(staged)
+    original = getattr(message, "text", "") or ""
+    setattr(message, "text", f"{original}\n\n{note}" if original else note)
+    setattr(message, "unopened_attachment_paths", [item["path"] for item in staged])
+    log_info(
+        f"[plugin_instance] Announced {len(staged)} file(s) the engines cannot read"
+    )
+    return len(staged)
 
 
 async def _extract_multimodal_attachments(
@@ -2244,60 +2385,46 @@ async def _extract_multimodal_attachments(
     Args:
         bot: The bot instance (used for downloading files)
         message: The message object from the interface
-        interface_name: The interface identifier (e.g., 'telegram_bot', 'discord_bot')
+        interface_name: The interface identifier
 
     Returns:
         List of attachment dicts with keys: {mime_type, data, filename}
     """
     try:
-        image_processor = get_image_processor()
+        # What an extension delivers: the attachments are files it saved for us
+        # (``path``, ``filename``, ``mime_type``); read them into the unified format.
+        attachments = []
+        if hasattr(message, "attachments"):
+            for attachment in getattr(message, "attachments") or []:
+                if not isinstance(attachment, dict):
+                    continue
 
-        if interface_name in ("telegram_bot", "telegram"):
-            return await extract_multimodal_from_telegram(bot, message, image_processor)
-        elif interface_name == "discord_bot":
-            return await extract_multimodal_from_discord(message, image_processor)
-        else:
-            # Generic fallback for other interfaces
-            log_debug(
-                f"[plugin_instance] No multimodal extractor for interface: {interface_name}"
-            )
+                mime_type = str(
+                    attachment.get("content_type") or attachment.get("mime_type") or ""
+                )
+                filename = attachment.get("filename") or attachment.get("name") or ""
+                if not mime_type:
+                    mime_type = get_mime_type(attachment.get("path"), filename)
+                if not mime_type or not is_supported_type(mime_type):
+                    continue
 
-            attachments = []
-            if hasattr(message, "attachments"):
-                for attachment in getattr(message, "attachments") or []:
-                    if not isinstance(attachment, dict):
-                        continue
+                normalized = dict(attachment)
+                normalized["mime_type"] = mime_type
 
-                    mime_type = str(
-                        attachment.get("content_type")
-                        or attachment.get("mime_type")
-                        or ""
-                    )
-                    filename = (
-                        attachment.get("filename") or attachment.get("name") or ""
-                    )
-                    if not mime_type:
-                        mime_type = get_mime_type(attachment.get("path"), filename)
-                    if not mime_type or not is_supported_type(mime_type):
-                        continue
+                if "data" not in normalized and normalized.get("path"):
+                    try:
+                        path = Path(str(normalized["path"]))
+                        if path.exists() and path.is_file():
+                            normalized["data"] = base64.b64encode(
+                                path.read_bytes()
+                            ).decode("utf-8")
+                    except Exception as exc:
+                        log_warning(
+                            f"[plugin_instance] Failed to inline attachment data: {exc}"
+                        )
 
-                    normalized = dict(attachment)
-                    normalized["mime_type"] = mime_type
-
-                    if "data" not in normalized and normalized.get("path"):
-                        try:
-                            path = Path(str(normalized["path"]))
-                            if path.exists() and path.is_file():
-                                normalized["data"] = base64.b64encode(
-                                    path.read_bytes()
-                                ).decode("utf-8")
-                        except Exception as exc:
-                            log_warning(
-                                f"[plugin_instance] Failed to inline attachment data: {exc}"
-                            )
-
-                    attachments.append(normalized)
-            return attachments
+                attachments.append(normalized)
+        return attachments
     except Exception as e:
         log_warning(f"[plugin_instance] Failed to extract multimodal attachments: {e}")
         return []

@@ -656,3 +656,61 @@ async def test_snapshot_keeps_the_item_in_flight_until_it_is_completed(
         mq._clear_item_in_flight()
 
     assert [e["status"] for e in mq.snapshot_queue()] == ["pending"]
+
+
+@pytest.mark.asyncio
+async def test_snapshot_lists_the_running_item_first_then_waiting_by_priority(
+    monkeypatch,
+) -> None:
+    import asyncio
+
+    import core.message_queue as mq
+
+    queue: asyncio.PriorityQueue = asyncio.PriorityQueue()
+    monkeypatch.setattr(mq, "_queue", queue)
+    msg = lambda text: type("M", (), {"text": text})()  # noqa: E731
+
+    def item(text: str, stamp: float) -> dict:
+        return {
+            "chat_id": text,
+            "interface": "x",
+            "message": msg(text),
+            "timestamp": stamp,
+        }
+
+    # Enqueued in arrival order, with the least urgent first.
+    await queue.put((mq._heap_key(mq.PRIORITY_LOW), 1, item("low", 1.0)))
+    await queue.put((mq._heap_key(mq.PRIORITY_GENERAL), 2, item("general-a", 2.0)))
+    await queue.put((mq._heap_key(mq.PRIORITY_HIGH), 3, item("high", 3.0)))
+    await queue.put((mq._heap_key(mq.PRIORITY_GENERAL), 4, item("general-b", 4.0)))
+
+    # A lower band is being processed: it still leads the list.
+    mq._note_item_in_flight(item("running", 0.0), mq.PRIORITY_BACKGROUND)
+    try:
+        snap = mq.snapshot_queue()
+    finally:
+        mq._clear_item_in_flight()
+
+    assert [e["text_preview"] for e in snap] == [
+        "running",
+        "high",
+        "general-a",
+        "general-b",
+        "low",
+    ]
+    assert snap[0]["status"] == "processing"
+    assert [e["priority_label"] for e in snap[1:]] == [
+        "High",
+        "General",
+        "General",
+        "Low",
+    ]
+
+
+def test_priority_value_is_the_inverse_of_priority_label() -> None:
+    import core.message_queue as mq
+
+    for band in (mq.PRIORITY_EMERGENCY, mq.PRIORITY_GENERAL, mq.PRIORITY_BACKGROUND):
+        assert mq.priority_value(mq.priority_label(band)) == band
+    assert mq.priority_value("nonsense") is None
+    assert mq.priority_value(None) is None

@@ -233,7 +233,7 @@ Interface Integration
 
 .. code-block:: python
 
-   # In matrix_interface.py
+   # In the official/matrix extension (<plugins repo>/extensions/matrix)
    await add_message_to_context(
        interface_path=interface_path,
        message_text=text,

@@ -6,11 +6,11 @@ const historyState = {
     _initialized: false,
     currentSubTab: 'diary',
     diary: { page: 1, per_page: 30, search: '', sort: 'desc' },
-    grillo: { page: 1, per_page: 20, search: '', beat_type: '', sort: 'desc' },
     dreams: { page: 1, per_page: 15, search: '', sort: 'desc' },
     chat: { page: 1, per_page: 50, search: '', interface_path: '', sort: 'desc' },
     vessel: { page: 1, per_page: 20, search: '', environment: '', sort: 'desc' },
     queue: { search: '', priority: '', loaded: false, pollTimer: null, pollMs: 3000, inFlight: false },
+    turns: { status: '', search: '', limit: 100 },
     goals: { loaded: false },
     calendar: { year: null, month: null, events: [], loaded: false },
     growth: { current: null, entries: [], currentLikes: [], currentDislikes: [], pendingProposal: null }
@@ -97,9 +97,6 @@ function initializeHistoryTab() {
 
     document.getElementById('history-diary-sort')?.addEventListener('change', () => { historyState.diary.sort = document.getElementById('history-diary-sort').value; historyState.diary.page = 1; loadHistoryDiary(); });
 
-    document.getElementById('history-grillo-search')?.addEventListener('input', SynthUtils.debounce(() => { historyState.grillo.search = document.getElementById('history-grillo-search').value; historyState.grillo.page = 1; loadHistoryGrillo(); }, 500));
-    document.getElementById('history-grillo-beat-type')?.addEventListener('change', () => { historyState.grillo.beat_type = document.getElementById('history-grillo-beat-type').value; historyState.grillo.page = 1; loadHistoryGrillo(); });
-    document.getElementById('history-grillo-sort')?.addEventListener('change', () => { historyState.grillo.sort = document.getElementById('history-grillo-sort').value; historyState.grillo.page = 1; loadHistoryGrillo(); });
 
     document.getElementById('history-dreams-search')?.addEventListener('input', SynthUtils.debounce(() => { historyState.dreams.search = document.getElementById('history-dreams-search').value; historyState.dreams.page = 1; loadHistoryDreams(); }, 500));
     document.getElementById('history-dreams-sort')?.addEventListener('change', () => { historyState.dreams.sort = document.getElementById('history-dreams-sort').value; historyState.dreams.page = 1; loadHistoryDreams(); });
@@ -120,9 +117,12 @@ function initializeHistoryTab() {
 
     // Queue controls (read-only snapshot, live auto-refreshing — see repo memory
     // webui-agent-tab-polling: diff-aware, selection-safe render, no blind innerHTML).
-    document.getElementById('history-queue-search')?.addEventListener('input', SynthUtils.debounce(() => { historyState.queue.search = document.getElementById('history-queue-search').value; loadHistoryQueue(); }, 400));
     document.getElementById('history-queue-priority')?.addEventListener('change', () => { historyState.queue.priority = document.getElementById('history-queue-priority').value; loadHistoryQueue(); });
     document.getElementById('history-queue-refresh')?.addEventListener('click', () => { loadHistoryQueue(); });
+
+    document.getElementById('history-turns-search')?.addEventListener('input', SynthUtils.debounce(() => { historyState.turns.search = historyState.queue.search = document.getElementById('history-turns-search').value; loadHistoryTurns(); loadHistoryQueue(); }, 400));
+    document.getElementById('history-turns-status')?.addEventListener('change', () => { historyState.turns.status = document.getElementById('history-turns-status').value; loadHistoryTurns(); });
+    document.getElementById('history-turns-refresh')?.addEventListener('click', () => { loadHistoryTurns(); loadHistoryQueue(); });
 
     // Calendar controls
     document.getElementById('calendar-prev')?.addEventListener('click', () => shiftCalendarMonth(-1));
@@ -258,8 +258,8 @@ function openCalendarDayModal(dayStr, dayEvents) {
                 : (ev.delivered
                     ? '<br><small style="color:#7ec87e;" title="Already delivered / processed">✓ processed</small>'
                     : '<br><small style="opacity:0.6;" title="Not yet delivered">◷ pending</small>');
-            const editBtn = isExternal ? '' : `<button type="button" class="calendar-edit-event" data-event-id="${ev.id}" title="Edit event">✏</button>`;
-            const delBtn = isExternal ? '' : `<button type="button" class="calendar-del-event" data-event-id="${ev.id}" title="Delete event">🗑</button>`;
+            const editBtn = isExternal ? '' : `<button type="button" class="pill calendar-edit-event" data-event-id="${ev.id}" title="Edit event">✏</button>`;
+            const delBtn = isExternal ? '' : `<button type="button" class="pill sm danger calendar-del-event" data-event-id="${ev.id}" title="Delete event">🗑</button>`;
             const evJson = encodeURIComponent(JSON.stringify(ev));
             return `<div class="calendar-event-row" data-event="${evJson}" style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.4rem 0;border-bottom:1px solid rgba(255,255,255,0.08);">
                 <span>${escapeHtml((ev.time ? ev.time + ' — ' : '') + (ev.description || '(untitled)'))}${recur}${badge}${statusBadge}</span>
@@ -275,7 +275,7 @@ function openCalendarDayModal(dayStr, dayEvents) {
         ${listHtml}
         <div class="calendar-modal-actions">
             <button type="button" class="calendar-modal-close">Close</button>
-            <button type="button" class="primary calendar-modal-add">＋ Add event</button>
+            <button type="button" class="pill pill-accent calendar-modal-add">＋ Add event</button>
         </div>
     `;
     const backdrop = showCalendarModal(body);
@@ -345,12 +345,12 @@ function openCalendarEventModal(prefillDate, existingEvent) {
                 <input type="checkbox" id="cal-ev-delivered" style="width:auto;margin:0;"${deliveredVal ? ' checked' : ''}>
                 <span>Processed (already delivered)</span>
             </label>
-            <button type="button" class="cal-ev-add-path" style="background:var(--accent);color:var(--accent-contrast, #fff);border:none;border-radius:6px;padding:0.35rem 0.7rem;font-size:0.8rem;cursor:pointer;white-space:nowrap;">Add Interface Path</button>
+            <button type="button" class="pill cal-ev-add-path" style="cursor:pointer; white-space:nowrap;">Add Interface Path</button>
         </div>` : ''}
         <div class="calendar-modal-error" style="color:#ff8080;font-size:0.8rem;margin-top:0.5rem;display:none;"></div>
         <div class="calendar-modal-actions">
             <button type="button" class="calendar-modal-close">Cancel</button>
-            <button type="button" class="primary calendar-modal-save">${saveLabel}</button>
+            <button type="button" class="pill pill-accent calendar-modal-save">${saveLabel}</button>
         </div>
     `;
     const backdrop = showCalendarModal(body);
@@ -415,7 +415,7 @@ function openCalendarSubscribeModal() {
         <label>Plain HTTPS URL</label>
         <div class="calendar-subscribe-url">${escapeHtml(httpsUrl)}</div>
         <div class="calendar-modal-actions">
-            <button type="button" class="primary" id="calendar-open-app">Open in calendar app</button>
+            <button type="button" class="pill pill-accent" id="calendar-open-app">Open in calendar app</button>
         </div>
 
         <hr style="margin:1.2rem 0;opacity:0.2;">
@@ -446,7 +446,7 @@ function openCalendarSubscribeModal() {
         <input type="password" id="ext-cal-pass" placeholder="stored encrypted" style="width:100%;box-sizing:border-box;">
         <div class="calendar-modal-actions">
             <button type="button" class="calendar-modal-close">Close</button>
-            <button type="button" id="ext-cal-add" class="primary">Add calendar</button>
+            <button type="button" id="ext-cal-add" class="pill pill-accent">Add calendar</button>
         </div>
     `;
     const backdrop = showCalendarModal(body);
@@ -542,7 +542,7 @@ async function loadExternalCalendars(backdrop) {
                     <span style="font-size:0.75rem;opacity:0.6;"> (${escapeHtml(c.cal_type)})</span>
                     ${c.last_error ? `<div style="font-size:0.72rem;color:#e57373;">${escapeHtml(String(c.last_error))}</div>` : ''}
                 </div>
-                <button type="button" class="ext-cal-del" data-id="${c.id}" style="padding:0.25rem 0.5rem;">Remove</button>
+                <button type="button" class="pill sm danger ext-cal-del" data-id="${c.id}">Remove</button>
             </div>
         `).join('');
         listEl.querySelectorAll('.ext-cal-del').forEach(btn => {
@@ -605,8 +605,8 @@ function openInterfacePathPicker(onSelect) {
         <div class="cal-ev-path-list" style="max-height:220px;overflow-y:auto;margin-top:0.4rem;border:1px solid var(--border,#333);border-radius:6px;background:var(--panel-bg,#1a1a1a);"></div>
         <div class="calendar-modal-error" style="color:#ff8080;font-size:0.8rem;margin-top:0.5rem;display:none;"></div>
         <div class="calendar-modal-actions">
-            <button type="button" class="cal-ev-path-cancel">Cancel</button>
-            <button type="button" class="primary cal-ev-path-ok">OK</button>
+            <button type="button" class="pill cal-ev-path-cancel">Cancel</button>
+            <button type="button" class="pill pill-accent cal-ev-path-ok">OK</button>
         </div>
     </div>`;
     backdrop.addEventListener('click', (e) => { if (e.target === backdrop) backdrop.remove(); });
@@ -688,17 +688,16 @@ function openInterfacePathPicker(onSelect) {
 }
 
 function loadHistoryData(subtab) {
-    // Leaving the Queue tab: stop its auto-refresh loop so it never polls in
+    // Leaving the Turns tab: stop the queue auto-refresh loop so it never polls in
     // the background while another sub-tab is shown.
-    if (subtab !== 'queue') stopQueueAutoRefresh();
+    if (subtab !== 'turns') stopQueueAutoRefresh();
     if (subtab === 'diary') return loadHistoryDiary();
-    if (subtab === 'grillo') return loadHistoryGrillo();
+    if (subtab === 'turns') { loadHistoryQueue(); return loadHistoryTurns(); }
     if (subtab === 'calendar') return loadHistoryCalendar();
     if (subtab === 'dreams') return loadHistoryDreams();
     if (subtab === 'growth') return loadHistoryGrowth();
     if (subtab === 'chat') return loadHistoryChat();
     if (subtab === 'vessel') return loadHistoryVessel();
-    if (subtab === 'queue') return loadHistoryQueue();
     if (subtab === 'goals') return loadHistoryGoals();
     if (subtab === 'agent') {
         try { if (window.SynthWebUI && typeof window.SynthWebUI.initAgentTab === 'function') window.SynthWebUI.initAgentTab(); } catch (e) { /* ignore */ }
@@ -735,52 +734,6 @@ async function loadHistoryDiary() {
     } catch (error) {
         console.error('Failed to load diary:', error);
         content.innerHTML = '<div class="empty-state"><div class="icon">⚠️</div><p>Failed to load diary</p></div>';
-    }
-}
-
-async function loadHistoryGrillo() {
-    const content = document.getElementById('history-grillo-content'); if (!content) return;
-    console.log('[History] loadHistoryGrillo called with state:', historyState.grillo);
-    content.innerHTML = '<div class="loading-state"><div class="loading-spinner"></div><p>Loading grillo activity...</p></div>';
-    const params = new URLSearchParams({ page: historyState.grillo.page, per_page: historyState.grillo.per_page, search: historyState.grillo.search, beat_type: historyState.grillo.beat_type, sort: historyState.grillo.sort });
-    try {
-        const response = await fetch(`/api/history/grillo?${params}`);
-        const data = await response.json();
-        console.log('[History] grillo response:', data);
-        if (data && data.success) {
-            const beatSelect = document.getElementById('history-grillo-beat-type');
-            if (beatSelect && Array.isArray(data.beat_types)) {
-                // Replace existing options (preserve the default first option)
-                const defaultOption = beatSelect.options && beatSelect.options[0] ? beatSelect.options[0] : null;
-                beatSelect.innerHTML = '';
-                if (defaultOption) beatSelect.appendChild(defaultOption);
-                const existing = new Set();
-                data.beat_types.forEach(bt => {
-                    const trimmed = String(bt).trim();
-                    if (!trimmed || existing.has(trimmed)) return;
-                    const option = document.createElement('option');
-                    option.value = trimmed;
-                    option.textContent = trimmed.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-                    beatSelect.appendChild(option);
-                    existing.add(trimmed);
-                });
-            }
-            if (Array.isArray(data.entries) && data.entries.length > 0) {
-                content.innerHTML = data.entries.map(entry => renderGrilloEntry(entry)).join('');
-                content.classList.add('history-populated');
-                try { content.scrollTop = 0; content.tabIndex = -1; setTimeout(() => { try { content.focus(); } catch (e) {} }, 50); } catch (e) {}
-                renderPagination('grillo', data.page, data.total_pages, data.total_count);
-            } else {
-                content.classList.remove('history-populated');
-                content.innerHTML = '<div class="empty-state"><div class="icon">🦗</div><p>No grillo activity found</p></div>';
-            }
-        } else {
-            console.warn('[History] grillo response indicates failure or unexpected shape:', data);
-            content.innerHTML = '<div class="empty-state"><div class="icon">⚠️</div><p>Failed to load grillo activity</p></div>';
-        }
-    } catch (error) {
-        console.error('Failed to load grillo history:', error);
-        content.innerHTML = '<div class="empty-state"><div class="icon">⚠️</div><p>Failed to load grillo activity</p></div>';
     }
 }
 
@@ -825,7 +778,7 @@ function renderDreamEntry(entry) {
                 <div class="history-entry-meta">
                     <div class="history-entry-date">🌙 ${timestamp}</div>
                 </div>
-                ${entry.id ? `<button type="button" class="history-delete-btn" title="Delete this dream" onclick="window.SynthWebUI.deleteDreamEntry(${entry.id})">🗑</button>` : ''}
+                ${entry.id ? `<button type="button" class="pill sm danger history-delete-btn" title="Delete this dream" onclick="window.SynthWebUI.deleteDreamEntry(${entry.id})">🗑</button>` : ''}
             </div>
             <div class="history-entry-content${contentClass}">${safeContent || '<em style="opacity:0.5">No dream content</em>'}</div>
             ${entry.has_diary && entry.diary_entry_id ? `<div class="history-entry-detail" style="margin-top: 0.75rem; opacity: 0.7;"><small>📝 Diary entry ID: ${entry.diary_entry_id}</small></div>` : ''}
@@ -879,8 +832,8 @@ function renderGrowthPanel() {
             <textarea id="growth-current-editor" class="search-input" style="width:100%;min-height:200px;resize:vertical;font-family:inherit;line-height:1.5;">${escapeHtml(current)}</textarea>
             ${proposalHtml}
             <div style="margin-top:0.75rem;display:flex;gap:0.5rem;">
-                <button type="button" class="calendar-action-btn" onclick="window.SynthWebUI.saveGrowthCurrent()">💾 Save as current</button>
-                <button type="button" id="growth-run-now-btn" class="calendar-action-btn" onclick="window.SynthWebUI.runGrowthNow()">🌱 Run now</button>
+                <button type="button" class="pill calendar-action-btn" onclick="window.SynthWebUI.saveGrowthCurrent()">💾 Save as current</button>
+                <button type="button" id="growth-run-now-btn" class="pill calendar-action-btn" onclick="window.SynthWebUI.runGrowthNow()">🌱 Run now</button>
             </div>
         </div>
     `;
@@ -998,7 +951,7 @@ function renderGrowthHistoryEntry(entry) {
                     <div class="history-entry-date">🌱 ${timestamp}${currentBadge}</div>
                     <div class="history-entry-detail" style="opacity:0.7;"><small>${escapeHtml(meta)}</small></div>
                 </div>
-                ${entry.is_current ? '' : `<div style="display:flex;gap:0.5rem;"><button type="button" class="calendar-action-btn" onclick="window.SynthWebUI.revertGrowthState(${entry.id})">↩ Revert to this</button><button type="button" class="history-delete-btn" title="Delete this entry" onclick="window.SynthWebUI.deleteGrowthState(${entry.id})">🗑</button></div>`}
+                ${entry.is_current ? '' : `<div style="display:flex;gap:0.5rem;"><button type="button" class="pill calendar-action-btn" onclick="window.SynthWebUI.revertGrowthState(${entry.id})">↩ Revert to this</button><button type="button" class="pill sm danger history-delete-btn" title="Delete this entry" onclick="window.SynthWebUI.deleteGrowthState(${entry.id})">🗑</button></div>`}
             </div>
             <div class="history-entry-content${contentClass}">${safeContent || '<em style="opacity:0.5">No content</em>'}</div>
             ${listsHtml}
@@ -1092,10 +1045,6 @@ function deleteDiaryDay(id) {
     deleteHistoryItem('/api/history/diary/' + id, loadHistoryDiary, 'Delete the entire diary entry for this day? This cannot be undone.');
 }
 
-function deleteGrilloEntry(id) {
-    deleteHistoryItem('/api/history/grillo/' + id, loadHistoryGrillo, 'Delete this grillo activity entry? This cannot be undone.');
-}
-
 function deleteDreamEntry(id) {
     deleteHistoryItem('/api/history/dreams/' + id, loadHistoryDreams, 'Delete this dream entry? This cannot be undone.');
 }
@@ -1123,7 +1072,7 @@ async function loadHistoryChat() {
             const defaultOpt = interfaceSelect.options && interfaceSelect.options[0] ? interfaceSelect.options[0] : null;
             interfaceSelect.innerHTML = '';
             if (defaultOpt) interfaceSelect.appendChild(defaultOpt);
-            data.interface_paths.forEach(path => { const option = document.createElement('option'); option.value = path; option.textContent = path; interfaceSelect.appendChild(option); });
+            data.interface_paths.forEach(path => { const option = document.createElement('option'); option.value = path; const pretty = data.interface_labels && data.interface_labels[path]; option.textContent = pretty ? `${pretty} (${path})` : path; interfaceSelect.appendChild(option); });
         }
         if (data && data.success && Array.isArray(data.messages) && data.messages.length > 0) {
             content.innerHTML = data.messages.map(msg => renderChatMessage(msg)).join('');
@@ -1169,94 +1118,10 @@ function renderDiaryDayEntry(entry) {
             <div class="diary-day-header">
                 <span class="diary-day-icon">📔</span>
                 <span class="diary-day-label">${dayLabel}</span>
-                ${entry.id ? `<button type="button" class="history-delete-btn" title="Delete this day" onclick="window.SynthWebUI.deleteDiaryDay(${entry.id})">🗑</button>` : ''}
+                ${entry.id ? `<button type="button" class="pill sm danger history-delete-btn" title="Delete this day" onclick="window.SynthWebUI.deleteDiaryDay(${entry.id})">🗑</button>` : ''}
             </div>
             <div class="diary-day-content">${contentHtml || '<em>No entry for this day</em>'}</div>
             ${safeThought ? `<div class="diary-day-thought"><strong>💭</strong> ${safeThought}</div>` : ''}
-        </div>
-    `;
-}
-
-function renderGrilloEntry(entry) {
-    const timestamp = formatTimestamp(entry.executed_at);
-    const beatTypeLabel = entry.beat_type.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-    const rawResponse = (entry.response_text || '') || '';
-    const diaryContent = (entry.diary_content || '') || '';
-    let displayResponse = rawResponse || diaryContent || '';
-    let safePrompt = escapeHtml(entry.prompt_text || ''); safePrompt = safePrompt.replace(/^[\s\u00A0]+/, '').replace(/[\n\r]+$/, ''); const promptIsLong = safePrompt.split('\n').length > 6 || safePrompt.length > 600; const promptClass = promptIsLong ? ' grillo-prompt--limited' : '';
-    let safeResponse = escapeHtml(displayResponse || ''); safeResponse = safeResponse.replace(/^[\s\u00A0]+/, '').replace(/[\n\r]+$/, ''); const responseIsLong = safeResponse.split('\n').length > 6 || safeResponse.length > 600; const responseClass = responseIsLong ? ' grillo-response--limited' : '';
-    const actionsBlock = renderGrilloActions(entry.actions || []);
-
-    return `
-        <div class="history-entry">
-            <div class="history-entry-header">
-                <div class="history-entry-meta">
-                    <div class="history-entry-date">🦗 ${timestamp}</div>
-                    <span class="history-entry-type">${beatTypeLabel}</span>
-                </div>
-                ${entry.id ? `<button type="button" class="history-delete-btn" title="Delete this entry" onclick="window.SynthWebUI.deleteGrilloEntry(${entry.id})">🗑</button>` : ''}
-            </div>
-            <div class="grillo-prompt${promptClass}">${safePrompt}</div>
-            ${safeResponse ? `
-            <div style="margin-top: 0.75rem;">
-                <div style="font-size: 0.85rem; color: var(--text-soft); margin-bottom: 0.5rem; font-weight: 500;">Response:</div>
-                <div class="grillo-response${responseClass}">${safeResponse}</div>
-            </div>
-            ` : ''}
-            ${actionsBlock}
-            ${entry.has_diary ? `
-                <div class="history-entry-detail" style="margin-top: 1rem;">
-                    <strong>📝 Reflection created</strong>
-                    ${entry.diary_entry_id ? `<small> (ID: ${entry.diary_entry_id})</small>` : ''}
-                </div>
-            ` : '<div class="history-entry-detail" style="margin-top: 0.5rem; opacity: 0.6;"><em>No diary entry created yet</em></div>'}
-        </div>
-    `;
-}
-
-function renderGrilloActions(actions) {
-    if (!Array.isArray(actions) || actions.length === 0) {
-        return `
-            <div class="grillo-actions">
-                <div class="grillo-actions-header">
-                    <span>Grillo Actions</span>
-                </div>
-                <div class="history-entry-detail" style="margin: 0; opacity: 0.7;"><em>No actions proposed</em></div>
-            </div>
-        `;
-    }
-
-    const counts = actions.reduce((acc, action) => { const key = (action.status || 'pending').toLowerCase(); acc[key] = (acc[key] || 0) + 1; return acc; }, {});
-    const countChips = ['pending', 'processed', 'failed'].filter(key => counts[key]).map(key => `<span>${key}: ${counts[key]}</span>`).join('');
-
-    const items = actions.map(action => {
-        const status = (action.status || 'pending').toLowerCase();
-        const typeLabel = escapeHtml(action.action_type || 'unknown');
-        const payload = formatJsonBlock(action.payload);
-        const result = formatJsonBlock(action.result);
-        const errorText = action.error_text ? escapeHtml(action.error_text) : '';
-        const createdAt = action.created_at ? formatTimestamp(action.created_at) : '';
-        return `
-            <div class="grillo-action-item">
-                <div class="grillo-action-header">
-                    <span class="grillo-action-type">${typeLabel}</span>
-                    <span class="grillo-action-status ${status}">${status}</span>
-                    ${createdAt ? `<span style="font-size: 0.7rem; color: var(--text-soft);">${createdAt}</span>` : ''}
-                </div>
-                ${payload ? `<div class="grillo-action-detail"><strong>Payload:</strong>\n${payload}</div>` : ''}
-                ${result ? `<div class="grillo-action-detail"><strong>Result:</strong>\n${result}</div>` : ''}
-                ${errorText ? `<div class="grillo-action-detail"><strong>Error:</strong> ${errorText}</div>` : ''}
-            </div>
-        `;
-    }).join('');
-
-    return `
-        <div class="grillo-actions">
-            <div class="grillo-actions-header">
-                <span>Grillo Actions</span>
-                ${countChips ? `<div class="grillo-actions-counts">${countChips}</div>` : ''}
-            </div>
-            <div class="grillo-actions-list">${items}</div>
         </div>
     `;
 }
@@ -1290,7 +1155,10 @@ async function loadHistoryVessel() {
                 });
             }
             if (Array.isArray(data.sessions) && data.sessions.length > 0) {
-                content.innerHTML = data.sessions.map(session => renderVesselSession(session)).join('');
+                // Only the most recent session starts open; the earlier ones are folded.
+                const stamp = (s) => { const t = Date.parse(s && (s.last_at || s.started_at)); return Number.isFinite(t) ? t : -Infinity; };
+                const latest = data.sessions.reduce((best, s) => (stamp(s) > stamp(best) ? s : best), data.sessions[0]);
+                content.innerHTML = data.sessions.map(session => renderVesselSession(session, session === latest)).join('');
                 content.classList.add('history-populated');
                 try { content.scrollTop = 0; content.tabIndex = -1; setTimeout(() => { try { content.focus(); } catch (e) {} }, 50); } catch (e) {}
                 renderPagination('vessel', data.page, data.total_pages, data.total_count);
@@ -1356,12 +1224,19 @@ function _queueRenderIfChanged(el, html) {
     return true;
 }
 
+// What waits in the queue. The item the consumer is working on is not listed: it is the
+// live card under "Running now", and showing it twice only makes a visual duplicate.
+function _queueWaiting(data) {
+    const items = data && Array.isArray(data.items) ? data.items : [];
+    return items.filter((it) => !(it && it.status === 'processing'));
+}
+
 // Build the full inner markup for the queue content pane from a response.
 function _queueBuildHtml(data) {
     if (!(data && data.success)) {
         return '<div class="empty-state"><div class="icon">⚠️</div><p>Failed to load queue</p></div>';
     }
-    const items = Array.isArray(data.items) ? data.items : [];
+    const items = _queueWaiting(data);
     if (items.length === 0) {
         return '<div class="empty-state"><div class="icon">📥</div><p>Queue is empty</p></div>';
     }
@@ -1371,6 +1246,17 @@ function _queueBuildHtml(data) {
 
 // Fetch + render one queue snapshot. `silent` skips the loading spinner (used
 // by the auto-refresh poll so live ticks don't flash a spinner every time).
+// Finished turns: expandable cards (res/synth_webui/js/turn_cards.js), newest first, each
+// labelled processed or failed.
+async function loadHistoryTurns() {
+    const content = document.getElementById('history-turns-content'); if (!content) return;
+    if (!window.SynthTurnCards) {
+        content.innerHTML = '<div class="empty-state"><div class="icon">⚠️</div><p>The turn cards script did not load</p></div>';
+        return;
+    }
+    await window.SynthTurnCards.loadFinished(content, historyState.turns);
+}
+
 async function loadHistoryQueue(silent) {
     const content = document.getElementById('history-queue-content'); if (!content) return;
     if (historyState.queue.inFlight) return; // avoid overlapping polls
@@ -1379,13 +1265,17 @@ async function loadHistoryQueue(silent) {
         content.__lastRenderedHtml = null;
     }
     historyState.queue.inFlight = true;
+    let queueSig = null;
     const params = new URLSearchParams({ search: historyState.queue.search || '', priority: historyState.queue.priority || '' });
     try {
         const response = await fetch(`/api/history/queue?${params}`);
         const data = await response.json();
         historyState.queue.loaded = true;
+        // What is being worked on now: when it changes, a turn started or moved on.
+        queueSig = ((data && data.items) || []).filter((it) => it && it.status === 'processing')
+            .map((it) => `${it.enqueued_at}:${it.interface_path}`).join(',');
         const html = _queueBuildHtml(data);
-        const populated = !!(data && data.success && Array.isArray(data.items) && data.items.length > 0);
+        const populated = !!(data && data.success && _queueWaiting(data).length > 0);
         _queueRenderIfChanged(content, html);
         content.classList.toggle('history-populated', populated);
     } catch (error) {
@@ -1395,8 +1285,106 @@ async function loadHistoryQueue(silent) {
     } finally {
         historyState.queue.inFlight = false;
     }
+    // The turns running now, as cards that fill in step by step.
+    if (window.SynthTurnCards) {
+        const liveSig = await window.SynthTurnCards.loadLive(document.getElementById('history-queue-live'));
+        // A turn that started or finished since the last poll: past turns are reloaded so
+        // a turn that leaves the queue shows up there without a manual refresh. Once more
+        // shortly after, in case the finished card was not stored yet.
+        if (liveSig !== null && queueSig !== null) {
+            const sig = `${liveSig}|${queueSig}`;
+            const previous = historyState.queue.turnsSig;
+            historyState.queue.turnsSig = sig;
+            if (previous !== undefined && previous !== sig) {
+                loadHistoryTurns();
+                setTimeout(() => { if (historyState.currentSubTab === 'turns') loadHistoryTurns(); }, 1500);
+            }
+        }
+    }
+    // The agent tasks running now; a card opens the task in the Agent tab.
+    loadQueueAgentActivity();
     // (Re)arm the live auto-refresh loop; safe to call repeatedly.
     startQueueAutoRefresh();
+}
+
+// Agent tasks that are running now, from the same API the Agent tab reads. A task whose loop
+// is gone is shown as stalled, so a stuck row is not mistaken for work in progress.
+function _qaDuration(seconds) {
+    const n = Math.max(0, Math.round(Number(seconds) || 0));
+    if (n < 60) return `${n}s`;
+    const m = Math.floor(n / 60);
+    return m < 60 ? `${m}m ${n % 60}s` : `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+function _qaEscape(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function _qaCard(task) {
+    const act = task.activity;
+    const stalled = !act;
+    const phase = stalled ? 'stalled' : (act.phase || 'thinking');
+    const label = { waiting: 'waiting for the model', thinking: 'thinking', tool: 'running a command', stalled: 'stalled' }[phase] || phase;
+    const step = (act && act.iteration != null) ? `step ${act.iteration}${act.max_iterations ? ' of ' + act.max_iterations : ''} · ` : '';
+    const meta = stalled
+        ? 'marked running, but nothing is executing it any more'
+        : `${step}${_qaDuration(act.phase_seconds)} in this phase · ${_qaDuration(act.running_seconds)} since it started`;
+    const detail = (act && act.detail) ? `<div class="qa-detail">${phase === 'tool' ? '$ ' : ''}${_qaEscape(act.detail)}</div>` : '';
+    const origin = task.parent_task_id != null ? `sub-agent of #${_qaEscape(task.parent_task_id)}` : _qaEscape(task.source || '');
+    const dots = stalled ? '' : '<span class="agent-typing" aria-hidden="true"><span class="agent-dot"></span><span class="agent-dot"></span><span class="agent-dot"></span></span>';
+    return `<button type="button" class="queue-agent-card${stalled ? ' stalled' : ''}" data-agent-task="${_qaEscape(task.id)}" title="Open this task in the Agent tab">
+        ${dots}
+        <span class="qa-body">
+            <span class="qa-head"><span class="qa-name">#${_qaEscape(task.id)} ${_qaEscape(task.name || 'Agent task')}</span><span class="qa-badge ${_qaEscape(phase)}">${_qaEscape(label)}</span><span class="queue-priority-badge prio-background" title="Agent work is served after people's messages">Background</span></span>
+            <span class="qa-meta" style="display:block">${origin ? _qaEscape(origin) + ' · ' : ''}${_qaEscape(meta)}</span>
+            ${detail}
+        </span>
+        <span class="qa-open">Open in Agent ›</span>
+    </button>`;
+}
+
+// Go to the Agent sub-tab with one task selected.
+function openAgentTask(taskId) {
+    try {
+        if (window.SynthWebUI && typeof window.SynthWebUI.selectAgentTask === 'function') {
+            window.SynthWebUI.selectAgentTask(taskId);
+        }
+        const button = document.querySelector('.sub-nav-btn[data-subtab="agent"]');
+        if (button) button.click();
+        // The tab may only now have started: select again once it is up.
+        setTimeout(() => {
+            try { window.SynthWebUI && window.SynthWebUI.selectAgentTask && window.SynthWebUI.selectAgentTask(taskId); } catch (e) { /* ignore */ }
+        }, 400);
+    } catch (e) { console.error('Failed to open the agent task', e); }
+}
+
+async function loadQueueAgentActivity() {
+    const box = document.getElementById('history-queue-agent');
+    if (!box) return;
+    if (!box.__bound) {
+        box.__bound = true;
+        box.addEventListener('click', (ev) => {
+            const card = ev.target && ev.target.closest ? ev.target.closest('[data-agent-task]') : null;
+            if (card) openAgentTask(card.getAttribute('data-agent-task'));
+        });
+    }
+    try {
+        const response = await fetch('/api/agent/tasks');
+        const data = await response.json();
+        const running = ((data && data.tasks) || []).filter((t) => String(t.status || '').toLowerCase() === 'running');
+        if (!running.length) {
+            box.hidden = true;
+            box.__lastRenderedHtml = '';
+            box.textContent = '';
+            return;
+        }
+        const live = running.filter((t) => t.activity).length;
+        const title = `<div class="queue-agent-title">Agent activity · ${live} running${running.length > live ? ', ' + (running.length - live) + ' stalled' : ''}</div>`;
+        box.hidden = false;
+        _queueRenderIfChanged(box, title + running.map(_qaCard).join(''));
+    } catch (e) {
+        box.hidden = true;
+    }
 }
 
 // Start the live auto-refresh poll for the Queue sub-tab (idempotent). Only
@@ -1404,7 +1392,7 @@ async function loadHistoryQueue(silent) {
 function startQueueAutoRefresh() {
     if (historyState.queue.pollTimer) return;
     historyState.queue.pollTimer = setInterval(() => {
-        if (historyState.currentSubTab !== 'queue') { stopQueueAutoRefresh(); return; }
+        if (historyState.currentSubTab !== 'turns') { stopQueueAutoRefresh(); return; }
         if (document.hidden) return; // don't poll a backgrounded tab
         loadHistoryQueue(true);
     }, historyState.queue.pollMs);
@@ -1430,7 +1418,8 @@ function renderQueueItem(it) {
     // completed; the backlog behind it is "pending".
     const processing = !!(it && it.status === 'processing');
     const pos = processing ? '▶' : (it && it.position != null ? `#${it.position}` : '');
-    const label = escapeHtml((it && it.priority_label) || String((it && it.priority) || ''));
+    const baseLabel = (it && it.priority_label) || String((it && it.priority) || '');
+    const label = escapeHtml((it && it.priority != null && it.priority_label) ? `${it.priority} - ${baseLabel}` : baseLabel);
     const prioClass = queuePriorityClass(it && it.priority_label);
 
     // "Who enqueued": interface + interface_path + chat_name.
@@ -1515,7 +1504,7 @@ function scopeIconUrl(scope) {
 // Render ONE embodiment session (login -> logout) as a single block containing
 // every activity of that session, so we never produce an infinite list of
 // one-event-per-block cards.
-function renderVesselSession(session) {
+function renderVesselSession(session, open) {
     const environment = String(session.environment || 'unknown');
     const envLabel = escapeHtml(environment.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()));
     const startTs = formatTimestamp(session.started_at);
@@ -1532,7 +1521,7 @@ function renderVesselSession(session) {
             const at = formatTimestamp(a.created_at);
             const summary = escapeHtml(a.summary || '');
             const eventTypeLabel = escapeHtml((a.event_type || 'event').replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()));
-            const del = a.id ? `<button type="button" class="history-delete-btn" title="Delete this activity" onclick="window.SynthWebUI.deleteVesselEntry(${a.id})">🗑</button>` : '';
+            const del = a.id ? `<button type="button" class="pill sm danger history-delete-btn" title="Delete this activity" onclick="window.SynthWebUI.deleteVesselEntry(${a.id})">🗑</button>` : '';
             return `
                 <div class="vessel-activity">
                     <span class="vessel-activity-time">${at}</span>
@@ -1545,19 +1534,20 @@ function renderVesselSession(session) {
         : '<div class="vessel-activity-empty">No activity recorded for this session.</div>';
 
     return `
-        <div class="vessel-session">
-            <div class="vessel-session-header">
+        <details class="vessel-session"${open ? ' open' : ''}>
+            <summary class="vessel-session-header">
                 <div class="vessel-session-title">
+                    <span class="vessel-session-chevron" aria-hidden="true">▸</span>
                     ${iconHtml}
                     <span>${iconUrl ? '' : '🌀 '}${envLabel}</span>
                     <span class="history-entry-type">${activities.length} ${activities.length === 1 ? 'activity' : 'activities'}</span>
                 </div>
                 <span class="vessel-session-time">${timeRange}</span>
-            </div>
+            </summary>
             <div class="vessel-session-activities">
                 ${activitiesHtml}
             </div>
-        </div>
+        </details>
     `;
 }
 
@@ -1661,7 +1651,7 @@ function renderGoalsGroup(group) {
     const cardsHtml = goals.map(g => renderGoalCard(g, group)).join('');
     const abandonedCount = goals.filter(g => String(g.status || '') === 'abandoned').length;
     const clearBtn = abandonedCount > 0
-        ? `<button class="goals-clear-abandoned-btn" onclick="clearAbandonedGoals()" title="Delete all abandoned goals">🗑️ Clear abandoned (${abandonedCount})</button>`
+        ? `<button class="pill goals-clear-abandoned-btn" onclick="clearAbandonedGoals()" title="Delete all abandoned goals">🗑️ Clear abandoned (${abandonedCount})</button>`
         : '';
     return `
         <div class="goals-world">
@@ -1756,7 +1746,7 @@ function renderGoalCard(goal, group) {
 
     const goalId = goal.id;
     const deleteBtn = (!isActive && goalId != null)
-        ? `<button class="goal-delete-btn" onclick="deleteGoal(${goalId})" title="Delete this goal">🗑️</button>`
+        ? `<button class="pill sm danger goal-delete-btn" onclick="deleteGoal(${goalId})" title="Delete this goal">🗑️</button>`
         : '';
 
     return `
@@ -1837,13 +1827,16 @@ function renderChatMessage(msg) {
         const replyText = escapeHtml(replyTo.text || '');
         replyQuoteHtml = `<div class="chat-reply-quote"><span class="chat-reply-sender">${replySender}</span><span class="chat-reply-text">${replyText}</span></div>`;
     }
+    const chatPath = String(msg.interface_path || '');
+    const chatLabel = String(msg.interface_display || chatPath);
+    const chatPathHtml = chatPath
+        ? `<span class="chat-path" data-label="${escapeHtml(chatLabel)}" data-path="${escapeHtml(chatPath)}" title="${escapeHtml(chatPath)} (click to copy)" onclick="window.SynthWebUI.copyInterfacePath(this)">${escapeHtml(chatLabel)}</span>`
+        : '';
     return `
         <div class="chat-message">
-            <div class="chat-sender">${escapeHtml(msg.sender_name || 'Unknown')}</div>
+            <div class="chat-sender">${escapeHtml(msg.sender_name || 'Unknown')}${chatPathHtml}</div>
             <div class="chat-body">
-                ${replyQuoteHtml}<div class="chat-text${longClass}" title="${safeMessage}">
-                ${safeMessage}
-            </div>
+                ${replyQuoteHtml}<div class="chat-text${longClass}" title="${safeMessage}">${safeMessage}</div>
             </div>
             <div class="chat-time">${timestamp}</div>
         </div>
@@ -1855,11 +1848,11 @@ function renderPagination(type, currentPage, totalPages, totalCount) {
     if (!paginationDiv) return;
     if (totalPages <= 1) { paginationDiv.innerHTML = ''; return; }
     paginationDiv.innerHTML = `
-        <button class="pagination-btn" ${currentPage <= 1 ? 'disabled' : ''} onclick="changePage('${type}', ${currentPage - 1})">
+        <button class="pill pagination-btn" ${currentPage <= 1 ? 'disabled' : ''} onclick="changePage('${type}', ${currentPage - 1})">
             ← Previous
         </button>
         <span class="pagination-info">Page ${currentPage} of ${totalPages} (${totalCount} total)</span>
-        <button class="pagination-btn" ${currentPage >= totalPages ? 'disabled' : ''} onclick="changePage('${type}', ${currentPage + 1})">
+        <button class="pill pagination-btn" ${currentPage >= totalPages ? 'disabled' : ''} onclick="changePage('${type}', ${currentPage + 1})">
             Next →
         </button>
     `;
@@ -1874,6 +1867,28 @@ window.changePage = changePage;
 window.deleteGoal = deleteGoal;
 window.clearAbandonedGoals = clearAbandonedGoals;
 
+// Copy a chat's numeric interface path (kept in data-path) to the clipboard and say so in place.
+function copyInterfacePath(el) {
+    const path = el && el.dataset ? el.dataset.path : '';
+    if (!path) return;
+    const done = () => {
+        el.textContent = 'copied';
+        el.classList.add('copied');
+        setTimeout(() => { el.textContent = el.dataset.label || path; el.classList.remove('copied'); }, 900);
+    };
+    const fallback = () => {
+        const area = document.createElement('textarea');
+        area.value = path; area.style.position = 'fixed'; area.style.opacity = '0';
+        document.body.appendChild(area); area.select();
+        try { document.execCommand('copy'); done(); } catch (e) { console.error('copy failed', e); }
+        area.remove();
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(path).then(done, fallback);
+    else fallback();
+}
+window.SynthWebUI = window.SynthWebUI || {};
+window.SynthWebUI.copyInterfacePath = copyInterfacePath;
+
 function debounce(func, wait) { let timeout; return function executedFunction(...args) { const later = () => { clearTimeout(timeout); func(...args); }; clearTimeout(timeout); timeout = setTimeout(later, wait); }; }
 
 function escapeHtml(text) { return SynthUtils.escapeHtml(text); }
@@ -1887,7 +1902,6 @@ window.SynthWebUI.saveGrowthCurrent = saveGrowthCurrent;
 window.SynthWebUI.runGrowthNow = runGrowthNow;
 window.SynthWebUI.revertGrowthState = revertGrowthState;
 window.SynthWebUI.deleteDiaryDay = deleteDiaryDay;
-window.SynthWebUI.deleteGrilloEntry = deleteGrilloEntry;
 window.SynthWebUI.deleteDreamEntry = deleteDreamEntry;
 window.SynthWebUI.deleteGrowthState = deleteGrowthState;
 window.SynthWebUI.deleteVesselEntry = deleteVesselEntry;

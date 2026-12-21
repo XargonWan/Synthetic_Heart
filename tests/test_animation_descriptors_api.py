@@ -14,8 +14,9 @@ def test_existing_descriptor_returns_file():
     r = client.get("/api/skins/Rei/animations/skin_change/Look%20Around.fbx.json")
     assert r.status_code == 200
     data = r.json()
-    assert data.get("play_once") is True
-    assert "intro" in data
+    # The file's own sections (play_once is gone: intro/outro already win over it)
+    assert data["intro"] == {"start_frame": 0, "end_frame": 60}
+    assert data["outro"] == {"start_frame": 61, "end_frame": 120}
 
 
 def test_missing_descriptor_returns_implicit():

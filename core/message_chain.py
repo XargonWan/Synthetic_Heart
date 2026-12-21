@@ -28,9 +28,16 @@ import asyncio
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, cast
 
+from core import turn_cards
 from core.logging_utils import log_debug, log_info, log_warning, log_error
 from core.config_manager import config_registry
 from core.beat_utils import is_outbound_beat
+from core.interface_traits import (
+    is_user_facing as interface_is_user_facing,
+    is_voice_input_tts_only,
+    message_action_if_known,
+    message_actions,
+)
 
 # Result constants
 ACTIONS_EXECUTED = "ACTIONS_EXECUTED"
@@ -73,20 +80,6 @@ def get_failed_message_text() -> str:
     return str(fallback)
 
 
-# Map of interface prefixes to their correct message action types. With the
-# unified send_message action every chat interface shares one action; the map
-# remains for special interfaces whose outbound verb differs (WebUI, radio).
-_INTERFACE_TO_MESSAGE_ACTION: Dict[str, str] = {
-    "telegram_bot": "send_message",
-    "telegram": "send_message",
-    "discord_bot": "send_message",
-    "synth_webui": "message_synth_webui",
-    "matrix_chat": "send_message",
-    "ollama_serve": "send_message",
-    # radio_host: speaking on-air is the equivalent of "sending a message"
-    "radio_host": "radio_speak",
-}
-
 _ACTION_TYPE_ALIASES: Dict[str, str] = {
     "diary": "create_personal_diary_entry",
     "diary_entry": "create_personal_diary_entry",
@@ -118,7 +111,7 @@ _ACTION_SYSTEM_KEYS = frozenset(
 def _resolve_message_action_for_path(interface_path: Optional[str]) -> Optional[str]:
     """Resolve the outbound message action type for an interface path.
 
-    Standard interfaces map through ``_INTERFACE_TO_MESSAGE_ACTION``. A Vessel
+    Interfaces map through the action they declare (``core.interface_traits``). A Vessel
     embodiment path (``vessel/<world>``) has no chat ``message_*`` action — its
     outbound reply is a spoken action ``vessel_<world>_say``. The world is taken
     structurally from the second path segment (no keyword matching). Returns
@@ -132,7 +125,7 @@ def _resolve_message_action_for_path(interface_path: Optional[str]) -> Optional[
         if len(parts) >= 2 and parts[1].strip():
             return f"vessel_{parts[1].strip()}_say"
         return None
-    return _INTERFACE_TO_MESSAGE_ACTION.get(prefix)
+    return message_action_if_known(prefix)
 
 
 def _collect_message_texts(actions: list) -> list:
@@ -360,7 +353,7 @@ def _auto_inject_interface_path(actions: list, interface_path: Optional[str]) ->
 
     Args:
         actions: List of action dicts to process
-        interface_path: The interface path from context (e.g., 'telegram_bot/5551234567')
+        interface_path: The interface path from context (e.g., 'example_chat/5551234567')
 
     Returns:
         The same list with interface_path injected in-place where missing
@@ -408,13 +401,13 @@ def _auto_inject_interface_path(actions: list, interface_path: Optional[str]) ->
 
 
 async def _canonicalize_alias_paths(actions: list) -> list:
-    """Map ``telegram/@jay`` style paths the model built to the stored id form.
+    """Map ``example_chat/@jay`` style paths the model built to the stored id form.
 
     The model is shown (and asked to build) readable alias paths; everything
     downstream — routing, origin comparison, beat target checks, history —
     keys on the canonical id path, so the conversion happens once, up front.
     An alias that is not known is left untouched (an interface may still be able
-    to resolve it, e.g. a public Telegram username).
+    to resolve it, e.g. a public username).
     """
     from core.interface_aliases import to_canonical_path
 
@@ -459,7 +452,7 @@ def _collect_beat_allowed_paths(ctx: Optional[dict]) -> Optional[set[str]]:
     # chat where the search was prompted, never redirected elsewhere. Without
     # this, the model can deliver the results to an unrelated conversation —
     # observed: a Grillo self-initiated search (origin ``grillo/-1``, no human
-    # requester) spammed Discord channels with unsolicited store/link messages
+    # requester) spammed chat channels with unsolicited store/link messages
     # pulled from the observer snippets. Scoping to the origin means a real
     # human chat delivers only there, while an internal origin (``grillo/-1``)
     # allows no outward message_* routing at all (there is no grillo message
@@ -629,7 +622,7 @@ def _drop_out_of_scope_leaked_actions(actions: list, ctx: Optional[dict]) -> lis
 
     The per-turn Fast-Lane prompt hides out-of-scope actions via the Hybrid-C
     scope gate (see ``core.prompt_engine._derive_default_prompt_action_types``):
-    on a plain chat turn (e.g. ``ollama_serve``) the ``vessel_*`` / ``agent_*``
+    on a plain chat turn (e.g. an HTTP API interface) the ``vessel_*`` / ``agent_*``
     actions are removed from the prompt, so a well-behaved model can only choose
     from the in-scope allowlist. A *state-retaining* external engine (e.g. the
     browser-driven zen endpoint, which cannot be reset from our side) keeps
@@ -694,12 +687,12 @@ def _normalize_message_unknown(actions: list, interface_path: Optional[str]) -> 
     """Normalize 'message_unknown' action types to the correct interface-specific type.
 
     Some LLMs fabricate action types like 'message_unknown' instead of using the
-    correct interface-specific action (e.g., 'message_telegram_bot'). This function
+    correct interface-specific action (e.g., 'message_synth_webui'). This function
     detects and corrects such actions based on the interface_path.
 
     Args:
         actions: List of action dicts to normalize
-        interface_path: The interface path (e.g., 'telegram_bot/5551234567')
+        interface_path: The interface path (e.g., 'example_chat/5551234567')
 
     Returns:
         The same list with any 'message_unknown' types corrected in-place
@@ -707,11 +700,11 @@ def _normalize_message_unknown(actions: list, interface_path: Optional[str]) -> 
     if not actions or not interface_path:
         return actions
 
-    # Extract interface prefix from path (e.g., 'telegram_bot' from 'telegram_bot/5551234567')
+    # Extract interface prefix from path (e.g., 'example_chat' from 'example_chat/5551234567')
     interface_prefix = (
         interface_path.split("/")[0] if "/" in interface_path else interface_path
     )
-    correct_action_type = _INTERFACE_TO_MESSAGE_ACTION.get(interface_prefix)
+    correct_action_type = message_action_if_known(interface_prefix)
 
     if not correct_action_type:
         return actions
@@ -741,7 +734,7 @@ def _normalize_message_unknown(actions: list, interface_path: Optional[str]) -> 
             action_type
             and isinstance(action_type, str)
             and action_type.startswith("message_")
-            and action_type not in _INTERFACE_TO_MESSAGE_ACTION.values()
+            and action_type not in message_actions()
         ):
             old_type = action_type
             # Update whichever key was used
@@ -797,10 +790,12 @@ def _build_missing_reply_hint(
                 f'("{last_self_line.strip()}") — write a new, relevant reply.'
             )
         return hint
+    prefix = (interface_path or "").split("/")[0]
+    action = message_action_if_known(prefix) or "send_message"
     return (
         "CHAT REPLY REQUIRED: The user is waiting for a reply in this active conversation turn. "
-        f"You MUST include a message action targeting the originating interface '{(interface_path or '').split('/')[0]}' "
-        "(e.g., 'message_telegram_bot') to reply to the user. Internal actions like diary entries "
+        f"You MUST include a message action targeting the originating interface '{prefix}' "
+        f"(e.g., '{action}') to reply to the user. Internal actions like diary entries "
         "and emotion updates do NOT substitute for replying."
     )
 
@@ -1149,7 +1144,7 @@ def _merge_correction_successes(
     ``message_*`` action already delivered on an earlier pass — so the retry
     filter (``successful_types``) stops stripping it and the model's re-emitted
     reply gets delivered a second time (CHANGELOG 2026-06-26 duplicate
-    Telegram messages). This merges the previous context's successful
+    chat messages). This merges the previous context's successful
     actions/types (deduplicated, order-stable) with the current pass's, so the
     "already delivered" knowledge accumulates across passes.
     """
@@ -1254,7 +1249,7 @@ async def handle_incoming_message(
     ctx = context or {}
     ctx["message"] = message
     ctx["original_text"] = (
-        text  # Track original text in context, not on message (for consistency with immutable Telegram Message objects)
+        text  # Track original text in context, not on message (for consistency with immutable platform Message objects)
     )
     if not ctx.get("goal") and isinstance(text, str) and text.strip():
         ctx["goal"] = text.strip()
@@ -1264,7 +1259,7 @@ async def handle_incoming_message(
         except Exception:
             ctx["original_user_message"] = ""
 
-    # Mark cortex-origin in context (not on message object, as Telegram
+    # Mark cortex-origin in context (not on message object, as platform
     # Message objects are immutable). We normalise on "from_cortex" internally.
     is_cortex_origin = True if source == "llm" else ctx.get("from_cortex", False)
     # also honor explicit cortex/ai flags in context (legacy support)
@@ -1279,32 +1274,20 @@ async def handle_incoming_message(
         except Exception:
             ctx["llm_response_text"] = ""
 
-        # Per-turn reason trail ("why did I say that"): the structural reason
-        # summary built in ``build_prompt_request`` rides the context dict
-        # (``plugin_instance`` stashes it under ``_reason_trail`` before the
-        # engine call). Record it here once per LLM turn, now that the reply
-        # text is known. Fail-open: any error must never affect the reply.
+        # "Why did I say that": the structural reason summary built in
+        # ``build_prompt_request`` rides the context dict (``plugin_instance`` stashes it
+        # under ``_reason_trail`` before the engine call). It goes to the turn's card, once
+        # per LLM turn, now that the reply is known. Fail-open: never affects the reply.
         try:
             _reason_trail = ctx.get("_reason_trail")
             if isinstance(_reason_trail, dict):
-                from core.turn_reason import record_reason
-
-                await record_reason(
-                    interface_path=ctx.get("interface_path") or _entry_interface_path,
-                    reply_preview=str(text or "")[:200],
-                    memories=_reason_trail.get("memories"),
-                    diary_sources=_reason_trail.get("diary_sources"),
-                    emotion=_reason_trail.get("emotion"),
-                    goal=_reason_trail.get("goal"),
-                    beat_type=_reason_trail.get("beat_type"),
-                    history_scope=_reason_trail.get("history_scope"),
-                )
+                turn_cards.note_reason(_reason_trail)
                 # Never leave the internal key on a context dict that could be
                 # reused by a later turn (a stale reason must not pair with a
                 # newer reply).
                 ctx.pop("_reason_trail", None)
         except Exception as _reason_exc:
-            log_debug(f"[message_chain] Reason trail record skipped: {_reason_exc}")
+            log_debug(f"[message_chain] Turn card context skipped: {_reason_exc}")
 
     # Also set on message object if possible (for corrector_orchestrator and action_parser detection)
     try:
@@ -1312,7 +1295,7 @@ async def handle_incoming_message(
             # keep legacy attr for compatibility but core uses from_cortex
             message.from_cortex = is_cortex_origin
     except (AttributeError, TypeError):
-        pass  # Message object is immutable (Telegram Message); use ctx instead
+        pass  # Message object is immutable (platform Message); use ctx instead
 
     # Preserve chat_id and interface_path in context to avoid losing them during processing
     # Check message attributes, kwargs, and original context (in that priority order)
@@ -1471,14 +1454,6 @@ async def handle_incoming_message(
         )
 
         # Determine interface flags early
-        user_facing_interfaces = [
-            "discord_bot",
-            "telegram_bot",
-            "telegram",
-            "synth_webui",
-            "matrix_chat",
-            "ollama_serve",
-        ]
         interface_path = ctx.get("interface_path") or ""
         chat_id = ctx.get("chat_id")
 
@@ -1493,10 +1468,8 @@ async def handle_incoming_message(
         is_user_facing = bool(
             interface_path
             and (
-                any(
-                    interface_path.startswith(f"{iface}/")
-                    for iface in user_facing_interfaces
-                )
+                "/" in interface_path
+                and interface_is_user_facing(interface_path)
                 or is_reactive_vessel_chat
             )
         )
@@ -1535,6 +1508,11 @@ async def handle_incoming_message(
             import traceback
 
             log_error(f"[message_chain] Traceback: {traceback.format_exc()}")
+
+        # The card of this turn keeps the correct answer, or the last one that arrived.
+        turn_cards.attempt(
+            text, parsed is not None and not (metadata or {}).get("recovered")
+        )
 
         # Check if JSON was recovered from corruption - may still have valid actions
         if parsed is not None and metadata.get("recovered"):
@@ -1614,7 +1592,7 @@ async def handle_incoming_message(
                 else:
                     # Recover a root-level type+payload action that the LLM placed
                     # outside the actions array, e.g.:
-                    #   {"actions": [...], "type": "message_telegram_bot", "payload": {...}}
+                    #   {"actions": [...], "type": "send_message", "payload": {...}}
                     # gemma-uncensored and similar models occasionally emit this
                     # malformed structure where the last action leaks to root.
                     # Folding it in here avoids the corrector firing for every
@@ -2006,7 +1984,7 @@ async def handle_incoming_message(
                 and not isinstance(parsed.get("action"), str)
             ):
                 # The LLM may have returned a dictionary mapping action types to payloads
-                # e.g., {"message_telegram_bot": {...}, "create_personal_diary_entry": {...}}
+                # e.g., {"send_message": {...}, "create_personal_diary_entry": {...}}
                 # Or it may have returned {"action": {"command": "...", ...}}
                 log_info("[message_chain] 🔄 Normalizing action-key dictionary format")
                 actions = []
@@ -2387,7 +2365,7 @@ async def handle_incoming_message(
             # Only execute actions if we have valid ones
             if parsed is not None:
                 # Note: LLM decides freely whether to respond to user or not
-                # If no message_telegram_bot action is included, user simply receives nothing
+                # If no send_message action is included, user simply receives nothing
                 # Log for debugging purposes
                 if source == "llm" or getattr(message, "from_cortex", False):
                     has_user_response = False
@@ -2445,7 +2423,7 @@ async def handle_incoming_message(
                             current_message_action_types = []
 
                     # The unified ``send_message`` action (AGENTS.md §6) is the
-                    # outbound reply action for telegram/discord/matrix/fluxer,
+                    # outbound reply action for chat interfaces,
                     # but its name does not start with ``message_`` — so neither
                     # the MESSAGE_ACTION_TYPES registry (which carries only
                     # legacy ``message_*`` names) nor the inference above ever
@@ -2724,19 +2702,11 @@ async def handle_incoming_message(
                         and isinstance(actions, list)
                     ):
                         # Check if this is for a user-facing interface
-                        user_facing_interfaces = [
-                            "discord_bot",
-                            "telegram_bot",
-                            "telegram",
-                            "synth_webui",
-                            "matrix_chat",
-                            "ollama_serve",
-                        ]
                         interface_path = ctx.get("interface_path") or ""
                         chat_id = ctx.get("chat_id")
 
                         # interface_path must have a chat_id suffix to be user-facing
-                        # e.g., "telegram_bot/5551234567" not just "telegram_bot".
+                        # e.g., "example_chat/5551234567" not just "example_chat".
                         # A reactive in-world player chat is user-facing too (see the
                         # earlier ``is_reactive_vessel_chat`` note); autonomous vessel
                         # perceptions leave the structural flag False and stay excluded.
@@ -2753,10 +2723,8 @@ async def handle_incoming_message(
                             bool(
                                 interface_path
                                 and (
-                                    any(
-                                        interface_path.startswith(f"{iface}/")
-                                        for iface in user_facing_interfaces
-                                    )
+                                    "/" in interface_path
+                                    and interface_is_user_facing(interface_path)
                                     or is_reactive_vessel_chat
                                 )
                             )
@@ -2960,21 +2928,16 @@ async def handle_incoming_message(
                                 f"[message_chain] Error checking Vox/TTS config: {e}"
                             )
 
-                        # For Telegram/Discord, only auto-inject TTS for voice-originated
-                        # messages. WebUI, Matrix and Ollama always get TTS when VOX is active.
+                        # For a chat interface, only auto-inject TTS for voice-originated
+                        # messages. WebUI, Matrix and the like always get TTS when VOX is active.
                         # VOX_SPEAK_TEXT_REPLIES (opt-in toggle, Engines tab) lifts the
                         # voice-input requirement so typed text replies also get a clip.
                         _is_voice_input = bool(ctx.get("is_voice_input", False))
                         _iface_tts_prefix = (ctx.get("interface_path") or "").split(
                             "/"
                         )[0]
-                        _voice_only_tts_ifaces = {
-                            "telegram_bot",
-                            "telegram",
-                            "discord_bot",
-                        }
                         tts_allowed = (
-                            _iface_tts_prefix not in _voice_only_tts_ifaces
+                            not is_voice_input_tts_only(_iface_tts_prefix)
                         ) or _is_voice_input
                         _speak_text_replies = False
                         try:
@@ -3076,7 +3039,7 @@ async def handle_incoming_message(
                                     #   • Remove the standalone message_* actions so text
                                     #     is NOT sent as a separate message.
                                     #   • Inject tts_speak with __merged_text so the text
-                                    #     becomes the audio caption (Telegram) or is sent
+                                    #     becomes the audio caption (where supported) or is sent
                                     #     immediately after the audio (other interfaces).
                                     #   • Do NOT set __auto_injected — if TTS fails the
                                     #     fallback will send text so the user is not left
@@ -3110,7 +3073,7 @@ async def handle_incoming_message(
                                         "type": "tts_speak",
                                         "payload": {
                                             "text": text_to_speak,
-                                            # __merged_text becomes the caption on Telegram
+                                            # __merged_text becomes the caption where supported
                                             # and the follow-up text on other interfaces.
                                             "__merged_text": text_to_speak,
                                             "emotion": payload.get("emotion")
@@ -3191,7 +3154,7 @@ async def handle_incoming_message(
                     else:
                         # Check if the originating interface has a corresponding action
                         iface_prefix = (interface_path or "").split("/")[0]
-                        expected_action = _INTERFACE_TO_MESSAGE_ACTION.get(iface_prefix)
+                        expected_action = message_action_if_known(iface_prefix)
                         action_types_in_response = {
                             a.get("type") or a.get("action")
                             for a in (actions or [])
@@ -3206,7 +3169,7 @@ async def handle_incoming_message(
                         ):
                             log_warning(
                                 f"[message_chain] ⚠️ LLM replied but not to the originating interface '{iface_prefix}' "
-                                f"(expected '{expected_action}', got {action_types_in_response & set(_INTERFACE_TO_MESSAGE_ACTION.values())}) "
+                                f"(expected '{expected_action}', got {action_types_in_response & message_actions()}) "
                                 f"— user may not receive reply on {iface_prefix}"
                             )
                         else:

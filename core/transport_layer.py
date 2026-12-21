@@ -7,8 +7,10 @@ import asyncio
 from inspect import isawaitable
 from typing import Any, Literal, Optional, TypeAlias, overload
 from types import SimpleNamespace
+from core import turn_cards
 from core.config_manager import config_registry
 from core.logging_utils import log_debug, log_warning, log_error, log_info
+from core.interface_traits import is_reply_only, message_action_for
 
 # Interface-specific utilities are loaded dynamically by interfaces.
 # The transport layer provides generic messaging functionality only.
@@ -265,7 +267,7 @@ async def _call_interface_send(interface_send_func, *args, **kwargs):
             if isawaitable(result):
                 return await result
             return result
-        # Retry 2: payload-style interfaces (e.g. Telegram/Discord/Matrix) expose
+        # Retry 2: payload-style interfaces (e.g. Matrix) expose
         # ``send_message(payload: dict, original_message=None)`` and do NOT accept a
         # ``text=`` keyword. universal_send/_send_text forward ``text=`` directly,
         # which the normal action path never does (it passes a payload dict
@@ -1059,7 +1061,7 @@ def _attempt_recover_actions_from_text(
 
     Current heuristic:
       - If the recovered JSON has an 'actions' list but some action types are
-        missing (commonly message_telegram_bot), try to find those action
+        missing (commonly send_message), try to find those action
         blocks in the raw original_text and reconstruct a safe action dict
         by extracting the 'text' value and escaping internal quotes.
 
@@ -1078,6 +1080,22 @@ def _attempt_recover_actions_from_text(
                     existing.add(a["type"])
         except Exception:
             existing = set()
+
+        # Chats already answered by a parsed message action. A message recovered
+        # for one of them is a duplicate of the real reply (typically the prompt's
+        # own example payload echoed in the output, "Your reply text here"); only
+        # a message aimed at a chat nothing covers yet is a genuinely lost one.
+        covered_paths: set = set()
+        has_message = False
+        try:
+            for a in found_json.get("actions", []):
+                if isinstance(a, dict) and _is_message_action_name(a.get("type")):
+                    has_message = True
+                    payload = a.get("payload")
+                    if isinstance(payload, dict) and payload.get("interface_path"):
+                        covered_paths.add(payload["interface_path"])
+        except Exception:
+            pass
 
         # Candidate action types we try to recover if missing (dynamic)
         candidates = []
@@ -1201,6 +1219,11 @@ def _attempt_recover_actions_from_text(
                     candidate != "send_message"
                     and candidate.startswith("message_")
                     and not interface_path
+                ):
+                    continue
+
+                if has_message and (
+                    not interface_path or interface_path in covered_paths
                 ):
                     continue
 
@@ -1347,8 +1370,8 @@ async def _grillo_fire_and_forget(
             # Filter out action types already present in the original LLM reply.
             # The checker's role is to ADD missing actions, not re-execute ones the LLM
             # already generated (those are handled by the main message_chain flow).
-            # Without this filter, a Grillo beat can double-send to Telegram:
-            # (1) checker auto-executes suggested message_telegram_bot, then
+            # Without this filter, a Grillo beat can double-send to a chat:
+            # (1) checker auto-executes suggested send_message, then
             # (2) the main correction loop also executes the same action.
             try:
                 original_json, _ = extract_json_from_text(
@@ -1687,10 +1710,10 @@ async def universal_send(interface_send_func, *args, text: str | None = None, **
             "[transport] universal_send diagnostic logging failed to inspect interface_send_func"
         )
 
-    # Map thread_id to message_thread_id for Telegram API compatibility
+    # Map thread_id to message_thread_id (the name interfaces' send functions take)
     if "thread_id" in kwargs:
         thread_id = kwargs.pop("thread_id")
-        # Convert thread_id to int if it's a string (for Telegram API compatibility)
+        # Convert thread_id to int if it's a string
         if isinstance(thread_id, str) and thread_id.isdigit():
             thread_id = int(thread_id)
         kwargs["message_thread_id"] = thread_id
@@ -2056,47 +2079,27 @@ async def universal_send(interface_send_func, *args, text: str | None = None, **
                 )
 
             # Facial-expression tags must be parsed from message payload text,
-            # not from the raw LLM response envelope.
+            # not from the raw LLM response envelope: Karada strips them and plays them.
             try:
-                from core.core_initializer import PLUGIN_REGISTRY
+                from core.animation_handler import get_karada_state_server
 
-                facial_plugin = next(
-                    (
-                        p
-                        for p in PLUGIN_REGISTRY.values()
-                        if hasattr(p, "process_message_text")
-                    ),
-                    None,
-                )
-                if facial_plugin:
-                    session_id = str(
-                        interface_path
-                        or kwargs.get("chat_id")
-                        or context.get("original_chat_id")
-                        or "default"
-                    )
-                    for action in current_interface_actions:
-                        action_type = str(action.get("type") or "")
-                        payload = action.get("payload")
-                        if not _is_message_action_name(action_type) or not isinstance(
-                            payload, dict
-                        ):
-                            continue
-                        payload_text = payload.get("text")
-                        if (
-                            not isinstance(payload_text, str)
-                            or "[em" not in payload_text
-                        ):
-                            continue
-                        cleaned = await facial_plugin.process_message_text(
-                            payload_text,
-                            session_id=session_id,
+                karada = get_karada_state_server()
+                for action in current_interface_actions:
+                    action_type = str(action.get("type") or "")
+                    payload = action.get("payload")
+                    if not _is_message_action_name(action_type) or not isinstance(
+                        payload, dict
+                    ):
+                        continue
+                    payload_text = payload.get("text")
+                    if not isinstance(payload_text, str) or "[em" not in payload_text:
+                        continue
+                    cleaned = karada.apply_expression_tags(payload_text)
+                    if isinstance(cleaned, str) and cleaned != payload_text:
+                        payload["text"] = cleaned
+                        log_debug(
+                            f"[transport] Applied facial expression cleanup for {action_type}"
                         )
-                        if isinstance(cleaned, str) and cleaned != payload_text:
-                            payload["text"] = cleaned
-                            log_debug(
-                                f"[transport] Applied facial expression cleanup for {action_type}"
-                            )
             except Exception as facial_exc:
                 log_debug(
                     f"[transport] Facial payload processing skipped due to error: {facial_exc}"
@@ -2451,6 +2454,7 @@ def _render_vessel_world_state_block(world_state: Any) -> str:
         return ""
 
 
+@turn_cards.timed("corrector", corrector=True)
 async def run_corrector_middleware(
     text: str,
     bot=None,
@@ -2789,7 +2793,7 @@ async def run_corrector_middleware(
                         correction_message_text += f"\nAllowed action types for this scope: {', '.join(sorted(allowed_action_types))}\n"
                     # If a message action already delivered on an earlier pass,
                     # the model must NOT re-send a reply — that is what caused
-                    # duplicate Telegram messages (CHANGELOG 2026-06-26). The
+                    # duplicate chat messages (CHANGELOG 2026-06-26). The
                     # "create ALL actions" requirement below is dropped so it
                     # cannot override this; structural type-prefix detection.
                     delivered_message_types = [
@@ -2866,12 +2870,12 @@ async def run_corrector_middleware(
             # the corrected response back to the correct interface instead of
             # falling back to synth_webui.
             #
-            # Prefer the authoritative interface_path prefix (e.g. "telegram_bot"
-            # from "telegram_bot/5208932647") over the raw context["interface"]
-            # value, which is a legacy display name ("telegram") that does not
-            # match the registered interface id ("telegram_bot"). Using the
+            # Prefer the authoritative interface_path prefix (e.g. "example_chat"
+            # from "example_chat/5208932647") over the raw context["interface"]
+            # value, which is a legacy display name ("example") that does not
+            # match the registered interface id ("example_chat"). Using the
             # legacy name made the required_format example teach
-            # "message_telegram" + "telegram/5208932647" — an unregistered
+            # "message_example" + "example_chat/5208932647" — an unregistered
             # action the model then copied verbatim, so the correction failed
             # again (langfuse 48282d7a-42fe-49a1-9d3a-4db1e1123a21).
             originating_interface: str | None = (
@@ -2986,13 +2990,10 @@ async def run_corrector_middleware(
             # model then copies into its correction, so the reply is never
             # delivered (live 2026-09-21, langfuse
             # feca9072-0abe-46ef-90da-f1409723088e: the sender passed
-            # ``interface="telegram"`` and no interface_path, so the path-prefix
+            # ``interface="example"`` and no interface_path, so the path-prefix
             # override above had nothing to resolve and the legacy label
             # survived).
             _legacy_iface_labels = {
-                "discord": "discord_bot",
-                "matrix": "matrix_chat",
-                "fluxer": "fluxer_bot",
                 "webui": "synth_webui",
             }
             iface_label = (
@@ -3001,16 +3002,16 @@ async def run_corrector_middleware(
                 or "<interface>"
             )
             # Map the interface id to its registered message action type via the
-            # canonical table (telegram_bot -> message_telegram_bot, ...). Blind
+            # canonical table (each interface's declared sending action). Blind
             # ``message_{iface_label}`` taught the model unregistered types (e.g.
-            # ``message_telegram``) when the label was a legacy display name
+            # ``message_example``) when the label was a legacy display name
             # rather than the interface id, so the correction re-emitted the same
             # invalid action (langfuse 48282d7a-42fe-49a1-9d3a-4db1e1123a21).
             try:
-                from core.message_chain import _INTERFACE_TO_MESSAGE_ACTION
+                from core.interface_traits import message_action_if_known
 
                 correction_action_type = (
-                    _INTERFACE_TO_MESSAGE_ACTION.get(iface_label) or "send_message"
+                    message_action_if_known(iface_label) or "send_message"
                 )
             except Exception:
                 # Never invent a per-interface name: the unified action is
@@ -3020,10 +3021,10 @@ async def run_corrector_middleware(
                 correction_action_type = "send_message"
             # Build the example interface_path WITHOUT a trailing slash. The old
             # unconditional ``.../{thread or ''}`` produced e.g.
-            # ``telegram_bot/5208932647/`` when ``thread_id`` was None, which the
+            # ``example_chat/5208932647/`` when ``thread_id`` was None, which the
             # model copied into its correction reply; if that reply ever reached
             # the interface it would be stored under a DIFFERENT history key than
-            # the canonical ``telegram_bot/5208932647`` and the model would never
+            # the canonical ``example_chat/5208932647`` and the model would never
             # see its own message again (a "forgot what itself said" gap).
             _correction_interface_path = f"{iface_label}/{chat_id or '<chat_id>'}"
             if payload_thread_id is not None:
@@ -3204,75 +3205,55 @@ async def run_corrector_middleware(
                         corrected, return_metadata=True
                     )
                     if parsed_json:
-                        # Special-case enforcement for ollama_serve: if the original
-                        # interface was `ollama_serve`, make sure any `send_message`
-                        # actions are routed back to the ollama_serve interface and
-                        # their payload.interface_path points to `ollama_serve/...`.
-                        if originating_interface == "ollama_serve" and isinstance(
-                            parsed_json, dict
+                        # A request/response interface can only be answered on the
+                        # conversation the request came from: any message action the
+                        # correction produced is sent back there.
+                        if (
+                            originating_interface
+                            and is_reply_only(originating_interface)
+                            and isinstance(parsed_json, dict)
                         ):
                             rewritten = False
+                            send_verb = message_action_for(originating_interface)
                             actions = parsed_json.get("actions", [])
                             if isinstance(actions, list):
                                 for act in actions:
                                     if not isinstance(act, dict):
                                         continue
-                                    a_type = act.get("type", "")
-                                    # Rewrite any message_* target to send_message
+                                    a_type = str(act.get("type", ""))
                                     if (
                                         a_type.startswith("message_")
-                                        and a_type != "send_message"
+                                        and a_type != send_verb
                                     ):
-                                        act["type"] = "send_message"
+                                        act["type"] = send_verb
                                         rewritten = True
-
-                                    # Ensure payload.interface_path is an ollama_serve path
                                     payload = act.get("payload") or {}
-                                    if isinstance(payload, dict) and act.get(
-                                        "type"
-                                    ) in ("send_message", "message_ollama_serve"):
-                                        iface_path = payload.get("interface_path", "")
-                                        if not iface_path.startswith("ollama_serve"):
+                                    if (
+                                        isinstance(payload, dict)
+                                        and act.get("type") == send_verb
+                                    ):
+                                        iface_path = str(
+                                            payload.get("interface_path", "")
+                                        )
+                                        if not iface_path.startswith(
+                                            originating_interface
+                                        ):
                                             id_for_iface = chat_id or (
                                                 context.get("chat_id")
                                                 if context
                                                 else None
                                             )
                                             payload["interface_path"] = (
-                                                f"ollama_serve/{id_for_iface or '<chat_id>'}"
-                                            )
-                                            rewritten = True
-
-                                        if act.get("type") == "send_message":
-                                            conversation_id = payload.get(
-                                                "conversation_id"
-                                            )
-                                            if conversation_id is None:
-                                                conversation_id = (
-                                                    context.get("conversation_id")
-                                                    if context
-                                                    else None
-                                                )
-                                            payload.setdefault(
-                                                "target",
-                                                chat_id
-                                                or conversation_id
-                                                or id_for_iface
-                                                or "<chat_id>",
-                                            )
-                                            payload.setdefault(
-                                                "conversation_id",
-                                                conversation_id,
+                                                f"{originating_interface}/{id_for_iface or '<chat_id>'}"
                                             )
                                             act["payload"] = payload
                                             rewritten = True
                             if rewritten:
-                                # Serialize back to JSON string before returning
                                 corrected = json.dumps(parsed_json, ensure_ascii=False)
                                 log_info(
-                                    "[corrector_middleware] Rewrote corrected actions to 'send_message' for originating interface 'ollama_serve'"
+                                    "[corrector_middleware] Rewrote corrected actions to the "
+                                    f"conversation of the originating interface {originating_interface!r}"
                                 )
-                                # Return rewritten JSON immediately for ollama_serve origin
                                 return corrected
 
                         corrected = json.dumps(parsed_json, ensure_ascii=False)
@@ -3783,11 +3764,11 @@ async def notify_corrector_of_system_message(
     bot,
     chat_id: int | str | None = None,
     thread_id: int | None = None,
-    interface: str = "telegram_bot",
+    interface: str = "unknown",
 ):
     """Send a manually-generated system message into the corrector.
 
-    This is used by interfaces (currently only Telegram) when they need to
+    This is used by interfaces when they need to
     trigger the correction loop for error notifications or invalid user
     input.  Unlike normal LLM-origin messages, these are *not* coming from the
     AI stack, so we explicitly mark ``from_cortex=False`` to prevent the

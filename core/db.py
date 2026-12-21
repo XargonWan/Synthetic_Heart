@@ -1352,9 +1352,7 @@ def _pick_preferred_cortex(candidates: set[str]) -> str | None:
     names = [str(name) for name in candidates if name]
     if not names:
         return None
-    return sorted(
-        names, key=lambda name: (0 if "zen" in name.lower() else 1, name)
-    )[0]
+    return sorted(names)[0]
 
 
 def _load_sql_statements(sql_path: Path) -> list[str]:
@@ -1441,7 +1439,12 @@ async def _heal_cortex_config(cur: Any) -> None:
     base_value = current.get("BASE_CORTEX", "")
     base_engine, _base_model = parse_cortex_scope_value(base_value)
     if base_value and base_engine not in valid_names:
-        fallback = _pick_preferred_cortex(enabled_endpoints)
+        # An enabled endpoint is not necessarily a cortex (a voice or vision-only one
+        # is not): prefer the ones the cortex registry knows, or the alphabetical first
+        # of the lot would be picked, whatever it is for.
+        fallback = _pick_preferred_cortex(
+            enabled_endpoints & registered_engines
+        ) or _pick_preferred_cortex(enabled_endpoints)
         if fallback is None and registry is not None:
             try:
                 default_engine = registry.get_default_engine()
@@ -1506,11 +1509,6 @@ async def init_db() -> None:
                 # Insert default config entries if they don't exist (use `config` table)
                 await cur.execute(
                     """
-                    INSERT IGNORE INTO config (`config_key`, `value`) VALUES ('BASE_CORTEX', 'zen-llm-engine')
-                    """
-                )
-                await cur.execute(
-                    """
                     INSERT IGNORE INTO config (`config_key`, `value`) VALUES ('GRILLO_CORTEX', 'Default')
                     """
                 )
@@ -1531,6 +1529,14 @@ async def init_db() -> None:
                 # enabled external endpoint names.
                 # Wrapped in a separate try/except because external_endpoints may
                 # not exist on a first run (it is created by the plugin layer).
+                try:
+                    # A renamed endpoint must be followed by the scopes naming it before
+                    # the heal reads them, or it would call them stale.
+                    from core.migrations import _migrate_selenium_endpoint_name
+
+                    await _migrate_selenium_endpoint_name()
+                except Exception:
+                    pass
                 try:
                     await _heal_cortex_config(cur)
                 except Exception:
@@ -2029,27 +2035,6 @@ async def ensure_plugin_tables() -> None:
                     """
                 )
 
-                # turn_reason_trail (core/turn_reason.py) — per-turn structural
-                # summary of what drove a reply ("why did I say that").
-                await cur.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS turn_reason_trail (
-                        id BIGINT AUTO_INCREMENT PRIMARY KEY,
-                        interface_path VARCHAR(255),
-                        reply_preview TEXT,
-                        memories JSON,
-                        diary_sources JSON,
-                        emotion VARCHAR(255),
-                        goal JSON,
-                        beat_type VARCHAR(100),
-                        history_scope VARCHAR(50),
-                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                        INDEX idx_reason_trail_created_at (created_at),
-                        INDEX idx_reason_trail_interface_path (interface_path)
-                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-                    """
-                )
-
                 # system_events (core/system_events.py) — restarts, plugin /
                 # interface toggles and the heartbeat row (kind = 'heartbeat')
                 # used to estimate offline time.
@@ -2301,9 +2286,7 @@ async def insert_scheduled_event(
         rrule = recurrence_to_rrule(recurrence_type)
         if source is None:
             source = (
-                "synth"
-                if (created_by or "synth").lower() in ("synth", "weather_plugin")
-                else "user"
+                "synth" if (created_by or "synth").lower() == "synth" else "user"
             )
 
         async with get_conn_ctx() as conn:
@@ -2811,63 +2794,6 @@ async def recompute_all_next_runs() -> int:
     except Exception as e:
         log_error(f"[recompute_all_next_runs] Error: {e}")
         return 0
-
-
-async def delete_scheduled_events_by_created_by(created_by: str) -> int:
-    """Delete all pending (undelivered) scheduled events created by a given owner.
-
-    Used by self-managed schedulers (e.g. the weather plugin) that own their
-    events and need to clear all future occurrences before recreating them.
-
-    Args:
-        created_by: Owner marker stored in ``scheduled_events.created_by``.
-
-    Returns:
-        Number of rows deleted (0 on error or when nothing matched).
-    """
-    await ensure_core_tables()
-
-    is_postgres = _get_db_type() == "postgres"
-    query = (
-        "DELETE FROM scheduled_events WHERE created_by = %s AND delivered = FALSE"
-        if is_postgres
-        else "DELETE FROM scheduled_events WHERE created_by = %s AND delivered = 0"
-    )
-    try:
-        async with get_conn_ctx() as conn:
-            async with conn.cursor() as cur:
-                await safe_db_execute(
-                    cur, query, (created_by,), ensure_fn=ensure_core_tables
-                )
-                deleted = cur.rowcount if cur.rowcount is not None else 0
-                log_info(
-                    f"[delete_scheduled_events_by_created_by] Deleted {deleted} "
-                    f"pending event(s) for created_by={created_by!r}"
-                )
-                return int(deleted)
-    except Exception as e:
-        log_error(f"[delete_scheduled_events_by_created_by] Error: {e}")
-        return 0
-
-
-async def get_due_events_by_created_by(
-    created_by: str, now: datetime | None = None, advance_minutes: int = 3
-) -> list[dict]:
-    """Return due (undelivered) scheduled events owned by a given creator.
-
-    Mirrors :func:`get_due_events` but scopes the result to a single owner so a
-    self-managed scheduler can dispatch only its own events.
-
-    Args:
-        created_by: Owner marker stored in ``scheduled_events.created_by``.
-        now: Current time (UTC). Defaults to current UTC time.
-        advance_minutes: Minutes to look ahead for events (default: 3).
-
-    Returns:
-        List of event dicts ready for dispatch (may be empty).
-    """
-    events = await get_due_events(now=now, advance_minutes=advance_minutes)
-    return [e for e in events if (e.get("created_by") or "") == created_by]
 
 
 def is_valid_datetime_format(date_str: str, time_str: str | None) -> bool:

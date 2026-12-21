@@ -5,7 +5,7 @@ Centralises the complete text-to-speech output pipeline:
   1. Clean text (strip emoji / markup).
   2. Delegate to the active Vox engine for audio generation.
   3. Write the audio blob to disk (handles WAV and raw-PCM engines).
-  4. Dispatch audio to the requesting interface (WebUI, Discord, Telegram, …).
+  4. Dispatch audio to the requesting interface (WebUI, Telegram, …).
   5. Trigger lip-sync animation in the WebUI if available.
   6. Optionally fall back to plain-text when generation fails.
 
@@ -22,7 +22,6 @@ from __future__ import annotations
 
 from core import stats_registry
 import asyncio
-import importlib
 import io
 import os
 import re
@@ -41,7 +40,7 @@ from core.beat_utils import is_outbound_beat
 from core.app_paths import default_tts_output_dir, resolve_tts_output_dir
 from core.config_manager import config_registry
 from core.config import (
-    get_vox_fallback_engines_async,
+    get_vox_fallback_entries_async,
     get_vox_language_override_async,
 )
 from core.core_initializer import register_plugin, INTERFACE_REGISTRY
@@ -219,14 +218,14 @@ config_registry.get_value(
 )
 # Visible toggle (Engines tab → vox_plugin box): when on, replies to typed
 # text messages also get a TTS clip attached on every interface. Off keeps
-# the default behavior (Telegram/Discord only speak in reply to voice input).
+# the default behavior (chats only speak in reply to voice input).
 config_registry.get_value(
     "VOX_SPEAK_TEXT_REPLIES",
     False,
     label="Attach voice to text replies",
     description=(
         "When enabled, replies to typed text messages also get a voice clip "
-        "attached (all interfaces). When disabled, Telegram/Discord replies "
+        "attached (all interfaces). When disabled, chat replies "
         "are only spoken when the incoming message was voice."
     ),
     value_type=bool,
@@ -461,7 +460,7 @@ class VoxPlugin(AIPluginBase):
     def __init__(self) -> None:
         super().__init__()
         # explicit enabled flag removed; use engine name "disabled" instead
-        self._active_engine_name: str = "http"
+        self._active_engine_name: str = "disabled"
         self._engine_settings: dict[str, Any] = {}
         self._output_dir: Path = Path(default_tts_output_dir())
         self._fallback_to_text: bool = True
@@ -477,11 +476,14 @@ class VoxPlugin(AIPluginBase):
             name="lingua-warmup",
         ).start()
 
-        # Import built-in engine modules so they self-register
-        self._import_builtin_engines()
-
         self.refresh_config()
         register_plugin("vox_plugin", self)
+        from core.media_commands import register_media_command
+        from core.vox_registry import VOX_REGISTRY
+
+        register_media_command(
+            "vox", "Vox", "ACTIVE_VOX_ENGINE", VOX_REGISTRY, kind="TTS"
+        )
         log_info("[vox_plugin] Initialized.")
 
     # ------------------------------------------------------------------
@@ -731,16 +733,20 @@ class VoxPlugin(AIPluginBase):
         synthesized = await _synthesize_with(name, kwargs)
         if synthesized is None:
             # The primary engine is unavailable: walk the configured fallback
-            # engines in order. They use their own configured model/voice, so
-            # the primary's per-call model/voice pins are not forwarded.
-            for fallback_name in await get_vox_fallback_engines_async():
+            # engines in order. They use their own configured voice and the model
+            # chosen for them in the list, so the primary's per-call model/voice
+            # pins are not forwarded.
+            for fallback_name, fallback_model in await get_vox_fallback_entries_async():
                 if fallback_name == name:
                     continue
                 log_warning(
                     f"[vox_plugin] Engine '{name}' failed; trying fallback "
                     f"engine '{fallback_name}'."
                 )
-                synthesized = await _synthesize_with(fallback_name, base_kwargs)
+                fallback_kwargs = dict(base_kwargs)
+                if fallback_model:
+                    fallback_kwargs["model"] = fallback_model
+                synthesized = await _synthesize_with(fallback_name, fallback_kwargs)
                 if synthesized is not None:
                     name = fallback_name
                     break
@@ -887,12 +893,24 @@ class VoxPlugin(AIPluginBase):
                     "[vox_plugin] broadcast_audio_to_webui: no connected clients."
                 )
                 return False
+            # Her face follows the ``[em_*]`` tags in what she says, as in a normal voice message;
+            # the caption is what is said, without them.
+            caption, expression_events = text, []
+            if text:
+                from core.facial_expression_parser import parse_facial_expressions
+
+                clean, expression_events = parse_facial_expressions(text)
+                caption = " ".join(clean.split()) or text
             await karada.broadcast_audio(
                 audio_path=str(path),
                 lipsync_data=lipsync_data,
                 audio_duration_s=audio_duration_s,
-                text=text,
+                text=caption,
             )
+            if expression_events and hasattr(self, "_schedule_expression_timeline"):
+                self._schedule_expression_timeline(
+                    expression_events, clean, None, audio_duration_s
+                )
             return True
         except Exception as exc:
             log_warning(f"[vox_plugin] broadcast_audio_to_webui failed: {exc}")
@@ -1114,57 +1132,8 @@ class VoxPlugin(AIPluginBase):
         try:
             from core.animation_handler import get_karada_state_server
 
-            karada = get_karada_state_server()
-            if not karada or not karada.has_connected_clients():
-                return
-
-            from core.core_initializer import PLUGIN_REGISTRY
-            from plugins.facial_expression_plugin import FacialExpressionPlugin
-
-            expr_plugin: FacialExpressionPlugin | None = None
-            if isinstance(PLUGIN_REGISTRY, dict):
-                for p in PLUGIN_REGISTRY.values():
-                    if isinstance(p, FacialExpressionPlugin):
-                        expr_plugin = p
-                        break
-            if not expr_plugin:
-                return
-
-            from core.persona_manager import get_persona_manager
-
-            persona_json: dict[str, Any] | None = None
-            pm = get_persona_manager()
-            current_persona = getattr(pm, "_current_persona", None) if pm else None
-            if pm and current_persona:
-                try:
-                    persona_json = pm._load_persona_json(current_persona.name)
-                except Exception:
-                    persona_json = None
-
-            chars_per_sec = (
-                persona_json.get("facial_expression_chars_per_sec", 12)
-                if persona_json
-                else 12
-            )
-            expr_section = (
-                persona_json.get("facial_expressions", {}) if persona_json else {}
-            )
-
-            session_id = ""
-            if interface_path:
-                parts = str(interface_path).split("/")
-                if len(parts) >= 2:
-                    session_id = parts[1]
-
-            asyncio.create_task(
-                expr_plugin._play_expression_timeline(
-                    events,
-                    len(clean_text),
-                    session_id,
-                    chars_per_sec,
-                    expr_section=expr_section,
-                    audio_duration_s=audio_duration_s,
-                )
+            get_karada_state_server().schedule_expressions(
+                events, len(clean_text), audio_duration_s
             )
         except Exception as exc:
             log_warning(f"[vox_plugin] Failed to schedule expression timeline: {exc}")
@@ -1179,7 +1148,7 @@ class VoxPlugin(AIPluginBase):
         streaming applies to this call, else ``None``.
 
         Chunking is scoped narrowly on purpose: only the live webui/stage
-        avatar path (Telegram/Discord/etc. still get exactly one clip per
+        avatar path (Telegram/etc. still get exactly one clip per
         reply — chunking would mean N separate voice messages, which is a
         regression there, not an improvement), never when facial-expression
         tags are present (``_schedule_expression_timeline`` anchors its
@@ -1438,16 +1407,15 @@ class VoxPlugin(AIPluginBase):
                 #
                 # The payload goes as the SINGLE positional argument because
                 # that is the only convention all interfaces share: telegram is
-                # ``(payload, original_message)`` while discord/matrix/fluxer are
+                # ``(payload, original_message)`` while matrix is
                 # ``(channel_id=None, text=None)`` and detect a dict first
                 # argument themselves — passing original_message positionally
                 # would land in their ``text`` parameter.
-                await target_iface.send_message(
-                    {
-                        "interface_path": interface_path,
-                        "media": [str(audio_path)],
-                        "text": caption,
-                    }
+                # Spoken, not a file: converted to the voice format the chat takes.
+                from core.voice_delivery import send_speech
+
+                await send_speech(
+                    target_iface, iface_name, interface_path, audio_path, caption
                 )
 
             else:
@@ -1510,28 +1478,6 @@ class VoxPlugin(AIPluginBase):
             log_error(f"[vox_plugin] Fallback send failed: {exc}")
 
         return {"status": "error", "reason": "tts_failed_fallback_sent"}
-
-    @staticmethod
-    def _import_builtin_engines() -> None:
-        """Import built-in Vox engine modules so they self-register."""
-        # The http engine is always imported (not gated on TTS_ENDPOINTS
-        # anymore) so its config box shows in Engines → Vox even before an
-        # endpoint has been configured.
-        builtins = [
-            "plugins.vox_engines.http",
-            "plugins.vox_engines.kitten",
-        ]
-
-        for mod in builtins:
-            try:
-                module = importlib.import_module(mod)
-                engine_name = mod.rsplit(".", 1)[-1]
-                if engine_name not in VOX_REGISTRY.get_available_engines():
-                    importlib.reload(module)
-            except Exception as exc:
-                log_warning(
-                    f"[vox_plugin] Could not import engine module '{mod}': {exc}"
-                )
 
 
 # ---------------------------------------------------------------------------

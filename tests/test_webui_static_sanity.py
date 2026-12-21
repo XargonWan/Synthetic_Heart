@@ -116,7 +116,6 @@ def test_preset_apply_updates_visible_model_from_apply_response() -> None:
     assert "preset.model" in helper
     assert "endpoint.default_model" in helper
     assert "cortex-model-search" in helper
-    assert "cortex-engine-model" in helper
 
     apply_start = text.index("if (applyBtn && !applyBtn.dataset.bound)")
     apply_end = text.index("if (delBtn && !delBtn.dataset.bound)", apply_start)

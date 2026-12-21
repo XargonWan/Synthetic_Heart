@@ -16,7 +16,7 @@ async def _mock_get_recent_entries_async(days: int = 2, max_chars=None):
 
 @pytest.mark.asyncio
 async def test_diary_command_uses_async_lookup(monkeypatch):
-    from core.command_registry import diary_command
+    from plugins.ai_diary import diary_command
 
     monkeypatch.setattr("plugins.ai_diary.is_plugin_enabled", lambda: True)
     monkeypatch.setattr(

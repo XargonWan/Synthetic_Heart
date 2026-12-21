@@ -31,6 +31,10 @@ if TYPE_CHECKING:
 _PLAY_ONCE_WARNED: set[str] = set()
 
 
+#: The only model format there is today; a renderer for another one (Inochi2D, Live2D) says its own.
+MODEL_FORMAT = "vrm"
+
+
 class AnimationState(Enum):
     """Logical animation states that components can trigger."""
 
@@ -202,6 +206,8 @@ class KaradaStateServer:
         # doing what it does. An embodied client (RetroXR) holds back her think/write poses
         # while she is arriving. Any vessel may use it.
         self._presence: Optional[str] = None
+        # Model loading progress, reported by whichever renderer draws her; ``None`` when idle.
+        self._loading: Optional[Dict[str, Any]] = None
 
         # Priority registration: maps state names to their priority values.
         # Starts from ANIMATION_STATE_PRIORITIES and can be extended at runtime.
@@ -316,11 +322,16 @@ class KaradaStateServer:
     # Face / expression helpers
     # ------------------------------------------------------------------
 
-    def _emotion_presets(self) -> Dict[str, Dict[str, float]]:
-        """The active skin's ``emotions`` from its persona.json: emotion name -> logical blendshape targets.
+    #: The skin whose persona.json is the reference: a skin that does not define a face section borrows it
+    #: (the same fallback the animations have, AGENTS.md section 7; the WebUI's ``_getEffectivePersona`` does the same).
+    _REFERENCE_SKIN = "Rei"
 
-        Every skin defines its own (one is more "sad" than another, a ``happy`` is a different smile), which is why
-        the SERVER turns an emotion into weights and not each client. {} when there is no persona or no section.
+    def _persona_section(self, key: str) -> Dict[str, Any]:
+        """The ``key`` section of the persona.json: the reference skin's, overlaid by the active persona's own.
+
+        Merged entry by entry (a skin that defines ``happy`` replaces the reference ``happy`` only), so a skin
+        that has not tuned its face still gets the reference one instead of the model's raw presets: a VRM 1.0
+        from VRoid draws a bare ``happy`` as its whole open-mouth smile. {} when there is no persona manager.
         """
         try:
             import sys
@@ -331,51 +342,98 @@ class KaradaStateServer:
                 if pm_mod and hasattr(pm_mod, "get_persona_manager")
                 else None
             )
-            current = getattr(pm, "_current_persona", None) if pm else None
-            name = getattr(current, "name", None) if current else None
-            if not name:
+            if pm is None:
                 return {}
-            data = pm._load_persona_json(name)
-            emotions = data.get("emotions") if isinstance(data, dict) else None
-            if not isinstance(emotions, dict):
-                return {}
-            return {
-                str(k): {str(t): float(w) for t, w in v.items()}
-                for k, v in emotions.items()
-                if isinstance(v, dict)
-            }
+            current = getattr(pm, "_current_persona", None)
+            active = getattr(current, "name", None) if current else None
+            merged: Dict[str, Any] = {}
+            for name in dict.fromkeys([self._REFERENCE_SKIN, active]):
+                data = pm._load_persona_json(name) if name else None
+                section = data.get(key) if isinstance(data, dict) else None
+                if isinstance(section, dict):
+                    merged.update(section)
+            return merged
         except Exception as exc:  # pragma: no cover - best effort
-            log_debug(f"[KaradaStateServer] no emotion presets: {exc}")
+            log_debug(f"[KaradaStateServer] no persona section {key}: {exc}")
             return {}
 
-    def resolve_face_values(self, values: Dict[str, float]) -> Dict[str, float]:
-        """What clients are sent for ``values`` (an emotion state): blendshape weights, resolved per skin.
+    def _emotion_presets(self) -> Dict[str, Dict[str, float]]:
+        """The ``emotions`` of the persona.json: emotion name -> logical blendshape targets.
+
+        Every skin may define its own (one is more "sad" than another, a ``happy`` is a different smile), which
+        is why the SERVER turns an emotion into weights and not each client; a skin that defines none uses the
+        reference skin's (:meth:`_persona_section`).
+        """
+        return {
+            str(k): {str(t): float(w) for t, w in v.items()}
+            for k, v in self._persona_section("emotions").items()
+            if isinstance(v, dict)
+        }
+
+    def resolve_face_values(
+        self, values: Dict[str, float], speaking: Optional[bool] = None
+    ) -> Dict[str, float]:
+        """What clients are sent for ``values`` (an emotion state): the weights to DRAW, resolved per skin.
 
         ``happy: 0.65`` becomes the skin's own ``{mouth_smile: 0.25, eyes_smile: 0.2}`` scaled by 0.65; the same
         target from two emotions keeps the stronger. A name the persona has no preset for (a raw blendshape or an
-        emotion this skin does not define) goes through unchanged. The authoritative emotion state
-        (``_current_face_values``) is never touched.
+        emotion this skin does not define) goes through unchanged. Then each weight is scaled by what the avatar
+        is doing (:meth:`scale_face_value_for_state`: a micro-expression at rest, fuller while the voice plays),
+        here and only here: a client draws the frame as it is and never scales it again, so the WebUI, the
+        Rift body and the server-side renderer cannot disagree. ``speaking`` defaults to :meth:`is_speaking`.
+        The authoritative emotion state (``_current_face_values``) is never touched.
         """
+        if speaking is None:
+            speaking = self.is_speaking()
         presets = self._emotion_presets()
-        if not presets:
-            return dict(values)
-        out: Dict[str, float] = {}
+        resolved: Dict[str, float] = {}
         for name, value in values.items():
             preset = presets.get(name)
             if preset is None:
-                out[name] = max(out.get(name, 0.0), float(value))
+                resolved[name] = max(resolved.get(name, 0.0), float(value))
                 continue
             for target, weight in preset.items():
                 scaled = float(weight) * float(value)
                 if scaled > 0.0001:
-                    out[target] = max(out.get(target, 0.0), scaled)
-        return {k: round(v, 4) for k, v in out.items()}
+                    resolved[target] = max(resolved.get(target, 0.0), scaled)
+        return {
+            name: round(self.scale_face_value_for_state(name, value, speaking), 4)
+            for name, value in resolved.items()
+        }
+
+    def is_speaking(self) -> bool:
+        """Whether a clip is playing now (the face is fuller while it does)."""
+        audio = self.get_current_audio()
+        return audio is not None and float(audio.get("audio_duration_s") or 0) > 0
+
+    async def _broadcast_face_frame(self) -> None:
+        """Send the current resolved ``avatar_face`` frame to every transport (best effort)."""
+        if not self._has_any_transport():
+            return
+        payload = {
+            "type": "avatar_face",
+            "values": self.resolve_face_values(self._current_face_values),
+        }
+        for transport in self._transports:
+            try:
+                await transport.broadcast_face(payload)
+            except Exception as exc:  # pragma: no cover - best effort
+                log_warning(
+                    f"[KaradaStateServer] failed to broadcast face_values via {type(transport).__name__}: {exc}"
+                )
+
+    def _schedule_face_frame(self) -> None:
+        """Send a fresh face frame without waiting: speaking started or stopped, so the scale changed."""
+        try:
+            asyncio.get_running_loop().create_task(self._broadcast_face_frame())
+        except RuntimeError:
+            pass
 
     async def set_face_values(self, values: Dict[str, float]) -> None:
         """Broadcast raw face values to all connected clients.
 
         This is a thin wrapper used by EmotionManager.  The values map is sent
-        as-is in a ``vrm_face`` WebSocket packet.  Any exceptions are logged
+        as-is in a ``avatar_face`` WebSocket packet.  Any exceptions are logged
         but not re-raised since this call is often invoked inside a task.
         """
         if not isinstance(values, dict):
@@ -401,19 +459,7 @@ class KaradaStateServer:
         self._current_face_values = merged
         self._face_values_initialized = True
 
-        if not self._has_any_transport():
-            return
-        payload = {
-            "type": "vrm_face",
-            "values": self.resolve_face_values(self._current_face_values),
-        }
-        for transport in self._transports:
-            try:
-                await transport.broadcast_face(payload)
-            except Exception as exc:  # pragma: no cover - best effort
-                log_warning(
-                    f"[KaradaStateServer] failed to broadcast face_values via {type(transport).__name__}: {exc}"
-                )
+        await self._broadcast_face_frame()
 
     PRESENCE_SUMMON = "summon"
 
@@ -430,7 +476,7 @@ class KaradaStateServer:
         log_info(
             f"[KaradaStateServer] presence -> {name or 'idle'} ({source or 'unknown'})"
         )
-        payload = {"type": "vrm_presence", "state": name or "idle"}
+        payload = {"type": "avatar_presence", "state": name or "idle"}
         for transport in list(self._transports):
             try:
                 await transport.broadcast_presence(payload)
@@ -438,6 +484,59 @@ class KaradaStateServer:
                 log_warning(
                     f"[KaradaStateServer] failed to broadcast presence via {type(transport).__name__}: {exc}"
                 )
+
+    LOADING_STAGES = ("download", "parse", "prepare", "ready")
+
+    def get_loading(self) -> Optional[Dict[str, Any]]:
+        """The model loading in progress (``stage``/``progress``/``name``), or ``None``."""
+        return dict(self._loading) if self._loading else None
+
+    async def set_loading(
+        self,
+        stage: Any,
+        progress: Any = None,
+        name: Optional[str] = None,
+        source: str = "",
+    ) -> Optional[Dict[str, Any]]:
+        """Record how far the avatar's model is in loading and tell every transport.
+
+        Renderer-agnostic: a VRM, Live2D or Inochi2D renderer reports the same way. ``stage`` is
+        one of :attr:`LOADING_STAGES`; ``progress`` is the overall fraction ``0..1`` (clamped) or
+        ``None`` when the size is unknown (the client shows an indeterminate bar). ``ready`` ends
+        the loading. Returns the stored state, ``None`` once ready.
+
+        Raises:
+            ValueError: ``stage`` is not a known stage.
+        """
+        stage = str(stage or "").strip().lower()
+        if stage not in self.LOADING_STAGES:
+            raise ValueError(f"unknown loading stage: {stage or '<empty>'}")
+        fraction: Optional[float] = None
+        if progress is not None and not isinstance(progress, bool):
+            try:
+                value = float(progress)
+            except (TypeError, ValueError):
+                value = float("nan")
+            if value == value:  # not NaN
+                fraction = min(1.0, max(0.0, value))
+        label = str(name).strip()[:120] if name else None
+        if stage == "ready":
+            fraction = 1.0
+        state = {"stage": stage, "progress": fraction, "name": label}
+        if state == (self._loading or {}) or (
+            stage == "ready" and self._loading is None
+        ):
+            return None if stage == "ready" else self.get_loading()
+        self._loading = None if stage == "ready" else state
+        payload = {"type": "avatar_loading", **state}
+        for transport in list(self._transports):
+            try:
+                await transport.broadcast_loading(payload)
+            except Exception as exc:  # pragma: no cover - best effort
+                log_warning(
+                    f"[KaradaStateServer] failed to broadcast loading via {type(transport).__name__}: {exc}"
+                )
+        return self.get_loading()
 
     async def clear_face_values(self) -> None:
         """Clear all tracked face values and broadcast a neutral snapshot."""
@@ -447,7 +546,7 @@ class KaradaStateServer:
         if not self._has_any_transport():
             return
 
-        payload = {"type": "vrm_face", "values": {}}
+        payload = {"type": "avatar_face", "values": {}}
         for transport in self._transports:
             try:
                 await transport.broadcast_face(payload)
@@ -464,12 +563,12 @@ class KaradaStateServer:
     ) -> None:
         """Emit a high-priority facial expression packet.
 
-        If ``name`` is None or empty, a ``vrm_expression_clear`` packet is
+        If ``name`` is None or empty, a ``avatar_expression_clear`` packet is
         broadcast which instructs the client to remove the
         ``facial_expression`` source from its pipeline.
 
         If *targets* is provided (a pre-resolved mapping of blendshape key
-        → intensity already scaled by the caller), a ``vrm_expression_set``
+        → intensity already scaled by the caller), a ``avatar_expression_set``
         packet with an explicit ``targets`` dict is sent.  The JS tick-
         pipeline can then apply the correct morphs without needing to look up
         the expression catalogue client-side.
@@ -479,12 +578,12 @@ class KaradaStateServer:
         """
         payload: Dict[str, Any]
         if not name:
-            payload = {"type": "vrm_expression_clear"}
+            payload = {"type": "avatar_expression_clear"}
         elif targets is not None:
-            payload = {"type": "vrm_expression_set", "targets": targets}
+            payload = {"type": "avatar_expression_set", "targets": targets}
         else:
             payload = {
-                "type": "vrm_expression_set",
+                "type": "avatar_expression_set",
                 "name": name,
                 "intensity": intensity,
             }
@@ -501,6 +600,56 @@ class KaradaStateServer:
                 log_warning(
                     f"[KaradaStateServer] failed to push expression via {type(transport).__name__}: {exc}"
                 )
+
+    # ------------------------------------------------------------------
+    # Facial expressions: the [em_NAME:INTENSITY] tags of a reply (core/karada_expressions.py)
+    # ------------------------------------------------------------------
+
+    def expression_guidance(self) -> str:
+        """The prompt block that teaches the model the expression tag protocol."""
+        from core.karada_expressions import expression_guidance
+
+        return expression_guidance()
+
+    async def play_expression_timeline(
+        self,
+        events: list[Any],
+        total_chars: int,
+        chars_per_sec: float,
+        expr_section: Optional[Dict[str, Any]] = None,
+        audio_duration_s: Optional[float] = None,
+    ) -> None:
+        """Drive the face through the tags of one reply, then back to the base emotion."""
+        from core.karada_expressions import play_expression_timeline
+
+        await play_expression_timeline(
+            self,
+            events,
+            total_chars,
+            chars_per_sec,
+            expr_section=expr_section,
+            audio_duration_s=audio_duration_s,
+        )
+
+    def schedule_expressions(
+        self,
+        events: list[Any],
+        total_chars: int,
+        audio_duration_s: Optional[float] = None,
+    ) -> bool:
+        """Play ``events`` in the background (the persona sets the pace) when somebody is
+        watching. Whether it was scheduled."""
+        from core.karada_expressions import schedule_expressions
+
+        return schedule_expressions(self, events, total_chars, audio_duration_s)
+
+    def apply_expression_tags(
+        self, text: str, audio_duration_s: Optional[float] = None
+    ) -> str:
+        """``text`` without its ``[em_...]`` tags, which are played on the face."""
+        from core.karada_expressions import apply_expression_tags
+
+        return apply_expression_tags(self, text, audio_duration_s)
 
     def has_connected_clients(self) -> bool:
         """Return True if any clients are connected via any transport."""
@@ -935,9 +1084,10 @@ class KaradaStateServer:
         Client uses started_at to compute animation_time locally.
         """
         # VRM model: prefer explicitly stored state, fall back to reading from webui
-        vrm_model: Dict[str, Any] = {}
+        avatar_model: Dict[str, Any] = {}
         if self._vrm_model_url:
-            vrm_model = {
+            avatar_model = {
+                "format": MODEL_FORMAT,
                 "name": self._vrm_model_name,
                 "url": self._vrm_model_url,
                 "hash": self._vrm_model_hash,
@@ -961,9 +1111,14 @@ class KaradaStateServer:
                         else:
                             url = f"/avatars/{active_vrm}"
                         name = active_vrm
-                    vrm_model = {"name": name, "url": url, "hash": None}
+                    avatar_model = {
+                        "format": MODEL_FORMAT,
+                        "name": name,
+                        "url": url,
+                        "hash": None,
+                    }
             except Exception:
-                vrm_model = {}
+                avatar_model = {}
 
         # Animation state (Karada v2 protocol)
         animation: Dict[str, Any] = {}
@@ -1022,9 +1177,16 @@ class KaradaStateServer:
                 self._face_values_initialized = True
 
         state: Dict[str, Any] = {
-            "vrm_model": vrm_model,
+            "avatar_model": avatar_model,
             "animation": animation,
+            # The emotion state itself (what the debug window and anything that reasons about
+            # feelings reads)...
             "face_values": face_values,
+            # ...and what to DRAW from it, resolved per skin and scaled by what the avatar is
+            # doing, the same weights a live ``avatar_face`` frame carries. A client joining or
+            # reloading draws this; drawing ``face_values`` as weights would show the raw
+            # emotions at full strength (a wide open-mouthed grin at rest).
+            "face": self.resolve_face_values(face_values),
             "audio": self.get_current_audio(),
         }
         # Active transient expression override, if any, so a late-joining
@@ -1033,6 +1195,8 @@ class KaradaStateServer:
             state["expression"] = dict(self._current_expression)
         if self._presence:
             state["presence"] = self._presence
+        if self._loading:
+            state["loading"] = dict(self._loading)
         return state
 
     async def set_vrm_model(
@@ -1041,7 +1205,7 @@ class KaradaStateServer:
         name: str,
         hash_: Optional[str] = None,
     ) -> None:
-        """Store the active VRM model info and broadcast a ``vrm_model`` message to all clients.
+        """Store the active VRM model info and broadcast a ``avatar_model`` message to all clients.
 
         Args:
             url: Web-accessible URL for the VRM file (e.g. ``/avatars/SyntH.vrm``).
@@ -1056,7 +1220,12 @@ class KaradaStateServer:
         if not self._has_any_transport():
             return
 
-        payload: Dict[str, Any] = {"type": "vrm_model", "name": name, "url": url}
+        payload: Dict[str, Any] = {
+            "type": "avatar_model",
+            "format": MODEL_FORMAT,
+            "name": name,
+            "url": url,
+        }
         if hash_ is not None:
             payload["hash"] = hash_
 
@@ -1064,11 +1233,11 @@ class KaradaStateServer:
             try:
                 await transport.broadcast_model(payload)
                 log_debug(
-                    f"[KaradaStateServer] Broadcast vrm_model via {type(transport).__name__}"
+                    f"[KaradaStateServer] Broadcast avatar_model via {type(transport).__name__}"
                 )
             except Exception as exc:
                 log_warning(
-                    f"[KaradaStateServer] Failed to broadcast vrm_model via "
+                    f"[KaradaStateServer] Failed to broadcast avatar_model via "
                     f"{type(transport).__name__}: {exc}"
                 )
 
@@ -2013,7 +2182,7 @@ class KaradaStateServer:
 
         # Build Karada v2 payload
         payload: Dict[str, Any] = {
-            "type": "vrm_animation_v2",
+            "type": "avatar_animation",
             "state": state,
             "descriptor": descriptor_id,
             "started_at": self._started_at_epoch(started_at),
@@ -2060,7 +2229,7 @@ class KaradaStateServer:
     ) -> None:
         """Pre-load an animation file to connected client(s).
 
-        This sends a ``vrm_preload`` message instructing clients to load
+        This sends a ``avatar_preload`` message instructing clients to load
         the FBX and descriptor data *before* the play command is sent.
 
         Args:
@@ -2088,7 +2257,7 @@ class KaradaStateServer:
                 )
 
             preload_payload: Dict[str, Any] = {
-                "type": "vrm_preload",
+                "type": "avatar_preload",
                 "file": resolved_path,
                 "state": state_folder or "",
                 "descriptor": descriptor,
@@ -2209,46 +2378,8 @@ class KaradaStateServer:
             if self._rotation_tasks.get(key) is asyncio.current_task():
                 del self._rotation_tasks[key]
 
-    async def _non_loop_fallback(
-        self,
-        session_id: Optional[str],
-        state: AnimationState,
-        animation_file: str,
-        duration: float,
-        context_id: Optional[str] = None,
-    ):
-        """Wait for duration and revert to Idle if the animation completed and no other contexts are active.
-
-        The ``duration`` parameter is computed by ``play_animation()`` and normally
-        represents the total clip length (intro+loop+outro) plus a 1.5‑second safety
-        buffer.  When descriptor data is unavailable the caller will supply a default
-        of 3 s (which also gets the 1.5 s buffer added).
-        """
-        try:
-            await asyncio.sleep(duration + 0.05)
-            should_resume = False
-            async with self._lock:
-                # Only act if the current animation/state match what we scheduled for
-                if (
-                    self.current_state != state
-                    or self.current_animation != animation_file
-                ):
-                    return
-                if context_id and self._current_context_id != context_id:
-                    return
-                if context_id:
-                    self._active_tasks.pop(context_id, None)
-                    self._forget_active_context(context_id)
-                    if self._current_context_id == context_id:
-                        self._current_context_id = None
-                should_resume = True
-
-            if should_resume:
-                await self._resume_context_or_idle(
-                    session_id, excluded_context_id=context_id
-                )
-        except Exception:
-            pass
+    # ``_non_loop_fallback`` (the timed return to Idle that play_animation no
+    # longer schedules) was deleted in c1940581; ``git show c1940581`` brings it back.
 
     # ------------------------------------------------------------------
     # Audio state tracking (for late-joining clients)
@@ -2540,6 +2671,7 @@ class KaradaStateServer:
         self._current_audio_lipsync = lipsync_data
         self._current_audio_started_at = datetime.now(tz=timezone.utc)
         self._current_audio_turn_id = turn_id
+        self._schedule_face_frame()
 
         # Cancel previous auto-clear task
         if self._audio_clear_task and not self._audio_clear_task.done():
@@ -2563,6 +2695,7 @@ class KaradaStateServer:
             self._current_audio_lipsync = None
             self._current_audio_started_at = None
             self._current_audio_turn_id = None
+            await self._broadcast_face_frame()
         except asyncio.CancelledError:
             pass
 
@@ -2617,8 +2750,8 @@ class KaradaStateServer:
     def scale_face_value_for_state(
         cls, name: str, value: float, speaking: bool
     ) -> float:
-        """What the WebUI shows of a server face value (``vrm-viewer.mjs``
-        ``_scaleRemoteEmotionForState``): a resting face is only a micro-expression; while the
+        """What every client shows of a face value, decided here (the WebUI used to do it itself, in
+        ``vrm-viewer.mjs`` ``_scaleRemoteEmotionForState``): a resting face is only a micro-expression; while the
         voice plays the emotion is full, except the mouth-opening presets, which are capped so
         they do not stack on the lipsync. Visemes, blinks and gaze are never scaled."""
         v = max(0.0, min(1.0, float(value)))
@@ -2632,26 +2765,12 @@ class KaradaStateServer:
         return min(ceil, floor + v * (ceil - floor))
 
     def _persona_blendshape_map(self) -> Dict[str, str]:
-        """The active persona's ``blendshape_map``: logical target -> VRM expression preset."""
-        try:
-            import sys
-
-            pm_mod = sys.modules.get("core.persona_manager")
-            pm = (
-                pm_mod.get_persona_manager()
-                if pm_mod and hasattr(pm_mod, "get_persona_manager")
-                else None
-            )
-            current = getattr(pm, "_current_persona", None) if pm else None
-            name = getattr(current, "name", None) if current else None
-            data = pm._load_persona_json(name) if pm and name else None
-            raw = data.get("blendshape_map") if isinstance(data, dict) else None
-            if not isinstance(raw, dict):
-                return {}
-            return {str(k): v for k, v in raw.items() if isinstance(v, str)}
-        except Exception as exc:  # pragma: no cover - best effort
-            log_debug(f"[KaradaStateServer] no blendshape map: {exc}")
-            return {}
+        """The persona's ``blendshape_map``: logical target -> VRM expression preset (reference skin's as fallback)."""
+        return {
+            str(k): v
+            for k, v in self._persona_section("blendshape_map").items()
+            if isinstance(v, str)
+        }
 
     def get_vrm_expression_weights(
         self, now: Optional[float] = None, speaking: bool = False
@@ -2677,11 +2796,11 @@ class KaradaStateServer:
             preset = blend_map.get(str(target), str(target))
             out[preset] = weight if override else max(out.get(preset, 0.0), weight)
 
-        # Emotions are scaled by what the avatar is doing, as in the WebUI.
+        # The emotions as the clients are sent them: already scaled by what the avatar is doing.
         for target, value in self.resolve_face_values(
-            self._current_face_values
+            self._current_face_values, speaking
         ).items():
-            put(target, self.scale_face_value_for_state(target, value, speaking))
+            put(target, value)
 
         descriptor = self._current_animation_descriptor
         started = self._current_animation_started_at
@@ -2709,7 +2828,7 @@ class KaradaStateServer:
                         put(target, value)
 
         expression = self._current_expression
-        if expression and expression.get("type") == "vrm_expression_set":
+        if expression and expression.get("type") == "avatar_expression_set":
             targets = expression.get("targets")
             pairs = (
                 targets.items()
@@ -2811,8 +2930,8 @@ class KaradaStateServer:
         by a client that joined mid-timeline or dropped a frame, so this task
         periodically re-broadcasts the authoritative face snapshot and the
         active expression override to all transports. Packets reuse the same
-        message types the client already handles (``vrm_face``,
-        ``vrm_expression_set``/``vrm_expression_clear``), so no frontend change
+        message types the client already handles (``avatar_face``,
+        ``avatar_expression_set``/``avatar_expression_clear``), so no frontend change
         is required.
         """
         if self._state_refresh_task and not self._state_refresh_task.done():
@@ -2839,18 +2958,18 @@ class KaradaStateServer:
     async def _broadcast_current_face_state(self) -> None:
         """Re-broadcast the authoritative face values + active expression.
 
-        Sends the current ``vrm_face`` snapshot to every transport, then the
+        Sends the current ``avatar_face`` snapshot to every transport, then the
         active expression override (or a clear if none is active) so all
         clients converge on the same shared-avatar face.
         """
         face_payload = {
-            "type": "vrm_face",
+            "type": "avatar_face",
             "values": self.resolve_face_values(self._current_face_values),
         }
         expr_payload = (
             dict(self._current_expression)
             if self._current_expression
-            else {"type": "vrm_expression_clear"}
+            else {"type": "avatar_expression_clear"}
         )
         for transport in self._transports:
             try:

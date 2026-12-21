@@ -169,3 +169,44 @@ async def test_recon_keyword_normalization(monkeypatch):
 
     # cleanup
     PLUGIN_REGISTRY.pop("kw_plugin_test", None)
+
+
+@pytest.mark.asyncio
+async def test_an_outbound_beat_writes_each_message_in_its_chat_language(monkeypatch):
+    """An outbound beat's own input is an internal English prompt, so the language
+    Recon resolves for it is not the one of the chats it writes into (live
+    2026-12-19: English lines into an Italian group)."""
+    import json
+
+    import core.recon as recon_mod
+
+    async def english_hint(**kwargs):
+        return [{"type": "language_hint", "language_code": "en", "priority": 8}]
+
+    monkeypatch.setattr(recon_mod, "gather_recon_contributions", english_hint)
+    msg = FakeMessage(text="[CHAT OBSERVER] snippets", interface_path="grillo/-1")
+
+    outbound = await build_json_prompt(
+        message=msg,
+        context_memory={"grillo_beat": True, "beat_type": "observer"},
+        interface_name="grillo",
+    )
+    text = json.dumps(outbound, ensure_ascii=False, default=str)
+    assert "destination chat" in text
+    assert "Use en language for the assistant replies." not in text
+
+    chat = await build_json_prompt(
+        message=FakeMessage(text="hello"), context_memory={}, interface_name="test"
+    )
+    assert "Use en language for the assistant replies." in json.dumps(chat, default=str)
+
+    # A beat addressed to one real chat (a reminder, a report) keeps the language
+    # Recon read from that chat.
+    delivery = await build_json_prompt(
+        message=FakeMessage(text="report", interface_path="telegram/1"),
+        context_memory={"grillo_beat": True, "beat_type": "extension_delivery"},
+        interface_name="telegram",
+    )
+    assert "Use en language for the assistant replies." in json.dumps(
+        delivery, default=str
+    )

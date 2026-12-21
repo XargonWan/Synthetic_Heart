@@ -12,6 +12,7 @@ The resulting diary entry is linked to the grillo_activity_log row for traceabil
 from __future__ import annotations
 
 import asyncio
+import math
 import random
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
@@ -437,7 +438,9 @@ class GrilloDreamPlugin:
         target_utc = target_local.astimezone(timezone.utc)
         now_utc = datetime.utcnow().replace(tzinfo=timezone.utc)
         delta = (target_utc - now_utc).total_seconds()
-        return max(0, int(delta))
+        # ceil, not int(): a wake-up truncated to the second lands a fraction
+        # early, the due time is still ahead, and the beat would fire again in a loop.
+        return max(0, math.ceil(delta))
 
     async def _generate_dream(self):
         """Collect fragments, build prompt, and enqueue dream for LLM processing."""

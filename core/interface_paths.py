@@ -54,7 +54,7 @@ def set_name_resolver(interface: str, resolver: NameResolver) -> None:
     """Register a live chat/thread name resolver for an interface.
 
     The resolver is called by :func:`resolve_and_touch` to fetch the current
-    chat and thread names from the live interface (e.g. Telegram ``getChat``),
+    chat and thread names from the live interface (e.g. a platform's chat lookup),
     which are then stored as ``segment_labels`` on the interface path.
     """
     _NAME_RESOLVERS[interface] = resolver
@@ -174,7 +174,7 @@ async def resolve_and_touch(
 
     ``chat_name`` / ``thread_name`` may be passed by the caller to supply names
     that are only available on the incoming update and cannot be fetched via a
-    live API lookup (e.g. Telegram forum-topic names). Caller-supplied values
+    live API lookup (e.g. forum-topic names). Caller-supplied values
     take precedence over the resolver result.
     """
     if not interface_path or not isinstance(interface_path, str):
@@ -197,7 +197,7 @@ async def resolve_and_touch(
         except Exception as exc:
             log_debug(f"[interface_paths] resolver failed for {interface_path}: {exc}")
 
-    # Caller-supplied names win (e.g. Telegram topic name from the update).
+    # Caller-supplied names win (e.g. a topic name from the update).
     if override_chat_name:
         chat_name = override_chat_name
     if override_thread_name:
@@ -365,7 +365,7 @@ async def _recent_paths_from_history(limit: int) -> list[dict[str, Any]]:
             async with conn.cursor(aiomysql.DictCursor) as cur:
                 await cur.execute(
                     """
-                    SELECT interface_path, MAX(timestamp) AS last_ts
+                    SELECT interface_path, MAX(created_at) AS last_ts
                     FROM chat_history_cache
                     WHERE interface_path IS NOT NULL
                     GROUP BY interface_path
@@ -427,13 +427,13 @@ async def find_channel_groups(terms: list[str]) -> list[dict[str, Any]]:
     A term matches a path when it appears (case-insensitively) in any of the
     path's ``segment_labels``. Matches are grouped by root prefix
     (``interface_name/level1``); one term can match multiple groups across
-    interfaces (e.g. a "Dojo del Chaos" on both Telegram and Discord).
+    interfaces (e.g. a "Dojo del Chaos" on both Matrix and Telegram).
 
     Returns a list of groups::
 
         {
-            "root_prefix": "telegram_bot/-1394756383",
-            "group_label": "Telegram Bot / Dojo del Chaos",
+            "root_prefix": "example_chat/-1394756383",
+            "group_label": "Example Chat / Dojo del Chaos",
             "thread_required": bool,   # True when only thread rows exist
             "children": [{"interface_path": ..., "display": ...}, ...],
         }
@@ -621,6 +621,10 @@ async def init_interface_paths_table() -> None:
         log_warning(f"[interface_paths] backfill from history failed: {exc}")
 
 
+#: Width of ``interface_paths.interface_path`` (the primary key).
+MAX_PATH_LENGTH = 512
+
+
 async def backfill_interface_paths_from_history() -> int:
     """Seed ``interface_paths`` from ``chat_history_cache`` where rows are missing.
 
@@ -632,6 +636,10 @@ async def backfill_interface_paths_from_history() -> int:
     Postgres uses ``EXTRACT(EPOCH FROM ...)``, MariaDB uses
     ``UNIX_TIMESTAMP(...)``. Returns the number of rows inserted.
 
+    A path longer than the ``interface_paths`` column (``MAX_PATH_LENGTH``) is skipped:
+    ``chat_history_cache`` keeps it as text, and one such row (an old runaway id) must not
+    stop every other path from being seeded.
+
     ``segment_labels`` is left NULL here; it is refreshed on the next
     ``touch_interface_path`` / ``resolve_and_touch`` for that path. Consumers
     fall back to the raw ``interface_path`` for display when labels are absent.
@@ -640,15 +648,16 @@ async def backfill_interface_paths_from_history() -> int:
 
     is_postgres = _get_db_type() == "postgres"
     epoch_expr = (
-        "EXTRACT(EPOCH FROM MAX(timestamp))"
+        "EXTRACT(EPOCH FROM MAX(created_at))"
         if is_postgres
-        else "UNIX_TIMESTAMP(MAX(timestamp))"
+        else "UNIX_TIMESTAMP(MAX(created_at))"
     )
     insert_sql = f"""
         INSERT INTO interface_paths (interface_path, last_used)
         SELECT c.interface_path, {epoch_expr} AS last_used
         FROM chat_history_cache c
         WHERE c.interface_path IS NOT NULL
+          AND CHAR_LENGTH(c.interface_path) <= {MAX_PATH_LENGTH}
           AND c.interface_path NOT IN (
               SELECT interface_path FROM interface_paths
           )

@@ -1,34 +1,9 @@
 # plugins/message_plugin.py
 """Message plugin for handling text message actions."""
 
-from difflib import SequenceMatcher
-from typing import Any, Optional
-
 from core.logging_utils import log_debug, log_info, log_warning, log_error
 from core.core_initializer import INTERFACE_REGISTRY
-from core.config_manager import config_registry
 from core.beat_utils import is_outbound_beat
-
-
-# Names that mark a cached chat row as the synth's own output. The structural
-# marker is ``sender_id == "self"`` (what the chat cache writes for its own
-# messages); the name hints cover rows written by older paths.
-_SYNTH_SENDER_NAME_HINTS = ("rekku", "synth", "bot")
-
-
-def _is_synth_authored(row: Any) -> bool:
-    """Return whether a cached chat-history row was authored by the synth.
-
-    Shared by both Grillo gates so "who spoke last" and "what did the synth
-    itself say" are decided by one definition, not two drifting ones.
-    """
-    if not isinstance(row, dict):
-        return False
-    sender_name = str(row.get("sender_name") or row.get("username") or "").lower()
-    sender_id = str(row.get("sender_id") or row.get("user_id") or "")
-    return sender_id == "self" or any(
-        k in sender_name for k in _SYNTH_SENDER_NAME_HINTS
-    )
 
 
 class MessagePlugin:
@@ -42,26 +17,21 @@ class MessagePlugin:
         if INTERFACE_REGISTRY:
             self.supported_interfaces = list(INTERFACE_REGISTRY.keys())
         else:
-            # Default to telegram_bot if no interfaces registered yet
-            self.supported_interfaces = ["telegram_bot"]
+            # Nothing registered yet: the WebUI is the one interface that always exists
+            self.supported_interfaces = ["synth_webui"]
         log_debug("[message_plugin] MessagePlugin initialized")
 
     @property
     def description(self):
         """Return a description of this plugin."""
-        return "Handles text message sending across different interfaces (Telegram, Discord, etc.)"
+        return "Handles text message sending across the registered interfaces"
 
     def get_supported_action_types(self):
         """Return the action types this plugin supports."""
         return [
-            "message_telegram_bot",
             "message_reddit",
-            "message_discord",
-            "message_discord_bot",
             "message_x",
             "message_synth_webui",
-            "message_ollama_serve",
-            "message_matrix_chat",
         ]
 
     @staticmethod
@@ -75,13 +45,9 @@ class MessagePlugin:
         and ensure context (like TTS audio) is passed to interface execution.
         """
         return {
-            "message_telegram_bot": {},
-            "message_discord_bot": {},
             "message_synth_webui": {},
             "message_reddit": {},
             "message_x": {},
-            "message_matrix_chat": {},
-            "message_ollama_serve": {},
         }
 
     def get_prompt_instructions(self, action_name: str) -> dict:
@@ -157,169 +123,6 @@ class MessagePlugin:
         except Exception:
             return False
 
-    async def _grillo_public_chat_block_reason(
-        self,
-        *,
-        interface_name: str,
-        target: Any,
-        target_interface_path: str,
-        text: str,
-    ) -> Optional[str]:
-        """Reason an internal Grillo beat must not speak into a public chat.
-
-        Unchanged behaviour, moved out of the delivery path: for **public** chats
-        (Telegram groups/channels, Discord/Reddit/Matrix rooms) an internal beat
-        is dropped when the synth spoke last (``GRILLO_SUPPRESS_INACTIVE``) or
-        when its text is close to anything already in that chat
-        (``GRILLO_DUP_SIMILARITY_THRESHOLD``). Private chats are deliberately not
-        covered here — a DM the synth answered is a normal conversation, not
-        spam, and the repeat gate covers the case that actually matters there.
-
-        Returns the suppression reason, or ``None`` to allow the send.
-        """
-        from core.chat_history_cache import get_last_message, load_chat_history
-
-        try:
-            suppress_enabled = config_registry.get_value(
-                "GRILLO_SUPPRESS_INACTIVE",
-                True,
-                label="Suppress Grillo outbound messages when last message is from synth",
-                description=(
-                    "When enabled, Grillo will skip outbound messages if the most recent message in the target chat was sent by the synth."
-                ),
-                group="grillo",
-                component="grillo_impl",
-            )
-        except Exception:
-            suppress_enabled = True
-
-        # Check if public chat logic
-        is_public = False
-        # Simple heuristic: Telegram negative IDs, or Discord/Reddit/Matrix channels
-        if interface_name == "telegram_bot" and target:
-            try:
-                if int(target) < 0:
-                    is_public = True
-            except Exception:
-                pass
-        elif (
-            interface_name
-            in ["discord", "discord_bot", "reddit", "matrix", "matrix_chat"]
-            and target
-        ):
-            is_public = True
-
-        if not is_public:
-            return None
-
-        last = await get_last_message(target_interface_path)
-        if last and _is_synth_authored(last) and suppress_enabled:
-            log_info(
-                f"[message_plugin] Suppressing Grillo message to {target_interface_path} (last msg from synth)"
-            )
-            return "last msg from synth"
-
-        similarity_threshold = float(
-            config_registry.get_value(
-                "GRILLO_DUP_SIMILARITY_THRESHOLD",
-                0.85,
-                label="Grillo Duplicate Similarity Threshold",
-                description=(
-                    "Similarity threshold above which Grillo suppresses outbound messages that are too close to recent public-chat text."
-                ),
-                value_type=float,
-                group="grillo",
-                component="grillo_impl",
-            )
-        )
-        candidate_text = str(text or "").strip().lower()
-        if not candidate_text:
-            return None
-        recent_history = await load_chat_history(target_interface_path)
-        for entry in recent_history or []:
-            if not isinstance(entry, dict):
-                continue
-            previous_text = str(entry.get("text") or "").strip().lower()
-            if not previous_text:
-                continue
-            similarity = SequenceMatcher(None, candidate_text, previous_text).ratio()
-            if similarity >= similarity_threshold:
-                log_info(
-                    f"[message_plugin] Suppressing Grillo message to {target_interface_path} (similarity={similarity:.2f})"
-                )
-                return f"duplicate similarity={similarity:.2f}"
-        return None
-
-    async def _grillo_repeats_own_last_line(
-        self, *, target_interface_path: str, text: str
-    ) -> Optional[float]:
-        """Similarity when ``text`` repeats the synth's own recent line in a chat.
-
-        Applies to **every** Grillo beat (outbound ones included) and **every**
-        chat type, because a repeat is a repeat wherever it lands — the reported
-        failure was an observer beat re-delivering, byte for byte, the reply the
-        normal turn had sent two minutes earlier into a private Telegram DM.
-
-        Deliberately narrower than the public-chat gate above: it compares the
-        candidate only against rows the synth itself authored, so a beat's
-        genuine new outreach — which may legitimately echo what the *human* said
-        — is never suppressed. Fail-open: any history-read error returns ``None``
-        (send allowed) rather than dropping a message on a broken lookup.
-
-        Returns the similarity that tripped the threshold, or ``None``.
-        """
-        from core.chat_history_cache import load_chat_history
-
-        candidate_text = str(text or "").strip().lower()
-        if not candidate_text:
-            return None
-
-        try:
-            similarity_threshold = float(
-                config_registry.get_value(
-                    "GRILLO_DUP_SIMILARITY_THRESHOLD",
-                    0.85,
-                    label="Grillo Duplicate Similarity Threshold",
-                    description=(
-                        "Similarity threshold above which Grillo suppresses outbound messages that are too close to recent public-chat text."
-                    ),
-                    value_type=float,
-                    group="grillo",
-                    component="grillo_impl",
-                )
-            )
-            recent_history = await load_chat_history(target_interface_path)
-            for entry in recent_history or []:
-                if not _is_synth_authored(entry):
-                    continue
-                previous_text = str(entry.get("text") or "").strip().lower()
-                if not previous_text:
-                    continue
-                similarity = SequenceMatcher(
-                    None, candidate_text, previous_text
-                ).ratio()
-                if similarity >= similarity_threshold:
-                    return similarity
-        except Exception as e:
-            log_debug(f"[message_plugin] Repeat-of-own-line check failed: {e}")
-        return None
-
-    async def _record_grillo_suppression(
-        self, activity_log_id: Optional[int], reason: str
-    ) -> None:
-        """Annotate the beat's activity-log row with a suppressed send."""
-        try:
-            from plugins.grillo.grillo_impl import GrilloPlugin
-
-            await GrilloPlugin.record_suppressed_event(
-                activity_log_id=activity_log_id,
-                reason=reason,
-            )
-        except Exception as suppression_error:
-            log_debug(
-                f"[message_plugin] Failed to record Grillo suppression event: {suppression_error}"
-            )
-
     async def _handle_message_action(
         self, action: dict, context: dict, bot, original_message
     ):
@@ -366,17 +169,17 @@ class MessagePlugin:
         # Map action types to interface names
         action_type = action.get("type", "")
         interface_map = {
-            "message_telegram_bot": "telegram_bot",
             "message_reddit": "reddit",
-            "message_discord": "discord",
-            "message_discord_bot": "discord_bot",
             "message_x": "x",
             "message_synth_webui": "synth_webui",
-            "message_ollama_serve": "ollama_serve",
-            "message_matrix_chat": "matrix_chat",
         }
 
         interface_name = interface_map.get(action_type)
+        if interface_name is None and action_type.startswith("message_"):
+            # ``message_<interface>`` for any registered interface
+            candidate = action_type[len("message_") :]
+            if candidate in INTERFACE_REGISTRY:
+                interface_name = candidate
 
         # interface_path is validated upstream against real routable targets
         # (e.g. Grillo's ELIGIBLE TARGETS list); the action `type` is free-form
@@ -408,7 +211,7 @@ class MessagePlugin:
             interface_name = (
                 self.supported_interfaces[0]
                 if self.supported_interfaces
-                else "telegram_bot"
+                else "synth_webui"
             )
 
         # openai_compat cortex routing safety: these small local models routinely
@@ -481,60 +284,20 @@ class MessagePlugin:
         # line verbatim (live 2026-09-25 04:31: the observer re-sent the reply
         # the normal turn had produced two minutes earlier, byte for byte, into
         # the same Telegram DM).
-        is_outbound = isinstance(context, dict) and is_outbound_beat(
-            context.get("beat_type")
-        )
-        activity_log_id = None
-        if isinstance(context, dict):
-            activity_log_id = context.get("activity_log_id") or context.get(
-                "grillo_activity_log_id"
-            )
+        # Both gates live in the Core (``core.beat_delivery_guard``) so the unified
+        # ``send_message`` dispatch applies them too.
+        from core.beat_delivery_guard import beat_block_reason
 
-        is_grillo_beat = isinstance(context, dict) and bool(
-            context.get("grillo_beat")
-            or context.get("activity_log_id")
-            or context.get("grillo_activity_log_id")
-        )
-
-        if is_grillo_beat and "webui" not in (interface_name or "").lower():
-            # The WebUI keeps its own bubble bookkeeping (a session may
-            # legitimately repeat itself) and is exempt from both gates.
-            try:
-                target_interface_path = (
-                    rebuilt_interface_path
-                    or interface_path
-                    or f"{interface_name}/{target}"
-                )
-
-                if not is_outbound:
-                    public_block = await self._grillo_public_chat_block_reason(
-                        interface_name=interface_name,
-                        target=target,
-                        target_interface_path=target_interface_path,
-                        text=text,
-                    )
-                    if public_block:
-                        await self._record_grillo_suppression(
-                            activity_log_id, public_block
-                        )
-                        return
-
-                repeat_similarity = await self._grillo_repeats_own_last_line(
-                    target_interface_path=target_interface_path, text=text
-                )
-                if repeat_similarity is not None:
-                    log_info(
-                        f"[message_plugin] Suppressing Grillo message to "
-                        f"{target_interface_path} (repeat of the synth's own last "
-                        f"line, similarity={repeat_similarity:.2f})"
-                    )
-                    await self._record_grillo_suppression(
-                        activity_log_id,
-                        f"repeat of own last line similarity={repeat_similarity:.2f}",
-                    )
-                    return
-            except Exception as e:
-                log_debug(f"[message_plugin] Grillo suppression check failed: {e}")
+        if await beat_block_reason(
+            context=context,
+            interface_name=interface_name,
+            target=target,
+            target_interface_path=(
+                rebuilt_interface_path or interface_path or f"{interface_name}/{target}"
+            ),
+            text=text,
+        ):
+            return
 
         # --- Dispatch ---
         handler = INTERFACE_REGISTRY.get(interface_name)

@@ -7,9 +7,9 @@
               <span class="icon">📔</span>
               <span>Diary</span>
             </button>
-            <button class="sub-nav-btn" data-subtab="grillo" role="tab" aria-selected="false">
-              <span class="icon">🦗</span>
-              <span>Grillo</span>
+            <button class="sub-nav-btn" data-subtab="turns" role="tab" aria-selected="false">
+              <span class="icon">🧾</span>
+              <span>Turns</span>
             </button>
             <button class="sub-nav-btn" data-subtab="calendar" role="tab" aria-selected="false">
               <span class="icon">📅</span>
@@ -39,10 +39,6 @@
               <span class="icon">🤖</span>
               <span>Agent</span>
             </button>
-            <button class="sub-nav-btn" data-subtab="queue" role="tab" aria-selected="false">
-              <span class="icon">📥</span>
-              <span>Queue</span>
-            </button>
             <button class="sub-nav-btn" data-subtab="people" role="tab" aria-selected="false">
               <span class="icon">👥</span>
               <span>People</span>
@@ -70,45 +66,60 @@
         <div id="history-diary-pagination" class="pagination-controls"></div>
       </div>
 
-      <!-- Grillo Sub-Tab -->
-      <div class="sub-tab-panel" id="subtab-grillo" data-subtab="grillo">
+      <!-- Turns Sub-Tab: the queue (waiting + running now) on top, past turns below -->
+      <div class="sub-tab-panel" id="subtab-turns" data-subtab="turns">
         <div class="section-controls">
-          <input type="text" id="history-grillo-search" placeholder="Search grillo activity..." class="search-input" />
-          <select id="history-grillo-beat-type" class="filter-select">
-            <option value="">All Beat Types</option>
-            <option value="tag_elaboration">Tag Elaboration</option>
-            <option value="memory_consolidation">Memory Consolidation</option>
-            <option value="self_reflection">Self Reflection</option>
-            <option value="curiosity">Curiosity</option>
-            <option value="relationship">Relationship</option>
+          <input type="text" id="history-turns-search" placeholder="Search queue and turns..." class="search-input" />
+          <select id="history-queue-priority" class="filter-select" title="Queue priority">
+            <option value="">All Priorities</option>
+            <option value="12">12 - Emergency</option>
+            <option value="11">11 - Urgent</option>
+            <option value="10">10 - Reflection</option>
+            <option value="9">9 - Call</option>
+            <option value="8">8 - High</option>
+            <option value="7">7 - Trainer</option>
+            <option value="6">6 - Elevated</option>
+            <option value="5">5 - General</option>
+            <option value="4">4 - Ambient</option>
+            <option value="3">3 - Low</option>
+            <option value="2">2 - Background</option>
           </select>
-          <select id="history-grillo-sort" class="sort-select">
-            <option value="desc">Newest First</option>
-            <option value="asc">Oldest First</option>
+          <select id="history-turns-status" class="filter-select" title="Past turns status">
+            <option value="">All turns</option>
+            <option value="processed">Done</option>
+            <option value="failed">Error</option>
           </select>
+          <button type="button" id="history-turns-refresh" class="pill filter-refresh-btn" title="Reload queue and turns">🔄</button>
         </div>
-        <div id="history-grillo-content" class="history-container">
+        <div class="turns-section-label">Queue</div>
+        <div id="history-queue-agent" class="history-queue-agent" hidden></div>
+        <div id="history-queue-live" class="history-queue-live" hidden></div>
+        <div id="history-queue-content" class="history-container">
           <div class="loading-state">
             <div class="loading-spinner"></div>
-            <p>Loading grillo activity...</p>
+            <p>Loading queue...</p>
           </div>
         </div>
-        <div id="history-grillo-pagination" class="pagination-controls"></div>
+        <div class="turns-section-label">Past turns</div>
+        <div id="history-turns-content" class="history-container">
+          <div class="loading-state">
+            <div class="loading-spinner"></div>
+            <p>Loading turns...</p>
+          </div>
+        </div>
       </div>
-
-      <!-- Calendar Sub-Tab -->
       <div class="sub-tab-panel" id="subtab-calendar" data-subtab="calendar">
         <div class="section-controls calendar-controls">
           <div class="calendar-nav">
-            <button type="button" id="calendar-prev" class="calendar-nav-btn" title="Previous month">←</button>
+            <button type="button" id="calendar-prev" class="pill calendar-nav-btn" title="Previous month">←</button>
             <span id="calendar-title" class="calendar-title">—</span>
-            <button type="button" id="calendar-next" class="calendar-nav-btn" title="Next month">→</button>
-            <button type="button" id="calendar-today" class="calendar-nav-btn calendar-today-btn">Today</button>
+            <button type="button" id="calendar-next" class="pill calendar-nav-btn" title="Next month">→</button>
+            <button type="button" id="calendar-today" class="pill calendar-nav-btn calendar-today-btn">Today</button>
           </div>
           <div class="calendar-actions">
-            <button type="button" id="calendar-new-event" class="calendar-action-btn">＋ New event</button>
-            <a href="/calendar.ics" id="calendar-download-ics" class="calendar-action-btn" download="synth-calendar.ics" title="Download all events as an .ics file">⬇ Download .ics</a>
-            <button type="button" id="calendar-subscribe" class="calendar-action-btn" title="Subscribe from Google Calendar, Apple Calendar, Thunderbird, ...">🔗 Subscribe</button>
+            <button type="button" id="calendar-new-event" class="pill calendar-action-btn">＋ New event</button>
+            <a href="/calendar.ics" id="calendar-download-ics" class="pill calendar-action-btn" download="synth-calendar.ics" title="Download all events as an .ics file">⬇ Download .ics</a>
+            <button type="button" id="calendar-subscribe" class="pill calendar-action-btn" title="Subscribe from Google Calendar, Apple Calendar, Thunderbird, ...">🔗 Subscribe</button>
           </div>
         </div>
         <div id="history-calendar-content" class="history-container calendar-container">
@@ -204,8 +215,8 @@
           <select id="history-goals-scope" class="filter-select">
             <option value="">All Scopes</option>
           </select>
-          <button type="button" id="history-goals-refresh" class="filter-refresh-btn" title="Reload goals">🔄</button>
-          <button type="button" id="history-goals-clear-all" class="filter-refresh-btn" style="color: var(--danger, #e05a5a);" title="Delete every goal for a clean attempt">🗑️ Clear all</button>
+          <button type="button" id="history-goals-refresh" class="pill filter-refresh-btn" title="Reload goals">🔄</button>
+          <button type="button" id="history-goals-clear-all" class="pill filter-refresh-btn" title="Delete every goal for a clean attempt">🗑️ Clear all</button>
         </div>
         <div id="history-goals-content" class="history-container">
           <div class="loading-state">
@@ -223,7 +234,10 @@
         <div id="agent-legacy-layout" style="display:grid;grid-template-columns:var(--agent-left-w, minmax(0,34%)) 6px minmax(0,1fr);gap:0;align-items:start;overflow:hidden;height:100%;">
           <div id="agent-left-pane" style="display:grid;gap:1rem;overflow-y:auto;overflow-x:hidden;min-width:0;height:100%;padding-right:1rem;">
             <div style="min-width:0;">
-              <h3 style="margin:0 0 0.5rem 0;">Tasks</h3>
+              <div class="agent-tasks-head">
+                <h3 style="margin:0;">Tasks</h3>
+                <button type="button" id="agent-clear-failed-btn" class="agent-btn danger" style="display:none;" onclick="clearFailedAgentTasks()" title="Delete every task that failed">Clear failed</button>
+              </div>
               <div id="agent-tasks-list" style="min-width:0;">Loading tasks...</div>
             </div>
           </div>
@@ -233,37 +247,13 @@
             <div id="agent-conversation" class="agent-conversation">
               <div class="agent-empty">Select a task from the left pane.</div>
             </div>
+            <div id="agent-live" class="agent-live" style="display:none;" aria-live="polite"></div>
             <!-- Proposals render inline inside the conversation stream; this list is kept hidden for compatibility -->
             <div id="agent-proposals-list" style="display:none;"></div>
             <form id="agent-composer" class="agent-composer" onsubmit="return false;">
               <textarea id="agent-msg-input" class="agent-msg-input" rows="1" placeholder="Message the agent… (Enter to send, Shift+Enter for newline)"></textarea>
-              <button type="button" id="agent-send-btn" class="agent-send-btn" title="Send">Send</button>
+              <button type="button" id="agent-send-btn" class="agent-send-btn" title="Send" aria-label="Send">↑</button>
             </form>
-          </div>
-        </div>
-      </div>
-
-      <!-- Queue Sub-Tab -->
-      <div class="sub-tab-panel" id="subtab-queue" data-subtab="queue">
-        <div class="section-controls">
-          <input type="text" id="history-queue-search" placeholder="Search queue..." class="search-input" />
-          <select id="history-queue-priority" class="filter-select">
-            <option value="">All Priorities</option>
-            <option value="11">Emergency</option>
-            <option value="10">Urgent</option>
-            <option value="9">Reflection</option>
-            <option value="8">High</option>
-            <option value="7">Trainer</option>
-            <option value="6">General</option>
-            <option value="4">Ambient</option>
-            <option value="3">Low</option>
-          </select>
-          <button type="button" id="history-queue-refresh" class="filter-refresh-btn" title="Reload queue">🔄</button>
-        </div>
-        <div id="history-queue-content" class="history-container">
-          <div class="loading-state">
-            <div class="loading-spinner"></div>
-            <p>Loading queue...</p>
           </div>
         </div>
       </div>
@@ -277,7 +267,7 @@
             <div class="bio-controls">
                 <input type="text" id="bio-search" placeholder="Search people..." />
                 <label><input type="checkbox" id="bio-hide-system" checked="checked" /> Hide API and anonymous sessions</label>
-                <button type="button" id="bio-refresh">Refresh</button>
+                <button type="button" id="bio-refresh" class="agent-btn">Refresh</button>
             </div>
         </header>
         <div id="bio-status" class="bio-status" role="status"></div>
@@ -290,26 +280,50 @@
     </div>
         <style>
         .bio-wrapper { padding: 0.4rem 0; display: flex; flex-direction: column; gap: 0.8rem; height: 100%; overflow: hidden; }
-        .bio-header h3 { margin: 0 0 0.3rem 0; }
-        .bio-hint { color: var(--text-soft); margin: 0 0 0.6rem 0; max-width: 70ch; }
-        .bio-controls { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
-        .bio-controls input[type="text"] { padding: 0.4rem 0.8rem; border-radius: 6px; border: 1px solid var(--border); background: rgba(12, 12, 20, 0.58); color: inherit; min-width: 220px; }
-        .bio-status { min-height: 1.2rem; color: var(--text-soft); }
-        .bio-columns { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(280px, 1.4fr); gap: 1rem; flex: 1; min-height: 0; }
-        .bio-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
-        .bio-list li { padding: 0.6rem 0.8rem; border-bottom: 1px solid var(--border); cursor: pointer; }
-        .bio-list li:hover, .bio-list li.selected { background: var(--accent-soft); }
-        .bio-name { font-weight: 600; }
-        .bio-id { color: var(--text-soft); font-size: 0.8rem; word-break: break-all; }
-        .bio-badge { display: inline-block; margin-left: 0.4rem; padding: 0 0.4rem; border-radius: 999px; border: 1px solid var(--border-strong); font-size: 0.7rem; color: var(--text-soft); }
+        .bio-header h3 { margin: 0 0 0.2rem 0; font-size: 1.15rem; }
+        .bio-hint { color: var(--text-soft); margin: 0 0 0.7rem 0; max-width: 80ch; font-size: 0.85rem; line-height: 1.45; }
+        .bio-controls { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; }
+        .bio-controls input[type="text"] { padding: 0.45rem 1rem; border-radius: 999px; border: 1px solid var(--border); background: rgba(12, 12, 20, 0.58); color: inherit; min-width: 240px; font: inherit; font-size: 0.88rem; }
+        .bio-controls input[type="text"]:focus { outline: none; border-color: var(--accent); }
+        .bio-controls label { font-size: 0.85rem; color: var(--text-soft); display: inline-flex; align-items: center; gap: 0.4rem; }
+        .bio-status { min-height: 1.1rem; color: var(--text-soft); font-size: 0.8rem; }
+        .bio-columns { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 1rem; flex: 1; min-height: 0; }
+        .bio-list { list-style: none; margin: 0; padding: 0.3rem; overflow-y: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-bg); }
+        .bio-list li { display: flex; gap: 0.65rem; align-items: center; padding: 0.5rem 0.6rem; border-radius: 10px; cursor: pointer; transition: background 0.12s ease; }
+        .bio-list li:hover { background: rgba(255, 255, 255, 0.06); }
+        .bio-list li.selected { background: var(--accent-soft); }
+        .bio-avatar { flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 0.95rem; color: var(--accent-contrast, #07070c); background: var(--accent); }
+        .bio-avatar.muted { background: rgba(255, 255, 255, 0.16); color: var(--text, #f5f5ff); }
+        .bio-avatar.lg { width: 56px; height: 56px; font-size: 1.4rem; }
+        .bio-row-text { min-width: 0; flex: 1 1 auto; }
+        .bio-name { font-weight: 600; font-size: 0.92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .bio-id { color: var(--text-soft); font-size: 0.74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .bio-badge { display: inline-block; margin-left: 0.4rem; padding: 0 0.45rem; border-radius: 999px; border: 1px solid var(--border-strong); font-size: 0.68rem; font-weight: 500; color: var(--text-soft); vertical-align: middle; }
         .bio-badge.private { border-color: var(--accent); color: var(--accent); }
-        .bio-detail { border: 1px solid var(--border); border-radius: 8px; padding: 0.8rem 1rem; overflow-y: auto; background: var(--panel-bg); }
-        .bio-detail h3 { margin-top: 0; }
-        .bio-detail dt { color: var(--text-soft); font-size: 0.8rem; margin-top: 0.6rem; }
-        .bio-detail dd { margin: 0; white-space: pre-wrap; word-break: break-word; }
-        .bio-actions { display: flex; gap: 0.6rem; margin-top: 1rem; flex-wrap: wrap; }
-        .bio-actions button.danger { border-color: #e66; color: #e66; }
-        .bio-empty { color: var(--text-soft); }
+
+        .bio-detail { border: 1px solid var(--border); border-radius: 12px; padding: 1.1rem 1.3rem; overflow-y: auto; background: var(--panel-bg); display: flex; flex-direction: column; gap: 0.9rem; min-width: 0; }
+        .bio-profile-head { display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap; }
+        .bio-profile-head .bio-title { min-width: 0; flex: 1 1 14rem; }
+        .bio-profile-head h3 { margin: 0; font-size: 1.3rem; }
+        .bio-profile-head .bio-sub { color: var(--text-soft); font-size: 0.8rem; word-break: break-all; margin-top: 2px; }
+        .bio-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+        .bio-section { border: 1px solid var(--border); border-radius: 10px; padding: 0.7rem 0.9rem; background: rgba(255, 255, 255, 0.02); }
+        .bio-section h4 { margin: 0 0 0.45rem 0; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-soft); font-weight: 600; }
+        .bio-text { white-space: pre-wrap; word-break: break-word; line-height: 1.5; font-size: 0.9rem; }
+        .bio-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+        .bio-chip { padding: 0.2rem 0.7rem; border-radius: 999px; font-size: 0.82rem; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--border); }
+        .bio-chip.like { background: rgba(83, 194, 112, 0.14); border-color: rgba(83, 194, 112, 0.4); }
+        .bio-chip.dislike { background: rgba(239, 83, 80, 0.14); border-color: rgba(239, 83, 80, 0.4); }
+        .bio-feelings { display: grid; gap: 0.45rem; }
+        .bio-feeling { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) 2.2rem; gap: 0.6rem; align-items: center; font-size: 0.85rem; }
+        .bio-meter { height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+        .bio-meter > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+        .bio-feeling .bio-num { color: var(--text-soft); text-align: right; font-variant-numeric: tabular-nums; }
+        .bio-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.3rem 0.9rem; margin: 0; font-size: 0.86rem; }
+        .bio-kv dt { color: var(--text-soft); }
+        .bio-kv dd { margin: 0; word-break: break-word; white-space: pre-wrap; }
+        .bio-list-plain { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.25rem; font-size: 0.88rem; }
+        .bio-empty { color: var(--text-soft); margin: auto; text-align: center; }
         @media (max-width: 760px) { .bio-columns { grid-template-columns: 1fr; } }
     </style>
         <script>
@@ -356,29 +370,97 @@
             });
         }
 
+        function nameOf(p) {
+            return p.display_name || p.user_name || (p.known_as && p.known_as[0]) || 'Unnamed';
+        }
+
+        function avatar(p, large) {
+            const name = nameOf(p).trim();
+            const letter = (Array.from(name)[0] || '?').toUpperCase();
+            return el('span', 'bio-avatar' + (large ? ' lg' : '') + (p.kind === 'person' ? '' : ' muted'), letter);
+        }
+
         function renderList() {
             listEl.replaceChildren();
             const shown = visiblePeople();
             shown.forEach(function (p) {
                 const item = el('li', p.id === selectedId ? 'selected' : '');
-                const name = el('div', 'bio-name', p.display_name || p.user_name || (p.known_as && p.known_as[0]) || 'Unnamed');
+                item.appendChild(avatar(p, false));
+                const text = el('div', 'bio-row-text');
+                const name = el('div', 'bio-name', nameOf(p));
                 if (p.privacy === 'private') name.appendChild(el('span', 'bio-badge private', 'private'));
                 if (p.kind !== 'person') name.appendChild(el('span', 'bio-badge', p.kind));
-                item.appendChild(name);
-                item.appendChild(el('div', 'bio-id', p.id));
-                if (p.information_preview) item.appendChild(el('div', 'bio-id', p.information_preview));
+                text.appendChild(name);
+                text.appendChild(el('div', 'bio-id', p.information_preview || p.id));
+                item.appendChild(text);
                 item.addEventListener('click', function () { selectPerson(p.id); });
                 listEl.appendChild(item);
             });
             say(shown.length + ' of ' + people.length + ' profiles shown');
         }
 
-        function field(dl, label, value) {
-            if (value === undefined || value === null || value === '' ||
-                (Array.isArray(value) && !value.length)) return;
-            dl.appendChild(el('dt', '', label));
-            const text = (typeof value === 'object') ? JSON.stringify(value, null, 1) : String(value);
-            dl.appendChild(el('dd', '', text));
+        function isEmpty(value) {
+            return value === undefined || value === null || value === '' ||
+                (Array.isArray(value) && !value.length) ||
+                (typeof value === 'object' && !Array.isArray(value) && !Object.keys(value).length);
+        }
+
+        // Any JSON value as readable DOM: text, a list, or "key  value" rows.
+        function renderValue(value, depth) {
+            if (value === null || value === undefined) return el('span', '', '');
+            if (Array.isArray(value)) {
+                const ul = el('ul', 'bio-list-plain');
+                value.forEach(function (v) {
+                    const li = el('li');
+                    li.appendChild(renderValue(v, (depth || 0) + 1));
+                    ul.appendChild(li);
+                });
+                return ul;
+            }
+            if (typeof value === 'object') {
+                if ((depth || 0) > 3) return el('span', '', JSON.stringify(value));
+                const dl = el('dl', 'bio-kv');
+                Object.keys(value).forEach(function (k) {
+                    if (isEmpty(value[k])) return;
+                    dl.appendChild(el('dt', '', k.replace(/_/g, ' ')));
+                    const dd = el('dd');
+                    dd.appendChild(renderValue(value[k], (depth || 0) + 1));
+                    dl.appendChild(dd);
+                });
+                return dl;
+            }
+            return el('span', '', String(value));
+        }
+
+        function section(title, body) {
+            const box = el('section', 'bio-section');
+            box.appendChild(el('h4', '', title));
+            box.appendChild(body);
+            return box;
+        }
+
+        function chips(items, kind) {
+            const row = el('div', 'bio-chips');
+            items.forEach(function (t) { row.appendChild(el('span', 'bio-chip' + (kind ? ' ' + kind : ''), String(t))); });
+            return row;
+        }
+
+        function feelingsView(items) {
+            const box = el('div', 'bio-feelings');
+            items.forEach(function (f) {
+                const label = (f && typeof f === 'object') ? (f.type || f.name || f.emotion || '') : String(f);
+                const raw = (f && typeof f === 'object') ? Number(f.intensity) : NaN;
+                const row = el('div', 'bio-feeling');
+                row.appendChild(el('span', '', String(label).replace(/_/g, ' ')));
+                const meter = el('div', 'bio-meter');
+                const fill = el('span');
+                fill.style.width = (Number.isFinite(raw) ? Math.max(0, Math.min(10, raw)) * 10 : 0) + '%';
+                meter.appendChild(fill);
+                row.appendChild(meter);
+                row.appendChild(el('span', 'bio-num', Number.isFinite(raw) ? String(raw) : ''));
+                box.appendChild(row);
+            });
+            return box;
         }
 
         async function selectPerson(id) {
@@ -394,24 +476,19 @@
 
         function renderDetail(p) {
             detailEl.replaceChildren();
-            detailEl.appendChild(el('h3', '', p.display_name || p.user_name || 'Unnamed'));
-            const dl = el('dl');
-            field(dl, 'Id', p.id);
-            field(dl, 'Kind', p.kind);
-            field(dl, 'Also known as', (p.known_as || []).join(', '));
-            field(dl, 'Information', p.information);
-            field(dl, 'Likes', (p.likes || []).join(', '));
-            field(dl, 'Dislikes', (p.not_likes || []).join(', '));
-            field(dl, 'Past events', p.past_events);
-            field(dl, 'Feelings', p.feelings);
-            field(dl, 'Contacts', p.contacts);
-            field(dl, 'Privacy', p.privacy);
-            field(dl, 'Last seen', p.last_accessed);
-            field(dl, 'Last updated', p.last_update);
-            detailEl.appendChild(dl);
+
+            const head = el('div', 'bio-profile-head');
+            head.appendChild(avatar(p, true));
+            const title = el('div', 'bio-title');
+            const h = el('h3', '', nameOf(p));
+            if (p.privacy === 'private') h.appendChild(el('span', 'bio-badge private', 'private'));
+            if (p.kind && p.kind !== 'person') h.appendChild(el('span', 'bio-badge', p.kind));
+            title.appendChild(h);
+            title.appendChild(el('div', 'bio-sub', p.id));
+            head.appendChild(title);
 
             const actions = el('div', 'bio-actions');
-            const toggle = el('button', '', p.privacy === 'private' ? 'Make shareable' : 'Make private');
+            const toggle = el('button', 'agent-btn neutral', p.privacy === 'private' ? 'Make shareable' : 'Make private');
             toggle.type = 'button';
             toggle.addEventListener('click', async function () {
                 try {
@@ -424,11 +501,10 @@
                     await selectPerson(p.id);
                 } catch (e) { say('Could not change privacy: ' + e.message, true); }
             });
-            const del = el('button', 'danger', 'Delete profile');
+            const del = el('button', 'agent-btn danger', 'Delete profile');
             del.type = 'button';
             del.addEventListener('click', async function () {
-                const label = p.display_name || p.user_name || p.id;
-                if (!window.confirm('Forget ' + label + '? Their profile is deleted. Conversations that mention them are not changed.')) return;
+                if (!window.confirm('Forget ' + nameOf(p) + '? Their profile is deleted. Conversations that mention them are not changed.')) return;
                 try {
                     const result = await api('/api/bio/' + encodeURIComponent(p.id), { method: 'DELETE' });
                     selectedId = null;
@@ -439,7 +515,28 @@
             });
             actions.appendChild(toggle);
             actions.appendChild(del);
-            detailEl.appendChild(actions);
+            head.appendChild(actions);
+            detailEl.appendChild(head);
+
+            if (!isEmpty(p.information)) detailEl.appendChild(section('About', el('div', 'bio-text', p.information)));
+            if (!isEmpty(p.known_as)) detailEl.appendChild(section('Also known as', chips(p.known_as)));
+            if (!isEmpty(p.likes)) detailEl.appendChild(section('Likes', chips(p.likes, 'like')));
+            if (!isEmpty(p.not_likes)) detailEl.appendChild(section('Dislikes', chips(p.not_likes, 'dislike')));
+            if (!isEmpty(p.feelings)) {
+                detailEl.appendChild(section('Feelings towards them',
+                    Array.isArray(p.feelings) ? feelingsView(p.feelings) : renderValue(p.feelings, 0)));
+            }
+            if (!isEmpty(p.past_events)) detailEl.appendChild(section('Past events', renderValue(p.past_events, 0)));
+            if (!isEmpty(p.contacts)) detailEl.appendChild(section('Contacts', renderValue(p.contacts, 0)));
+            if (!isEmpty(p.social_accounts)) detailEl.appendChild(section('Social accounts', renderValue(p.social_accounts, 0)));
+
+            const meta = {};
+            if (p.privacy) meta.privacy = p.privacy;
+            if (p.last_accessed) meta['last seen'] = p.last_accessed;
+            if (p.last_update) meta['last updated'] = p.last_update;
+            if (p.created_at) meta.created = p.created_at;
+            if (p.update_count) meta.updates = p.update_count;
+            detailEl.appendChild(section('Record', renderValue(meta, 0)));
         }
 
         async function load() {
@@ -533,7 +630,7 @@
 
       .sub-nav-btn.active {
         background: var(--accent);
-        color: white;
+        color: var(--accent-contrast, #07070c);
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
       }
 
@@ -602,22 +699,7 @@
         min-width: 150px;
       }
 
-      .filter-refresh-btn {
-        background: var(--surface);
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        color: var(--text);
-        cursor: pointer;
-        padding: 0.4rem 0.6rem;
-        font-size: 1rem;
-        line-height: 1;
-        transition: background 0.15s ease, border-color 0.15s ease;
-      }
 
-      .filter-refresh-btn:hover {
-        background: rgba(255, 255, 255, 0.06);
-        border-color: var(--accent);
-      }
 
       .control-label {
         display: flex;
@@ -639,6 +721,40 @@
       .history-container::-webkit-scrollbar {
         display: none;
       }
+
+      /* Turns: the queue on top, past turns below, told apart by a faint label only. */
+      .turns-section-label { padding: 0.9rem 1rem 0.35rem 1rem; font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-soft); opacity: 0.55; }
+      #subtab-turns .history-container .empty-state { padding: 0.6rem 1rem; }
+      #subtab-turns .history-container .empty-state .icon { display: none; }
+
+      /* Queue: "Running now" (live cards, which can be expanded and are tall) sits above the
+         list, so the whole panel scrolls, with the filters kept in view. Before, only the
+         list scrolled and an expanded card could not be reached with the mouse wheel. */
+      #subtab-turns { overflow-y: auto; }
+      #subtab-turns .section-controls { position: sticky; top: 0; z-index: 5; background: var(--bg); }
+      #subtab-turns .history-queue-live { flex: none; padding: 0 1rem; }
+      /* Agent tasks running now: each card opens the task in the Agent tab. */
+      #subtab-turns .history-queue-agent { flex: none; padding: 0 1rem 0.6rem 1rem; }
+      .queue-agent-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; color: var(--text-soft); margin: 0.2rem 0 0.4rem 0; }
+      .queue-agent-card {
+        display: flex; align-items: flex-start; gap: 0.7rem; width: 100%; text-align: left;
+        padding: 0.6rem 0.8rem; margin-bottom: 0.4rem; border: 1px solid var(--border);
+        border-radius: 10px; background: var(--surface, rgba(24, 24, 36, 0.9)); color: inherit;
+        font: inherit; cursor: pointer; transition: background 0.12s ease, border-color 0.12s ease;
+      }
+      .queue-agent-card:hover { background: var(--accent-soft); border-color: var(--accent); }
+      .queue-agent-card .qa-body { min-width: 0; flex: 1 1 auto; }
+      .queue-agent-card .qa-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; font-size: 0.9rem; }
+      .queue-agent-card .qa-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .queue-agent-card .qa-meta { font-size: 0.76rem; color: var(--text-soft); margin-top: 2px; }
+      .queue-agent-card .qa-detail { font-family: var(--mono, ui-monospace, monospace); font-size: 0.78rem; margin-top: 3px; overflow-wrap: anywhere; opacity: 0.9; }
+      .queue-agent-card .qa-open { flex: 0 0 auto; align-self: center; font-size: 0.78rem; color: var(--accent); white-space: nowrap; }
+      .queue-agent-card.stalled { border-color: rgba(239, 83, 80, 0.45); }
+      .queue-agent-card .qa-badge { font-size: 0.68rem; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: rgba(79, 140, 255, 0.22); }
+      .queue-agent-card .qa-badge.tool { background: rgba(83, 194, 112, 0.25); }
+      .queue-agent-card .qa-badge.waiting { background: rgba(255, 193, 7, 0.25); }
+      .queue-agent-card .qa-badge.stalled { background: rgba(239, 83, 80, 0.28); color: #ef8f8d; }
+      #subtab-turns .history-container { flex: none; overflow: visible; min-height: 0; }
 
       /* Visual highlight when content is populated to aid debugging */
       .history-container.history-populated {
@@ -774,8 +890,8 @@
         border: 1px solid var(--border);
         border-left: 4px solid var(--accent);
         border-radius: 12px;
-        padding: 1.25rem 1.5rem;
-        margin-bottom: 1.25rem;
+        padding: 0.9rem 1.5rem;
+        margin-bottom: 0.75rem;
       }
 
       .vessel-session-header {
@@ -783,10 +899,27 @@
         align-items: center;
         justify-content: space-between;
         gap: 0.75rem;
+        cursor: pointer;
+        list-style: none;
+        user-select: none;
+      }
+
+      .vessel-session-header::-webkit-details-marker { display: none; }
+
+      .vessel-session[open] > .vessel-session-header {
         border-bottom: 1px solid var(--border);
         padding-bottom: 0.75rem;
         margin-bottom: 0.75rem;
       }
+
+      .vessel-session-chevron {
+        display: inline-block;
+        width: 1em;
+        color: var(--text-soft);
+        transition: transform 0.15s ease;
+      }
+
+      .vessel-session[open] > .vessel-session-header .vessel-session-chevron { transform: rotate(90deg); }
 
       .vessel-session-title {
         display: flex;
@@ -918,7 +1051,8 @@
       }
 
       .queue-priority-badge.prio-ambient,
-      .queue-priority-badge.prio-low {
+      .queue-priority-badge.prio-low,
+      .queue-priority-badge.prio-background {
         background: #6c757d;
       }
 
@@ -1083,42 +1217,9 @@
         color: var(--text-soft);
       }
 
-      .goals-clear-abandoned-btn {
-        margin-left: auto;
-        background: rgba(255, 255, 255, 0.05);
-        border: 1px solid var(--border);
-        color: var(--text-soft);
-        font-size: 0.78rem;
-        padding: 0.3rem 0.7rem;
-        border-radius: 8px;
-        cursor: pointer;
-        white-space: nowrap;
-        transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-      }
 
-      .goals-clear-abandoned-btn:hover {
-        background: color-mix(in srgb, #e5484d 18%, transparent);
-        border-color: #e5484d;
-        color: #e5484d;
-      }
 
-      .goal-delete-btn {
-        background: transparent;
-        border: none;
-        color: var(--text-soft);
-        font-size: 0.85rem;
-        line-height: 1;
-        padding: 0.2rem 0.3rem;
-        border-radius: 6px;
-        cursor: pointer;
-        opacity: 0.6;
-        transition: opacity 0.15s ease, background 0.15s ease;
-      }
 
-      .goal-delete-btn:hover {
-        opacity: 1;
-        background: color-mix(in srgb, #e5484d 18%, transparent);
-      }
 
       .goal-description {
         font-size: 0.95rem;
@@ -1277,161 +1378,30 @@
         opacity: 0.6;
       }
 
-      .grillo-prompt {
-        background: rgba(12, 12, 20, 0.4);
-        /* use gradient border for accent-left */
-        border-left: 3px solid transparent;
-        border-image: linear-gradient(180deg, var(--accent), var(--accent-dark)) 1;
-        padding: 0.75rem;
-        margin-top: 0.5rem;
-        border-radius: 4px;
-        font-size: 0.85rem;
-        color: var(--text-soft);
-        white-space: pre-wrap;
-        word-break: break-word;
-      }
 
-      .grillo-prompt--limited {
-        max-height: calc(1.5em * 5);
-        overflow-y: auto;
-        scrollbar-width: thin;
-        scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
-      }
 
-      .grillo-response {
-        background: rgba(76, 175, 80, 0.1);
-        border-left: 3px solid #4CAF50;
-        padding: 0.75rem;
-        border-radius: 4px;
-        font-size: 0.9rem;
-        line-height: 1.5;
-        color: var(--text);
-        white-space: pre-wrap;
-        word-break: break-word;
-      }
 
-      .grillo-response--limited {
-        max-height: calc(1.5em * 5);
-        overflow-y: auto;
-        scrollbar-width: thin;
-        scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
-      }
 
-      .grillo-prompt--limited::-webkit-scrollbar,
-      .grillo-response--limited::-webkit-scrollbar {
-        width: 6px;
-      }
 
-      .grillo-prompt--limited::-webkit-scrollbar-track,
-      .grillo-response--limited::-webkit-scrollbar-track {
-        background: transparent;
-      }
 
-      .grillo-prompt--limited::-webkit-scrollbar-thumb,
-      .grillo-response--limited::-webkit-scrollbar-thumb {
-        background: rgba(255, 255, 255, 0.35);
-        border-radius: 999px;
-      }
 
-      .grillo-actions {
-        margin-top: 0.85rem;
-        padding: 0.75rem;
-        border-radius: 8px;
-        border: 1px solid var(--border);
-        background: rgba(12, 12, 20, 0.25);
-      }
 
-      .grillo-actions-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 0.5rem;
-        font-size: 0.85rem;
-        color: var(--text-soft);
-        margin-bottom: 0.65rem;
-      }
 
-      .grillo-actions-counts {
-        display: flex;
-        gap: 0.4rem;
-        flex-wrap: wrap;
-      }
 
-      .grillo-actions-counts span {
-        padding: 0.15rem 0.5rem;
-        border-radius: 999px;
-        font-size: 0.75rem;
-        font-weight: 600;
-        background: rgba(255, 255, 255, 0.08);
-        color: var(--text-soft);
-      }
 
-      .grillo-actions-list {
-        display: flex;
-        flex-direction: column;
-        gap: 0.6rem;
-      }
 
-      .grillo-action-item {
-        border-radius: 6px;
-        padding: 0.6rem 0.75rem;
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        display: flex;
-        flex-direction: column;
-        gap: 0.35rem;
-      }
 
-      .grillo-action-header {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        flex-wrap: wrap;
-        font-size: 0.85rem;
-      }
 
-      .grillo-action-type {
-        font-weight: 600;
-        color: var(--text);
-      }
 
-      .grillo-action-status {
-        padding: 0.1rem 0.45rem;
-        border-radius: 999px;
-        font-size: 0.7rem;
-        font-weight: 700;
-        text-transform: uppercase;
-      }
 
-      .grillo-action-status.pending {
-        background: rgba(255, 193, 7, 0.2);
-        color: #ffc107;
-      }
 
-      .grillo-action-status.processed {
-        background: rgba(76, 175, 80, 0.2);
-        color: #4caf50;
-      }
 
-      .grillo-action-status.failed {
-        background: rgba(244, 67, 54, 0.2);
-        color: #f44336;
-      }
 
-      .grillo-action-detail {
-        font-size: 0.78rem;
-        color: var(--text-soft);
-        white-space: pre-wrap;
-        word-break: break-word;
-        background: rgba(12, 12, 20, 0.35);
-        border-radius: 6px;
-        padding: 0.45rem 0.6rem;
-      }
 
       .chat-message {
         display: flex;
-        gap: 0.5rem;
-        padding: 0.25rem 0.5rem;
+        gap: 0.6rem;
+        padding: 0.2rem 0.5rem;
         border-bottom: 1px solid var(--border);
         align-items: flex-start;
       }
@@ -1443,16 +1413,36 @@
       .chat-sender {
         font-weight: 600;
         color: var(--accent);
-        min-width: 100px;
+        flex: 0 0 8.5rem;
+        font-size: 0.88rem;
+        line-height: 1.35;
         padding: 0 0.25rem;
-        padding-top: 0.15rem;
+        padding-top: 0.1rem;
+        overflow-wrap: anywhere;
       }
+
+      .chat-path {
+        display: block;
+        font-weight: 400;
+        font-size: 0.7rem;
+        color: var(--text-soft);
+        opacity: 0.7;
+        cursor: copy;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .chat-path:hover { opacity: 1; color: var(--accent); }
+      .chat-path.copied { opacity: 1; color: var(--accent); }
 
       .chat-body {
         flex: 1;
         display: flex;
         flex-direction: column;
-        gap: 0.2rem;
+        gap: 0.1rem;
+        min-width: 0;
+        text-align: left;
       }
 
       .chat-reply-quote {
@@ -1460,11 +1450,11 @@
         border-left: 2px solid var(--accent);
         border-radius: 3px;
         padding: 0.15rem 0.5rem;
-        font-size: 0.8em;
+        font-size: 0.78em;
         opacity: 0.75;
         overflow: hidden;
         display: -webkit-box;
-        -webkit-line-clamp: 2;
+        -webkit-line-clamp: 1;
         -webkit-box-orient: vertical;
       }
 
@@ -1480,24 +1470,25 @@
 
       .chat-text {
         flex: 1;
-        line-height: 1.5;
+        line-height: 1.35;
+        font-size: 0.92rem;
         white-space: pre-wrap;
         word-break: break-word;
+        text-align: left;
         /* No visual box for short messages - keep layout clean */
         padding: 0;
         border-radius: 0;
         border: none;
         background: transparent;
-        display: inline-block;
-        vertical-align: middle;
+        display: block;
       }
 
       .chat-text--limited {
         /* Limit visible height to ~5 lines and allow internal scrolling */
-        max-height: calc(1.5em * 5);
+        max-height: calc(1.35em * 5);
         overflow-y: auto;
         overflow-x: hidden;
-        padding: 0.45rem 0.5rem;
+        padding: 0.25rem 0.5rem;
         border-radius: 6px;
         border: 1px solid transparent;
         background: rgba(255, 255, 255, 0.03);
@@ -1524,9 +1515,11 @@
       }
 
       .chat-time {
-        font-size: 0.75rem;
+        font-size: 0.72rem;
+        line-height: 1.6;
         color: var(--text-soft);
-        min-width: 80px;
+        flex: 0 0 auto;
+        white-space: nowrap;
         text-align: right;
       }
 
@@ -1543,26 +1536,8 @@
         border-image: linear-gradient(90deg, var(--accent), var(--accent-dark)) 1;
       }
 
-      .pagination-btn {
-        padding: 0.5rem 1rem;
-        border-radius: 6px;
-        border: 1px solid transparent;
-        border-image: linear-gradient(90deg, var(--accent), var(--accent-dark)) 1;
-        background: rgba(12, 12, 20, 0.58);
-        color: var(--text);
-        cursor: pointer;
-        transition: all 0.2s ease;
-      }
 
-      .pagination-btn:hover:not(:disabled) {
-        background: var(--accent);
-        color: white;
-      }
 
-      .pagination-btn:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
-      }
 
       .pagination-info {
         font-size: 0.9rem;
@@ -1629,49 +1604,7 @@
         text-align: center;
         color: var(--text);
       }
-      .calendar-nav-btn,
-      .calendar-action-btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.35rem;
-        padding: 0.4rem 0.75rem;
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        background: rgba(12, 12, 20, 0.35);
-        color: var(--text-soft);
-        border-radius: 6px;
-        cursor: pointer;
-        font-size: 0.85rem;
-        text-decoration: none;
-        transition: all 0.15s ease;
-        white-space: nowrap;
-      }
-      .calendar-nav-btn:hover,
-      .calendar-action-btn:hover {
-        color: var(--text);
-        border-color: var(--accent);
-        background: rgba(255, 255, 255, 0.06);
-      }
 
-      .history-delete-btn {
-        flex: 0 0 auto;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        padding: 0.3rem 0.5rem;
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        background: rgba(12, 12, 20, 0.35);
-        color: var(--text-soft);
-        border-radius: 6px;
-        cursor: pointer;
-        font-size: 0.9rem;
-        line-height: 1;
-        transition: all 0.15s ease;
-      }
-      .history-delete-btn:hover {
-        color: #fff;
-        border-color: #e05a5a;
-        background: rgba(224, 90, 90, 0.18);
-      }
       .growth-proposal-lists {
         display: flex;
         gap: 1.25rem;
@@ -1846,62 +1779,6 @@
         gap: 0.5rem;
         margin-top: 1.25rem;
       }
-      .calendar-modal-actions button {
-        padding: 0.5rem 1rem;
-        border-radius: 6px;
-        cursor: pointer;
-        border: 1px solid var(--accent);
-        background: var(--accent);
-        color: var(--accent-contrast, #fff);
-        transition: all 0.15s ease;
-      }
-      .calendar-modal-actions button:hover {
-        filter: brightness(1.12);
-      }
-      .calendar-modal-actions button.primary {
-        background: var(--accent);
-        color: var(--accent-contrast, #fff);
-        border-color: var(--accent);
-      }
-      .ext-cal-del {
-        padding: 0.25rem 0.5rem;
-        border-radius: 5px;
-        cursor: pointer;
-        border: 1px solid #e05a5a;
-        background: rgba(224, 90, 90, 0.18);
-        color: #ff8a8a;
-        font-size: 0.8rem;
-        transition: all 0.15s ease;
-      }
-      .ext-cal-del:hover {
-        background: #e05a5a;
-        color: #fff;
-      }
-      .calendar-edit-event,
-      .calendar-del-event {
-        padding: 0.15rem 0.4rem;
-        border-radius: 5px;
-        cursor: pointer;
-        line-height: 1;
-        border: 1px solid transparent;
-        background: transparent;
-      }
-      .calendar-edit-event {
-        color: var(--accent);
-        border-color: var(--accent);
-      }
-      .calendar-edit-event:hover {
-        background: var(--accent);
-        color: var(--accent-contrast, #fff);
-      }
-      .calendar-del-event {
-        color: #ff5c5c;
-        border-color: #ff5c5c;
-      }
-      .calendar-del-event:hover {
-        background: #ff5c5c;
-        color: #fff;
-      }
       .calendar-subscribe-url {
         font-family: monospace;
         font-size: 0.8rem;
@@ -1958,29 +1835,138 @@
         display: flex;
         gap: 0.35rem;
       }
-      .agent-meta-bar .agent-meta-actions .pill {
-        padding: 2px 8px;
-        font-size: 0.9rem;
-        line-height: 1.2;
-      }
-      .agent-continue-btn {
-        /* Force the Continue button onto its own row below the status spans so
-           it never overlaps the "status pending" text when the pane is narrow. */
-        flex: 0 0 100%;
-        align-self: flex-start;
-        margin-top: 0.35rem;
-        padding: 3px 12px;
+      .agent-meta-bar .agent-btn { margin-left: auto; }
+
+      /* ── Buttons of the Agent tab: solid, one size, never overlapping ── */
+      .agent-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.35rem;
+        min-height: 30px;
+        padding: 0.35rem 0.9rem;
+        border: 0;
+        border-radius: 8px;
+        background: var(--accent);
+        color: var(--accent-contrast, #07070c);
+        font: inherit;
         font-size: 0.82rem;
-        line-height: 1.3;
-        border: 1px solid var(--accent, #7c5cff);
-        border-radius: 6px;
-        background: var(--accent, #7c5cff);
-        color: var(--accent-contrast, #fff);
+        font-weight: 600;
+        line-height: 1.2;
+        white-space: nowrap;
         cursor: pointer;
+        transition: filter 0.15s ease;
+      }
+      .agent-btn:hover:not(:disabled) { filter: brightness(1.12); }
+      .agent-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+      .agent-btn.danger { background: var(--error, #ef5350); color: #fff; }
+      .agent-btn.neutral { background: rgba(255, 255, 255, 0.16); color: var(--text, #f5f5ff); }
+      .agent-btn.agent-icon-btn { width: 30px; padding: 0; font-size: 0.95rem; }
+
+      .agent-tasks-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        margin: 0 0 0.5rem 0;
+      }
+
+      /* One task: the card on the left, its two buttons side by side on the right. */
+      .agent-task-row {
+        display: flex;
+        align-items: stretch;
+        gap: 6px;
+        margin-bottom: 6px;
+        min-width: 0;
+      }
+      .agent-task-card {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        text-align: left;
+        padding: 7px 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface, transparent);
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        box-shadow: none;
+      }
+      .agent-task-card.selected {
+        border: 2px solid var(--primary, #4f8cff);
+        padding: 6px 9px;
+        background: var(--panel, rgba(79, 140, 255, 0.08));
+      }
+      .agent-task-title {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
         white-space: nowrap;
       }
-      .agent-continue-btn:hover { filter: brightness(1.1); }
-      .agent-continue-btn:disabled { opacity: 0.6; cursor: default; }
+      .agent-task-sub {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        font-size: 0.78rem;
+        opacity: 0.85;
+      }
+      .agent-task-sub .agent-task-when {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        opacity: 0.7;
+      }
+      .agent-task-tools {
+        flex: 0 0 auto;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 4px;
+      }
+
+      /* What the agent is doing right now. */
+      .agent-live {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: flex-start;
+        gap: 0.6rem;
+        padding: 0.55rem 0.75rem;
+        font-size: 0.85rem;
+        line-height: 1.35;
+        border-bottom: 1px solid var(--border);
+        background: rgba(79, 140, 255, 0.1);
+      }
+      .agent-live .agent-live-body { min-width: 0; flex: 1 1 auto; }
+      .agent-live .agent-live-title { font-weight: 600; }
+      .agent-live .agent-live-meta { opacity: 0.7; font-size: 0.78rem; margin-top: 1px; }
+      .agent-live .agent-live-detail {
+        margin-top: 3px;
+        font-family: var(--mono, ui-monospace, monospace);
+        font-size: 0.8rem;
+        overflow-wrap: anywhere;
+        opacity: 0.9;
+      }
+      .agent-live.tool { background: rgba(83, 194, 112, 0.12); }
+      .agent-live.waiting { background: rgba(255, 193, 7, 0.12); }
+      .agent-live.stalled { background: rgba(239, 83, 80, 0.14); }
+      .agent-live.stalled .agent-live-title { color: #ef8f8d; }
+      .agent-live-badge {
+        font-size: 0.74rem;
+        font-weight: 600;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: rgba(79, 140, 255, 0.22);
+        white-space: nowrap;
+      }
+      .agent-live-badge.tool { background: rgba(83, 194, 112, 0.25); }
+      .agent-live-badge.waiting { background: rgba(255, 193, 7, 0.25); }
+      .agent-live-badge.stalled { background: rgba(239, 83, 80, 0.28); color: #ef8f8d; }
 
       .agent-conversation {
         flex: 1 1 auto;
@@ -2184,19 +2170,148 @@
         outline: none;
         border-color: var(--accent, #4f8cff);
       }
-      .agent-send-btn {
-        flex: 0 0 auto;
-        border: none;
-        border-radius: 10px;
-        padding: 0.55rem 1.1rem;
-        background: var(--accent, #4f8cff);
-        color: var(--accent-contrast, #fff);
-        font-weight: 600;
-        cursor: pointer;
-        height: 38px;
+      /* ── Agent tab, chat-app layout: flat task list, one centred column ── */
+      #subtab-agent { --agent-col: 768px; }
+      #agent-left-pane { padding-right: 0 !important; gap: 0 !important; border-right: 1px solid var(--border); }
+      #agent-left-pane::-webkit-scrollbar, .agent-conversation::-webkit-scrollbar { width: 8px; }
+      #agent-left-pane::-webkit-scrollbar-thumb, .agent-conversation::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.14); border-radius: 8px;
       }
-      .agent-send-btn:hover { filter: brightness(1.08); }
-      .agent-send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+      .agent-tasks-head { padding: 0.25rem 0.6rem 0.5rem 0.6rem; }
+      .agent-tasks-head h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.6; }
+      #agent-tasks-list { padding: 0 0.4rem 0.6rem 0.4rem; }
+      .agent-task-row { position: relative; margin-bottom: 2px; gap: 0; align-items: center; }
+      .agent-task-card, .agent-task-card.selected {
+        border: 0; padding: 8px 64px 8px 10px; border-radius: 10px; background: transparent;
+        transition: background 0.12s ease;
+      }
+      .agent-task-card:hover { background: rgba(255, 255, 255, 0.06); }
+      .agent-task-card.selected { background: var(--accent-soft, rgba(107, 254, 254, 0.16)); }
+      .agent-task-title { font-size: 0.88rem; }
+      .agent-task-title strong { opacity: 0.55; font-weight: 500; margin-right: 2px; }
+      .agent-task-sub { font-size: 0.72rem; }
+      /* The two buttons sit over the right edge of the row and only show on hover / selection. */
+      .agent-task-tools {
+        position: absolute; top: 6px; right: 6px; flex-direction: row; gap: 4px;
+        opacity: 0; pointer-events: none; transition: opacity 0.12s ease;
+      }
+      .agent-task-row:hover .agent-task-tools,
+      .agent-task-row:focus-within .agent-task-tools { opacity: 1; pointer-events: auto; }
+      .agent-task-row:hover .agent-task-sub, .agent-task-row:focus-within .agent-task-sub { visibility: visible; }
+      .agent-btn.agent-icon-btn { width: 26px; min-height: 26px; border-radius: 999px; font-size: 0.8rem; }
+      @media (hover: none) { .agent-task-tools { opacity: 1; pointer-events: auto; } }
+
+      #agent-right-pane { padding-left: 0 !important; }
+      .agent-meta-bar {
+        padding: 0.55rem 1rem; border-bottom: 1px solid var(--border);
+        font-size: 0.8rem; gap: 0.4rem 0.9rem;
+      }
+      .agent-conversation {
+        --side: max(1rem, calc((100% - var(--agent-col)) / 2));
+        padding: 1.2rem var(--side) 1rem var(--side);
+        gap: 1.1rem;
+      }
+      /* The synth's text is plain on the page; only what the person writes sits in a bubble. */
+      .agent-msg.assistant {
+        max-width: 100%; align-self: stretch; padding: 0; border: 0; background: none;
+        border-radius: 0; font-size: 0.95rem; line-height: 1.6;
+      }
+      .agent-msg.user {
+        max-width: 80%; padding: 0.65rem 1rem; border-radius: 20px; border-bottom-right-radius: 20px;
+        background: var(--accent-soft, rgba(107, 254, 254, 0.16)); color: var(--text, #f5f5ff);
+        border: 1px solid rgba(107, 254, 254, 0.25);
+      }
+      .agent-msg.error { max-width: 100%; align-self: stretch; border-radius: 12px; }
+
+      /* "Worked for 2m 27s ›": the steps of the task, folded away once it is done. */
+      .agent-worked { align-self: stretch; }
+      .agent-worked > summary {
+        cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 0.4rem;
+        font-size: 0.85rem; color: var(--text-soft, #b9b9c9); padding: 2px 0; user-select: none;
+      }
+      .agent-worked > summary::-webkit-details-marker { display: none; }
+      .agent-worked > summary::after { content: "›"; transition: transform 0.15s ease; font-size: 1.1rem; line-height: 1; }
+      .agent-worked[open] > summary::after { transform: rotate(90deg); }
+      .agent-worked > summary:hover { color: var(--text, #f5f5ff); }
+      .agent-worked-body {
+        display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.5rem;
+        padding-left: 0.9rem; border-left: 2px solid var(--border);
+      }
+      .agent-worked-body .agent-tool { width: 100%; }
+      .agent-worked-body .agent-msg.assistant { opacity: 0.85; font-size: 0.88rem; }
+
+      /* Thinking is quiet and muted; what is said to a person is a message. */
+      .agent-think, .agent-note {
+        font-size: 0.84rem; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+        color: var(--text-soft, #b9b9c9); padding: 0.1rem 0 0.1rem 0.7rem;
+        border-left: 2px solid rgba(107, 254, 254, 0.35);
+      }
+      .agent-note { border-left-color: rgba(255, 193, 7, 0.45); opacity: 0.8; font-size: 0.8rem; }
+      .agent-think-label {
+        display: block; font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.08em;
+        font-weight: 600; opacity: 0.7; margin-bottom: 1px;
+      }
+      .agent-msg.assistant.sent {
+        padding: 0.65rem 1rem; border-radius: 16px; border-bottom-left-radius: 6px;
+        background: var(--surface, rgba(24, 24, 36, 0.9)); border: 1px solid var(--border);
+        align-self: flex-start; max-width: 88%;
+      }
+      .agent-msg-to { font-size: 0.7rem; color: var(--text-soft, #b9b9c9); margin-bottom: 2px; }
+
+      .agent-fail {
+        align-self: stretch; border: 1px solid rgba(239, 83, 80, 0.45); border-radius: 12px;
+        background: rgba(239, 83, 80, 0.1); padding: 0.7rem 1rem; font-size: 0.9rem; line-height: 1.5;
+      }
+      .agent-fail-title { color: #ff7b93; font-weight: 700; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 2px; }
+      .agent-fail-detail { margin-top: 0.4rem; font-size: 0.8rem; color: var(--text-soft, #b9b9c9); }
+      .agent-fail-detail summary { cursor: pointer; }
+      .agent-fail-detail pre { white-space: pre-wrap; word-break: break-word; margin: 0.4rem 0 0 0; padding: 0.5rem 0.7rem; background: rgba(12, 12, 20, 0.5); border-radius: 8px; }
+
+      /* What it is doing now: a quiet line above the composer, in the column. */
+      /* The three-dot "working" indicator and the status colours, also in this tab. */
+      .agent-typing { display: inline-flex; align-items: center; gap: 3px; height: 1em; margin-top: 0.3em; }
+      .agent-typing .agent-dot {
+        width: 6px; height: 6px; border-radius: 50%; background: var(--accent, #6bfefe); opacity: 0.4;
+        animation: agentTypingDot 1.4s infinite ease-in-out both;
+      }
+      .agent-typing .agent-dot:nth-child(2) { animation-delay: 0.2s; }
+      .agent-typing .agent-dot:nth-child(3) { animation-delay: 0.4s; }
+      @keyframes agentTypingDot {
+        0%, 80%, 100% { opacity: 0.3; transform: scale(0.8); }
+        40% { opacity: 1; transform: scale(1); }
+      }
+      .agent-status-failed { color: #ff7b93; font-weight: 600; }
+      .agent-status-completed { color: #3ecf6b; font-weight: 600; }
+      .agent-status-pending { color: var(--text, #fff); font-weight: 600; }
+      .agent-status-other { opacity: 0.7; }
+      .agent-live {
+        padding: 0.4rem 0; margin: 0 auto; width: min(100%, var(--agent-col));
+        box-sizing: border-box; border: 0; background: none; border-radius: 12px;
+      }
+      .agent-live.tool, .agent-live.waiting, .agent-live.stalled { background: none; }
+      .agent-live.stalled { background: rgba(239, 83, 80, 0.12); }
+
+      /* The composer is one rounded field with a round send button inside it. */
+      .agent-composer {
+        width: min(calc(100% - 2rem), var(--agent-col)); margin: 0.4rem auto 1rem auto;
+        box-sizing: border-box; padding: 0.35rem 0.4rem 0.35rem 1.1rem; gap: 0.4rem;
+        align-items: flex-end; border: 1px solid var(--border); border-radius: 26px;
+        background: var(--surface, rgba(24, 24, 36, 0.9));
+        box-shadow: 0 10px 30px -18px rgba(0, 0, 0, 0.8);
+      }
+      .agent-composer:focus-within { border-color: var(--accent, #6bfefe); }
+      .agent-composer .agent-msg-input {
+        border: 0; background: transparent; padding: 0.5rem 0; min-height: 24px; border-radius: 0;
+      }
+      .agent-composer .agent-msg-input:focus { border: 0; outline: none; }
+      .agent-send-btn {
+        flex: 0 0 auto; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
+        background: var(--accent); color: var(--accent-contrast, #07070c);
+        font-size: 1.1rem; font-weight: 700; line-height: 1; cursor: pointer;
+        display: inline-flex; align-items: center; justify-content: center;
+      }
+      .agent-send-btn:hover:not(:disabled) { filter: brightness(1.12); }
+      .agent-send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
       </style>
 
       <script src="/js/utils.js"></script>

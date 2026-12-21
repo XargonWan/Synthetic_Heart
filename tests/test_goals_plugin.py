@@ -698,3 +698,120 @@ def test_coerce_steps_decodes_json_encoded_array() -> None:
     assert goals._coerce_steps(["a", "b"]) == ["a", "b"]
     # A JSON string that is not an array stays a single step.
     assert goals._coerce_steps('"just one"') == ['"just one"']
+
+
+# ----------------------------------------------------------------------
+# One operation at a time (what an adapter in an extension calls)
+# ----------------------------------------------------------------------
+
+_SCOPE = {"scope": "vessel", "game": "retroxr"}
+
+
+@pytest.mark.asyncio
+async def test_add_goal_answers_with_the_goal_and_lets_the_previous_one_go(
+    fake_db: _FakeStore,
+) -> None:
+    await goals.add_goal("look at the machine", **_SCOPE)
+    res = await goals.add_goal(
+        "tidy up", steps=["sweep", "wipe"], note="start", **_SCOPE
+    )
+
+    assert res["status"] == "ok"
+    assert res["goal"]["description"] == "tidy up"
+    assert res["goal"]["steps"] == ["sweep", "wipe"]
+    assert res["goal"]["current_step_text"] == "sweep"
+    active = await goals.get_active_goal(**_SCOPE)
+    assert active is not None and active["description"] == "tidy up"
+
+
+@pytest.mark.asyncio
+async def test_complete_and_abandon_close_the_goal(fake_db: _FakeStore) -> None:
+    await goals.add_goal("a", **_SCOPE)
+    done = await goals.complete_goal(note="finished", **_SCOPE)
+    assert done["completed"] is True and done["goal"]["status"] == goals.STATUS_DONE
+    assert await goals.get_active_goal(**_SCOPE) is None
+
+    await goals.add_goal("b", **_SCOPE)
+    dropped = await goals.abandon_goal(**_SCOPE)
+    assert dropped["goal"]["status"] == goals.STATUS_ABANDONED
+
+
+@pytest.mark.asyncio
+async def test_every_operation_says_so_when_there_is_no_active_goal(
+    fake_db: _FakeStore,
+) -> None:
+    for call in (
+        goals.complete_goal(**_SCOPE),
+        goals.abandon_goal(**_SCOPE),
+        goals.add_note("x", **_SCOPE),
+        goals.add_step("x", **_SCOPE),
+        goals.complete_step(**_SCOPE),
+        goals.remove_step(0, **_SCOPE),
+    ):
+        assert await call == {"status": "error", "message": "no_active_goal"}
+
+
+@pytest.mark.asyncio
+async def test_a_note_replaces_the_previous_one(fake_db: _FakeStore) -> None:
+    await goals.add_goal("a", note="first", **_SCOPE)
+    res = await goals.add_note("second", **_SCOPE)
+    assert res["goal"]["note"] == "second"
+    assert (await goals.add_note("  ", **_SCOPE))["message"] == "empty_note"
+
+
+@pytest.mark.asyncio
+async def test_steps_are_added_and_completed_in_order(fake_db: _FakeStore) -> None:
+    await goals.add_goal("get iron", steps=["chop", "craft"], **_SCOPE)
+
+    added = await goals.add_step("mine", **_SCOPE)
+    assert added["goal"]["steps"] == ["chop", "craft", "mine"]
+    assert added["goal"]["current_step"] == 0
+
+    first = await goals.complete_step(**_SCOPE)
+    assert first["goal"]["current_step_text"] == "craft"
+    assert first["completed"] is False
+
+    # A step added before the pointer would be one she has "already done": refused.
+    refused = await goals.add_step("late", position=0, **_SCOPE)
+    assert refused["message"] == "position_out_of_range"
+    # Inserted at the pointer, it is the next thing to do, and the pointer stays on it.
+    inserted = await goals.add_step("check the bag", position=1, **_SCOPE)
+    assert inserted["goal"]["steps"] == ["chop", "check the bag", "craft", "mine"]
+    assert inserted["goal"]["current_step_text"] == "check the bag"
+
+    await goals.complete_step(**_SCOPE)
+    await goals.complete_step(**_SCOPE)
+    last = await goals.complete_step(**_SCOPE)
+    assert last["completed"] is True
+    assert last["goal"]["status"] == goals.STATUS_DONE
+
+
+@pytest.mark.asyncio
+async def test_complete_step_needs_a_plan(fake_db: _FakeStore) -> None:
+    await goals.add_goal("no plan", **_SCOPE)
+    assert (await goals.complete_step(**_SCOPE))["message"] == "no_steps"
+    added = await goals.add_step("first", **_SCOPE)
+    assert added["goal"]["steps"] == ["first"]
+
+
+@pytest.mark.asyncio
+async def test_only_a_step_not_done_yet_can_be_removed(fake_db: _FakeStore) -> None:
+    await goals.add_goal("g", steps=["a", "b", "c"], **_SCOPE)
+    await goals.complete_step(**_SCOPE)  # "a" is done
+
+    assert (await goals.remove_step(0, **_SCOPE))["message"] == "step_not_pending"
+    assert (await goals.remove_step(9, **_SCOPE))["message"] == "step_not_pending"
+    removed = await goals.remove_step(2, **_SCOPE)
+    assert removed["goal"]["steps"] == ["a", "b"]
+    assert removed["goal"]["current_step_text"] == "b"
+    # "b" is now the only pending step: dropping it would finish the goal by accident.
+    assert (await goals.remove_step(1, **_SCOPE))[
+        "message"
+    ] == "would_complete_the_goal"
+
+
+@pytest.mark.asyncio
+async def test_retarget_re_aims_the_body(fake_db: _FakeStore) -> None:
+    await goals.add_goal("go there", **_SCOPE)
+    res = await goals.retarget(target_kind="block", target_name="oak_log", **_SCOPE)
+    assert res["goal"]["target"] == {"kind": "block", "name": "oak_log"}

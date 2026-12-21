@@ -436,6 +436,7 @@ Key                               Meaning
 ``SYNTH_MCP_CONFIG``              Override path to ``config/synth_mcp.json``.
 ``DRONE_MAX_ITERATIONS``          Hard cap on Drone sub-agent iterations (default 3).
 ``DRONE_TURN_TIMEOUT_SEC``        Wall-clock budget per Drone turn (default 90).
+``LLM_BACKGROUND_MAX_WAIT_SEC``   Longest an agent/Drone model call waits behind people's messages (default 600, 0 = strict priority).
 ================================  ============================================
 
 Testing
@@ -450,3 +451,14 @@ router classification, and MCP server exposure. Run it with::
 and prompt filter), engine override, and Drone metadata tagging. Run it with::
 
     uv run pytest tests/test_drones.py -q
+
+Model queue and live activity
+-----------------------------
+
+The agent loop and Drones take the same model lease as a chat turn, as background
+work (``core/llm_priority.py``): a person's message goes to the model first, and a
+waiting loop step is served anyway after ``LLM_BACKGROUND_MAX_WAIT_SEC``. Time spent
+queued is not charged to the turn budget. The loop reports its phase (``waiting``,
+``thinking``, ``tool``) in ``core/agent_activity.py``; the History > Agent tab shows it,
+marks a ``running`` task with no live loop as *stalled*, and offers *Clear failed*
+(``POST /api/agent/tasks/clear-failed``).

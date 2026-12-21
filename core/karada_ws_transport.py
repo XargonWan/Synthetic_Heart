@@ -64,6 +64,9 @@ class WebSocketTransport(KaradaTransport):
     async def broadcast_expression(self, payload: Dict[str, Any]) -> None:
         await self._broadcast(payload, "broadcast expression")
 
+    async def broadcast_loading(self, payload: Dict[str, Any]) -> None:
+        await self._broadcast(payload, "broadcast loading")
+
     async def send_to_session(self, session_id: str, payload: Dict[str, Any]) -> None:
         ws = self._connections.get(session_id)
         if not ws:

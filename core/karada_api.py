@@ -33,6 +33,7 @@ from fastapi.responses import JSONResponse
 from core.animation_handler import AnimationState
 from core import webui_auth
 from core.karada_transport import KaradaTransport
+from core.vrm_front import served_digest
 from core.logging_utils import log_info, log_warning
 
 if TYPE_CHECKING:
@@ -85,6 +86,9 @@ class KaradaApiTransport(KaradaTransport):
     async def broadcast_expression(self, payload: Dict[str, Any]) -> None:
         await self._broadcast(payload, "broadcast expression")
 
+    async def broadcast_loading(self, payload: Dict[str, Any]) -> None:
+        await self._broadcast(payload, "broadcast loading")
+
     async def send_to_session(self, session_id: str, payload: Dict[str, Any]) -> None:
         ws = self._connections.get(session_id)
         if ws:
@@ -127,8 +131,12 @@ def _build_asset_manifest(skins_root: Path) -> Dict[str, Any]:
             continue
         try:
             rel = f"/skins/{p.relative_to(skins_root).as_posix()}"
-            size = p.stat().st_size
-            h = hashlib.sha256(p.read_bytes()).hexdigest()
+            if p.suffix.lower() == ".vrm":
+                # What is served is what is hashed: a VRM 1.0 model leaves turned to face -Z.
+                h, size = served_digest(p)
+            else:
+                size = p.stat().st_size
+                h = hashlib.sha256(p.read_bytes()).hexdigest()
             assets[rel] = {"hash": f"sha256:{h}", "size": size}
         except Exception:
             continue
@@ -213,7 +221,7 @@ def create_karada_router(
     async def get_model_state() -> JSONResponse:
         """Return the active VRM model info."""
         full = await handler.get_full_state()
-        return JSONResponse(content=full.get("vrm_model", {}))
+        return JSONResponse(content=full.get("avatar_model", {}))
 
     @router.get("/state/face")
     async def get_face_state() -> JSONResponse:
@@ -226,6 +234,26 @@ def create_karada_router(
         """Return the current TTS audio state (or null)."""
         audio = handler.get_current_audio()
         return JSONResponse(content=audio or {})
+
+    # == Model loading progress =============================================
+
+    @router.post("/loading")
+    async def post_loading(body: Dict[str, Any]) -> JSONResponse:
+        """A renderer reports how far its model is in loading.
+
+        Body: ``{"stage": "download|parse|prepare|ready", "progress": 0..1 | null,
+        "name": "<model name>"}``. The Karada keeps it and tells every client.
+        """
+        try:
+            applied = await handler.set_loading(
+                body.get("stage"),
+                body.get("progress"),
+                name=body.get("name"),
+                source="karada_api",
+            )
+        except ValueError as exc:
+            return JSONResponse(status_code=400, content={"error": str(exc)})
+        return JSONResponse(content={"status": "ok", "loading": applied})
 
     # == Action request =====================================================
 

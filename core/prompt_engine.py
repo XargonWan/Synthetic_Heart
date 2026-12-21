@@ -351,8 +351,6 @@ _NON_USER_FACING_ACTION_HINTS = (
 _SYSTEM_ONLY_ACTION_NAMES: frozenset[str] = frozenset(
     {
         "static_inject",
-        "audio_telegram_bot",
-        "audio_discord_bot",
         "tts_speak",
     }
 )
@@ -412,7 +410,7 @@ def _action_scopes(action_def: Any) -> set[str]:
        ``tool_registry.all_tools()``), not advertised in the Fast-Lane chat
        catalog. This is the action's own structural declaration, never a name or
        keyword match. It is what keeps whole integration suites out of every
-       chat prompt: on one ordinary Telegram turn the catalog carried 64 actions,
+       chat prompt: on one ordinary chat turn the catalog carried 64 actions,
        32 of them the agpeer and Home Assistant suites (60% of the catalog text),
        all of which declare ``external_effects``. A chat reply
        (``send_message``) deliberately declares none, so it is unaffected;
@@ -474,14 +472,14 @@ def _derive_outbound_beat_target_interfaces(
 
     Grillo observer beats run under the synthetic ``grillo`` interface, but
     their snippets and eligible-target list can point at real interfaces such
-    as ``telegram_bot`` or ``discord_bot``.  The prompt must expose message
+    as ``example_chat`` or ``telegram_bot``.  The prompt must expose message
     actions for those offered interfaces so the model can use the target paths
     it was given.  This deliberately reads only routing metadata; it never
     infers an interface from message text.
 
     A ``web_search_result`` beat is delivered by the search orchestrator
     addressed to its real target via the **top-level** ``interface_path`` (e.g.
-    ``telegram_bot/-1003098886330/4297``) even though the beat itself runs under
+    ``example_chat/-1003098886330/4297``) even though the beat itself runs under
     a synthetic interface (``web_search`` / ``grillo``).  The originating
     snippet/target list may additionally be nested under ``prior_context`` (see
     ``plugins/web_search/search_orchestrator.py::_deliver``) — in the
@@ -490,7 +488,7 @@ def _derive_outbound_beat_target_interfaces(
     top-level ``interface_path`` plus snippet/target lists from both the
     top-level context and ``prior_context``.  Without this, the second turn sees
     no real interfaces and message actions for registered interfaces (e.g.
-    ``message_telegram_bot``) are dropped as out-of-scope, silently losing the
+    ``message_example_chat``) are dropped as out-of-scope, silently losing the
     search answer.
     """
     if not isinstance(context_memory, dict):
@@ -544,7 +542,7 @@ def _derive_outbound_beat_target_interfaces(
                     paths.add(path.strip())
 
     # Direct-chat shape: ``prior_context`` may itself be an interface-keyed
-    # history map (e.g. ``{"telegram_bot/-1003098886330/4297": deque([...])}``).
+    # history map (e.g. ``{"example_chat/-1003098886330/4297": deque([...])}``).
     # Treat keys that look like interface paths as additional offered targets —
     # purely structural (a slash-separated path), never content-based.
     if isinstance(prior, dict):
@@ -741,7 +739,7 @@ def _derive_default_prompt_action_types(
         # On a turn of a real interface that does not declare it itself (the
         # WebUI answers with ``message_synth_webui``), it would otherwise be
         # hidden, leaving the model no way to write to another interface such as
-        # the Telegram user account. Beats keep the strict rule: their
+        # a user account. Beats keep the strict rule: their
         # synthetic interface is not in the registry and they carry explicit
         # outbound targets.
         reaches_any_interface = (
@@ -803,7 +801,7 @@ _MEMORY_SOURCE_LABELS = {
 
 
 # The interfaces cache the persona's OWN messages under the canonical label
-# "self" (Telegram, Discord and the Vessel all do), so a recalled raw line that
+# "self" (the chats and the Vessel all do), so a recalled raw line that
 # carries one of these labels is the synth's own words and must never render as
 # a third party's.
 _SELF_SPEAKER_LABELS = frozenset({"self", "me", "assistant", "synt", "synth", "bot"})
@@ -1229,6 +1227,12 @@ _PLUGIN_CONTEXT_BLOCKS: tuple[tuple[str, str, str | None], ...] = (
     # plugin toggles. Both follow a runtime enable/disable with no restart.
     ("active_interfaces", "[Interfaces]", None),
     ("system_events", "[Recent system events]", None),
+    # The avatar skin in use now and how it looks (``core.system_events``): the persona
+    # profile is only seeded from a skin once, so this is what keeps the look current.
+    ("avatar_skin", "[Your appearance]", None),
+    # Who the trainer is and how to reach them (``core.persona_manager.build_trainer_block``),
+    # read from the live config: the persona profile no longer carries this line.
+    ("trainer", "[Your trainer]", None),
     ("home", "[Home]", None),
     ("home_weather", "[Weather]", "weather"),
     ("home_location", "[House]", "location"),
@@ -1236,7 +1240,7 @@ _PLUGIN_CONTEXT_BLOCKS: tuple[tuple[str, str, str | None], ...] = (
     # written, gathered, merged and dropped on every turn.
     # ``todays_dream`` is grillo_dream's dream for today (present from the 05:00
     # beat until GRILLO_DREAM_INJECT_UNTIL), and ``facial_expression_guidance``
-    # is the facial_expression_plugin teaching the ``[em_NAME:intensity]`` tag
+    # is Karada teaching the model the ``[em_NAME:intensity]`` tag
     # protocol that drives the avatar's face through the Karada state server.
     ("todays_dream", "[Today's dream]", None),
     ("facial_expression_guidance", "[Facial expressions]", None),
@@ -1308,9 +1312,8 @@ def _apply_plugin_block_supersedes(
 
     A plugin block may carry the same information a built-in provider injects
     under a different key (Home Assistant supplies the weather and the house's
-    location, while ``weather_plugin`` injects ``weather`` and the time plugin
-    injects ``location``). When the plugin's block is present its value wins and
-    the legacy key is dropped, so the model is never told two different stories;
+    location, while the time plugin injects ``location``). When the plugin's block
+    is present its value wins and the legacy key is dropped, so the model is never told two different stories;
     when the block is absent nothing is touched and the built-in provider keeps
     working exactly as before.
 
@@ -1323,7 +1326,7 @@ def _apply_plugin_block_supersedes(
     except TypeError:
         return []
     dropped: list[str] = []
-    for key, _heading, legacy in _PLUGIN_CONTEXT_BLOCKS:
+    for key, _heading, legacy in (*_PLUGIN_CONTEXT_BLOCKS, *_extension_blocks()):
         if not legacy or key not in present:
             continue
         value = section.get(key)
@@ -1335,13 +1338,23 @@ def _apply_plugin_block_supersedes(
     return dropped
 
 
+def _extension_blocks() -> tuple[tuple[str, str, str | None], ...]:
+    """The blocks extensions registered (``core.context_blocks``), rendered like the plugin ones."""
+    from core import context_blocks
+
+    return context_blocks.all_blocks()
+
+
 def _unrendered_injection_keys(keys: Any) -> list[str]:
     """Return injected keys that no renderer consumes (drop detector)."""
     try:
         candidates = {str(key) for key in keys}
     except TypeError:
         return []
-    return sorted(key for key in candidates if key not in _RENDERED_CONTEXT_KEYS)
+    from core import context_blocks
+
+    known = _RENDERED_CONTEXT_KEYS | context_blocks.keys()
+    return sorted(key for key in candidates if key not in known)
 
 
 def _temporal_short_stamp(value: Any) -> str:
@@ -1463,7 +1476,10 @@ def _build_context_summary(
     # Plugin-supplied blocks (see _PLUGIN_CONTEXT_BLOCKS): a plugin's injected
     # string only reaches the model because it is rendered HERE, and a block that
     # supersedes a built-in provider's key has already dropped it above.
-    for _plugin_key, _plugin_heading, _plugin_legacy in _PLUGIN_CONTEXT_BLOCKS:
+    for _plugin_key, _plugin_heading, _plugin_legacy in (
+        *_PLUGIN_CONTEXT_BLOCKS,
+        *_extension_blocks(),
+    ):
         _plugin_block = str(context_section.get(_plugin_key) or "").strip()
         if _plugin_block:
             parts.append(f"{_plugin_heading}\n{_plugin_block}")
@@ -2128,7 +2144,7 @@ def _scoped_actions_for_prompt(
     raw registry they were not: ``build_json_prompt`` scope-filtered the dict's
     ``actions`` key, and the *text* catalog was rendered from the unfiltered
     registry, so every Fast-Lane turn advertised the whole catalog. Measured on
-    one ordinary Telegram turn (trace ``eaf4fd28``): 64 actions, of which 18
+    one ordinary chat turn (trace ``eaf4fd28``): 64 actions, of which 18
     ``agpeer_*``, 14 ``hass_*`` and ``vessel_connect`` — an action the per-turn
     scope gate exists precisely to hide.
 
@@ -2398,6 +2414,28 @@ def _assemble_prompt_request(  # noqa: PLR0913
                 f'[The user is replying to {_rq_sender}\'s message: "{_rq_safe}"]\n'
             )
 
+    # A forwarded message was said by someone, at some time: the model must not read
+    # it as the user speaking now. Built from the structural forward origin only.
+    _forward_prefix = ""
+    _fwd = prompt_dict.get("input", {}).get("payload", {}).get("forwarded_from")
+    if isinstance(_fwd, dict):
+        _fwd_when = (
+            f" (originally sent {_fwd['original_time']})"
+            if _fwd.get("original_time")
+            else ""
+        )
+        if _fwd.get("is_sender"):
+            _forward_prefix = (
+                f"[The user forwarded this from their own earlier messages{_fwd_when}: "
+                "it is not something they are saying now.]\n"
+            )
+        else:
+            _forward_prefix = (
+                f"[The user forwarded this message, originally from "
+                f"{_fwd.get('name') or 'unknown'}{_fwd_when}: it is not the user's "
+                "own words.]\n"
+            )
+
     # ── Attachments ─────────────────────────────────────────────────────────
     pr_attachments = _build_pr_attachments(image_data, attachments)
 
@@ -2478,7 +2516,7 @@ def _assemble_prompt_request(  # noqa: PLR0913
 
     _soul_user_prefix = f"{_soul_identity_prefix}{_soul_dsp_prefix}{_soul_delta}"
 
-    _combined_prefix = _soul_user_prefix + _reply_quote_prefix
+    _combined_prefix = _soul_user_prefix + _forward_prefix + _reply_quote_prefix
 
     return PromptRequest(
         system_instruction=system_instruction,
@@ -2708,7 +2746,7 @@ async def build_prompt_request(
         or (isinstance(context_memory, dict) and context_memory.get("grillo_beat"))
         or (interface_path and str(interface_path).startswith("grillo"))
     )
-    # Outbound beats (observer) target an external interface (e.g. telegram_bot)
+    # Outbound beats (observer) target an external interface (e.g. example_chat)
     # — they need recon (memory search) and should NOT be treated as internal.
     _beat_type = (
         (isinstance(context_memory, dict) and context_memory.get("beat_type"))
@@ -3098,7 +3136,7 @@ async def build_prompt_request(
         isinstance(context_memory, dict) and context_memory.get("is_voice_input")
     )
 
-    # The model is shown the readable alias form (``telegram/@jay``) when one is
+    # The model is shown the readable alias form (``example_chat/@jay``) when one is
     # known; ``core.message_chain`` maps it back to the stored id path.
     from core.interface_aliases import to_display_path
 
@@ -3106,7 +3144,7 @@ async def build_prompt_request(
 
     _source_dict: dict = {
         "interface_path": _shown_path,
-        "message_id": message.message_id,
+        "message_id": getattr(message, "message_id", None),
         "username": get_user_display_name(getattr(message, "from_user", None)),
         "usertag": get_user_usertag(getattr(message, "from_user", None)),
         "interface": interface_name,
@@ -3136,8 +3174,8 @@ async def build_prompt_request(
             _source_dict["chat_type"] = _src_chat_kind
     except Exception as _who_exc:  # pragma: no cover - defensive
         log_debug(f"[json_prompt] sender identity fields skipped: {_who_exc}")
-    # If the sender is currently in a Discord voice channel, tell the model —
-    # this is what allows it to decide to issue join_voice_discord.
+    # If the sender is currently in a voice channel, tell the model — this is
+    # what lets it decide to join (the interface's own join action).
     _voice_channel_id = isinstance(context_memory, dict) and context_memory.get(
         "voice_channel_id"
     )
@@ -3304,6 +3342,16 @@ async def build_prompt_request(
             )
             break  # Only attach metadata for the first video
 
+    origin = getattr(message, "forward_origin", None)
+    if origin is not None:
+        origin_date = getattr(origin, "date", None)
+        input_payload["forwarded_from"] = {
+            "name": getattr(origin, "sender_name", None) or "unknown",
+            "id": getattr(origin, "sender_id", None),
+            "original_time": origin_date.isoformat() if origin_date else "",
+            "is_sender": bool(getattr(origin, "is_sender", False)),
+        }
+
     reply = getattr(message, "reply_to_message", None)
     if reply:
         # What the user quotes: its text, or for a photo/sticker/voice note what
@@ -3385,7 +3433,24 @@ async def build_prompt_request(
     # Recon-derived instructions (language, tone, plugin hints)
     try:
         recon_prefixes: list[str] = []
-        if resolved_language:
+        _beat_head = str(interface_path or "").split("/", 1)[0].strip()
+        if (
+            _is_grillo_beat
+            and is_outbound_beat(_beat_type)
+            and (not _beat_head or _beat_head in _OUTBOUND_SYNTHETIC_INTERFACES)
+        ):
+            # An outbound beat that runs under a synthetic scope (no chat of its
+            # own) may write into several chats, and its input is an internal
+            # prompt (in English) with no history, so the language Recon resolves
+            # for it is the prompt's, not the chats'. Each message follows the chat
+            # it goes to. A beat addressed to one real chat keeps Recon's language,
+            # read from that chat.
+            recon_prefixes.append(
+                "Write each message in the language its destination chat is "
+                "written in (the lang: tag on that chat), never in the language of "
+                "these instructions."
+            )
+        elif resolved_language:
             recon_prefixes.append(
                 f"Use {resolved_language} language for the assistant replies."
             )
@@ -4206,7 +4271,7 @@ async def build_delivery_request(
         action_type:    Name of the action that produced these outputs
                         (used in the loop-prevention instruction).
         action_outputs: List of output dicts from the completed action.
-        interface_name: Name of the target interface (e.g. ``"telegram_bot"``).
+        interface_name: Name of the target interface (e.g. ``"example_chat"``).
         interface_path: Full interface path of the target user.
 
     Returns:
@@ -4773,7 +4838,7 @@ async def build_live_prompt_request(
         message: Optional message object for context.
         context_memory: Optional context memory object.
         attachment_context: Optional pre-formatted document text to embed
-            in the system instruction (e.g. from Discord attachments).
+            in the system instruction (e.g. from chat attachments).
 
     Returns:
         ``PromptRequest`` containing the assembled live instruction text.
@@ -4874,7 +4939,10 @@ async def build_live_prompt_request(
     _superseded = _apply_plugin_block_supersedes(injections, injections.keys())
     if _superseded:
         log_debug(f"[live_prompt] plugin blocks superseded: {_superseded}")
-    for _plugin_key, _plugin_heading, _plugin_legacy in _PLUGIN_CONTEXT_BLOCKS:
+    for _plugin_key, _plugin_heading, _plugin_legacy in (
+        *_PLUGIN_CONTEXT_BLOCKS,
+        *_extension_blocks(),
+    ):
         _plugin_block = injections.pop(_plugin_key, "")
         if _plugin_block and isinstance(_plugin_block, str):
             parts.append(f"{_plugin_heading}\n{_plugin_block}")
@@ -4939,7 +5007,7 @@ async def build_live_prompt_request(
 
     # --- Recent cross-interface chat history ---
     # This keeps the model aware of conversations on other interfaces
-    # (Telegram, Matrix, other Discord channels) so it stays consistent.
+    # (Matrix, other channels) so it stays consistent.
     try:
         from core.chat_history_cache import load_global_chat_history
         from core.interface_path_utils import is_vessel_history_entry

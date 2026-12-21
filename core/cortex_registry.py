@@ -1,14 +1,12 @@
 # core/cortex_registry.py
 
-"""Registry to manage Cortex engines via base-module discovery and dynamic loading.
-
-This module supports discovery of cortex base modules (e.g. `cortex/llm_provider/*_base.py`)
-and provides backward-compatible dynamic imports when needed.
-"""
+"""Registry of the Cortex engines: the endpoint system registers each configured endpoint
+as an engine (``register_instance``), and an engine given as a module path is imported on
+demand (``load_engine``)."""
 
 import importlib
 from typing import Dict, Any, Optional, List, TypedDict
-from core.logging_utils import log_debug, log_info, log_warning, log_error
+from core.logging_utils import log_debug, log_warning, log_error
 
 
 class Capabilities(TypedDict, total=False):
@@ -20,11 +18,7 @@ class Capabilities(TypedDict, total=False):
 
 
 class CortexRegistry:
-    """Central registry for all Cortex engines via base modules.
-
-    Each cortex kind is discovered by locating a `*_base.py` module under
-    `cortex/<kind>/` and invoking its `discover_and_register()` callback.
-    """
+    """Central registry for all Cortex engines."""
 
     def __init__(self):
         self._engines: Dict[str, Any] = {}
@@ -158,23 +152,6 @@ class CortexRegistry:
             raise ValueError(error_msg)
 
         module_path = self._engine_modules.get(name)
-        if not module_path:
-            # dynamic fallback for backward compatibility and alternate layouts
-            candidates = [
-                f"engines.external_engines.{name}",
-                f"engines.live.{name}",
-            ]
-            log_debug(
-                f"[cortex_registry] Engine '{name}' not registered, attempting dynamic import from candidates: {candidates}"
-            )
-            for p in candidates:
-                try:
-                    importlib.import_module(p)
-                    module_path = p
-                    break
-                except ModuleNotFoundError:
-                    continue
-
         # Special-case direct instance registration from external endpoints:
         if module_path == "__direct__":
             instance = self._engines.get(name)
@@ -267,84 +244,3 @@ _cortex_registry = CortexRegistry()
 def get_cortex_registry() -> CortexRegistry:
     """Get the global instance of the Cortex registry."""
     return _cortex_registry
-
-
-def register_default_engines(*, dev_enabled: bool = False) -> None:
-    """Auto-discover and register cortex base modules.
-
-    Each `cortex/<kind>/*_base.py` module is imported and asked to
-    `discover_and_register()` its own children. Dev-only plugins under
-    `cortex/<kind>/dev` are registered only when `dev_enabled=True`.
-    """
-    import os
-    import pkgutil
-
-    try:
-        import engines
-    except ImportError as e:
-        log_warning(f"[cortex_registry] Could not import engines package: {e}")
-        return
-
-    registry = get_cortex_registry()
-
-    try:
-        base_path = os.path.dirname(engines.__file__)
-        for entry in os.scandir(base_path):
-            if not entry.is_dir():
-                continue
-            if entry.name.startswith("_"):
-                continue
-
-            kind_path = entry.path
-            base_modules = []
-            for _, module_name, is_pkg in pkgutil.iter_modules([kind_path]):
-                if is_pkg:
-                    continue
-                if module_name.endswith("_base"):
-                    base_modules.append(module_name)
-
-            if not base_modules:
-                continue
-            if len(base_modules) > 1:
-                log_warning(
-                    f"[cortex_registry] Multiple base modules found in {entry.name}: {base_modules}; using first."
-                )
-
-            base_module_name = base_modules[0]
-            module_path = f"engines.{entry.name}.{base_module_name}"
-            try:
-                mod = importlib.import_module(module_path)
-            except Exception as e:
-                log_error(
-                    f"[cortex_registry] ❌ Failed to import cortex base module {module_path}: {e}",
-                    e,
-                )
-                continue
-
-            discover = getattr(mod, "discover_and_register", None)
-            if not callable(discover):
-                log_error(
-                    f"[cortex_registry] ❌ Base module {module_path} does not define discover_and_register()"
-                )
-                continue
-
-            try:
-                discover(registry, dev_enabled=dev_enabled)
-                log_debug(
-                    f"[cortex_registry] ✅ Cortex base discovery executed: {module_path}"
-                )
-            except Exception as e:
-                log_error(
-                    f"[cortex_registry] ❌ Base discovery failed for {module_path}: {e}",
-                    e,
-                )
-
-        available_engines = registry.get_available_engines()
-        log_info(
-            f"[cortex_registry] Auto-discovery complete: engines registered: {', '.join(available_engines)}"
-        )
-    except Exception as e:
-        log_warning(f"[cortex_registry] Engine auto-discovery failed: {e}")
-        log_info(
-            "[cortex_registry] Continuing without pre-registration - engines will load dynamically on demand"
-        )
