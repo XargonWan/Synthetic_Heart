@@ -1239,6 +1239,128 @@ class Recon(_Namespace):
 
         self._ctx.handle("recon.contribute", adapter)
 
+    def on_instruction(
+        self,
+        handler: Callable[
+            [dict[str, Any]],
+            Awaitable[dict[str, Any] | tuple[bool, str]]
+            | dict[str, Any]
+            | tuple[bool, str],
+        ],
+    ) -> None:
+        """Tailor your recon question for one turn, or skip it for that turn.
+
+        ``handler(turn)`` receives the turn snapshot (``interface_path``, ``text``,
+        ``chat_kind``, ``owner``, ``beat``, ``sender_id``, ...) and returns
+        ``{"eligible": bool, "instruction": str}``.  Return ``eligible=False`` to leave
+        your question out of the combined Recon call (for example on a group chat or
+        when your feature is off), or a dynamic ``instruction`` that embeds state the
+        model must see (the manifest's static question is the fallback).  The Core
+        bounds the call; a failure keeps the static question."""
+
+        async def adapter(params: dict[str, Any]) -> dict[str, Any]:
+            result = handler(dict(params.get("turn") or {}))
+            if asyncio.iscoroutine(result):
+                result = await result
+            if isinstance(result, dict):
+                return {
+                    "eligible": bool(result.get("eligible", True)),
+                    "instruction": str(result.get("instruction") or ""),
+                }
+            if isinstance(result, tuple) and len(result) == 2:
+                return {
+                    "eligible": bool(result[0]),
+                    "instruction": str(result[1] or ""),
+                }
+            return {}
+
+        self._ctx.handle("recon.instruction", adapter)
+
+
+class Prompt(_Namespace):
+    """Per-turn prompt blocks you contribute (capability ``prompt.contribute``)."""
+
+    def on_contribute(
+        self,
+        handler: Callable[
+            [dict[str, Any]], Awaitable[list[dict[str, Any]]] | list[dict[str, Any]]
+        ],
+    ) -> None:
+        """``handler(turn)`` returns a short list of blocks for this turn.
+
+        Each block is ``{"slot": "scene", "text": "..."}`` (rendered in the Reality
+        Anchor's scene slot, inside the system context, only for this turn) or
+        ``{"slot": "current_turn", "label": "...", "end": "...", "text": "..."}``
+        (held out of the system context and rendered in the current user turn only,
+        and only when the Core verifies the turn is a private chat with the interface
+        owner; the Core gates again, fail closed).  Return ``[]`` when your block does
+        not apply.  The call sits on the critical path and is bounded.
+        """
+
+        async def adapter(params: dict[str, Any]) -> Any:
+            result = handler(dict(params.get("turn") or {}))
+            if asyncio.iscoroutine(result):
+                result = await result
+            return result if isinstance(result, list) else []
+
+        self._ctx.handle("prompt.contribute", adapter)
+
+
+class Debrief(_Namespace):
+    """The post-turn debrief hook (capability ``debrief.contribute``)."""
+
+    def on_contribute(
+        self,
+        handler: Callable[[dict[str, Any]], Awaitable[Any] | Any],
+    ) -> None:
+        """``handler(payload)`` runs after the actions of a turn have run.
+
+        ``payload`` carries ``turn`` (the same snapshot as ``prompt.contribute``),
+        ``replies`` (the message texts actually delivered to the turn's chat),
+        ``cortex_scope`` (``"trainer"``, ``"grillo"``, ``"vessel"`` or ``""``),
+        ``processed_actions`` and ``failed_actions`` (action names).  The return value
+        is ignored.  The call is bounded (30 s); work that needs a model call can use
+        ``await ctx.model.complete(...)``."""
+
+        async def adapter(params: dict[str, Any]) -> None:
+            result = handler(dict(params))
+            if asyncio.iscoroutine(result):
+                await result
+            return None
+
+        self._ctx.handle("debrief.contribute", adapter)
+
+
+class Model(_Namespace):
+    """One bounded model call on the active cortex engine (capability ``model.complete``)."""
+
+    async def complete(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int = 512,
+        timeout: float = 10.0,
+        scope: str = "",
+    ) -> str:
+        """Run a raw chat completion and return its text.
+
+        ``messages`` is ``[{"role": "system"|"user"|"assistant", "content": "..."}]``
+        (at most 12 messages, 16000 characters total).  ``scope`` picks the cortex
+        scope (``""`` base, ``"trainer"``, ``"grillo"``, ``"vessel"``); pass the
+        ``cortex_scope`` from ``debrief.contribute`` to stay on the turn's engine.
+        Rate-limited per extension; the call times out on ``timeout`` seconds."""
+        reply = await self._ctx.call(
+            "model.complete",
+            _timeout=float(timeout) + 5.0,
+            messages=messages,
+            max_tokens=int(max_tokens),
+            timeout=float(timeout),
+            scope=str(scope or ""),
+        )
+        if isinstance(reply, dict):
+            return str(reply.get("text", ""))
+        return str(reply or "")
+
 
 class Protocols(_Namespace):
     """Wire protocols you provide for external endpoints (``[[provides.protocols]]``)."""
@@ -2049,6 +2171,9 @@ class Context:
         self.turns = Turns(self)
         self.voice = Voice(self)
         self.recon = Recon(self)
+        self.prompt = Prompt(self)
+        self.debrief = Debrief(self)
+        self.model = Model(self)
         self.protocols = Protocols(self)
         self.vessels = Vessels(self)
         self.goals = Goals(self)

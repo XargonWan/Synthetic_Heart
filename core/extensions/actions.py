@@ -124,8 +124,8 @@ def clean_specs(
     raw: Mapping[str, Any], declared: tuple[str, ...]
 ) -> dict[str, dict[str, Any]]:
     """The validated, normalised actions. Raises ``RpcError`` for anything off."""
-    if not raw or len(raw) > MAX_ACTIONS:
-        raise RpcError(ErrorCode.INVALID_PARAMS, f"between 1 and {MAX_ACTIONS} actions")
+    if not isinstance(raw, Mapping) or len(raw) > MAX_ACTIONS:
+        raise RpcError(ErrorCode.INVALID_PARAMS, f"at most {MAX_ACTIONS} actions")
     specs: dict[str, dict[str, Any]] = {}
     for name, spec in raw.items():
         if not isinstance(name, str) or not _NAME_RE.match(name):
@@ -434,8 +434,9 @@ class RemoteActionPlugin:
             return {"status": "failed", "message": f"Unknown action {name}"}
         raw = action.get("payload")
         payload = dict(raw) if isinstance(raw, Mapping) else {}
-        beat, beat_type = beat_info(original_message, context)
-        turn = {"beat": beat, "beat_type": beat_type[:60]}
+        from core.extensions.turn_info import turn_snapshot
+
+        turn = turn_snapshot(original_message, context)
         staged: list[Any] = []
         try:
             refusal = await self._stage_files(name, payload, staged)
@@ -590,6 +591,14 @@ def register_action_api(
         specs = clean_specs(args["actions"], ctx.manifest.provides.actions)
         old = current(ctx.session)["plugin"]
         blocks = dict(old.blocks) if old is not None else {}
+        if not specs and not blocks:
+            # An empty set withdraws the actions (a setting can switch them off
+            # at run time; the extension does not have to reconnect).
+            if old is not None:
+                current(ctx.session)["plugin"] = None
+                forget_blocks(old)
+                await host.unregister(old.name, old)
+            return {"registered": []}
         await replace(ctx, specs, blocks, display_of(ctx, args["display_name"]))
         return {"registered": sorted(specs)}
 

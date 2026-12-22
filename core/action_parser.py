@@ -3422,9 +3422,17 @@ async def gather_static_injections(message=None, context_memory=None):
     if not tasks:
         # No plugin supplies an injection this turn; the core-sourced blocks
         # (the standing scene note) still ride, because they do not depend on a
-        # plugin being enabled.
+        # plugin being enabled.  Extensions that declared prompt.contribute are
+        # asked as well: their blocks are per turn, not plugin static injections.
+        base = _add_core_injections({})
+        try:
+            from core.extensions.prompt import collect_prompt_blocks
+
+            base.update(await collect_prompt_blocks(message, context_memory))
+        except Exception as ext_exc:
+            log_debug(f"[action_parser] extension prompt blocks skipped: {ext_exc}")
         return await _add_retraction_injections(
-            await _add_runtime_state_injections(_add_core_injections({}))
+            await _add_runtime_state_injections(base)
         )
 
     gather_start = time.time()
@@ -3442,6 +3450,16 @@ async def gather_static_injections(message=None, context_memory=None):
                 )
     except Exception as e:
         log_error(f"[action_parser] Error in asyncio.gather results: {e}")
+
+    # Per-turn blocks from extensions (prompt.contribute).  They arrive after
+    # the plugin injections so a matching legacy key (scene_context) can still
+    # participate in the supersede pass below.
+    try:
+        from core.extensions.prompt import collect_prompt_blocks
+
+        injections.update(await collect_prompt_blocks(message, context_memory))
+    except Exception as ext_exc:
+        log_debug(f"[action_parser] extension prompt blocks skipped: {ext_exc}")
 
     # One timing line per prompt build, naming the slowest contributors: the plugins
     # themselves stay silent unless something is actually slow.

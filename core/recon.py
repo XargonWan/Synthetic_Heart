@@ -1,5 +1,6 @@
 from core import stats_registry, turn_cards
 import asyncio
+import inspect
 import json
 import threading
 import time
@@ -673,6 +674,28 @@ async def gather_recon_contributions(
     recon_specs = []
     for plugin in recon_plugins:
         key = str(plugin.get_recon_key())
+        dynamic_instruction = None
+        plan_hook = getattr(plugin, "get_recon_plan", None)
+        if callable(plan_hook):
+            try:
+                plan = plan_hook(message, context_memory)
+                if inspect.isawaitable(plan):
+                    plan = await asyncio.wait_for(plan, timeout=5)
+            except Exception as exc:
+                plan = None
+                log_warning(
+                    f"[recon] Dynamic question {key} unavailable: {type(exc).__name__}"
+                )
+            if isinstance(plan, tuple) and len(plan) == 2:
+                plan_eligible, dynamic_instruction = plan
+                if not plan_eligible:
+                    log_debug(
+                        f"[recon] Question {key} skipped for this turn by its contributor"
+                    )
+                    continue
+        if isinstance(dynamic_instruction, str) and dynamic_instruction.strip():
+            recon_specs.append((plugin, key, dynamic_instruction.strip()[:4000]))
+            continue
         try:
             # Pass the message/context so plugins can tailor their instruction
             # (e.g. whether the user attached files). Older plugins take none.

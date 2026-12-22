@@ -65,6 +65,48 @@ def sender_is_trainer(message: Any, interface_name: str | None) -> bool | None:
         return None
 
 
+def is_verified_private_owner_turn(
+    message: Any,
+    interface_name: str | None,
+    interface_path: str | None = None,
+    context_memory: Any = None,
+) -> bool:
+    """Whether this turn is a foreground private chat with the interface owner.
+
+    Fail-closed verification used by the prompt renderer for owner-scoped blocks
+    (``prompt.contribute`` slot ``current_turn``):
+
+    * a message and interface are present, and it is not a Grillo beat or other
+      autonomous/internal prompt (checked structurally via beat flags, the
+      ``grillo`` path prefix, or routing metadata, never message text);
+    * the chat kind is a direct message (``resolve_chat_kind`` returns ``"dm"``)
+      rather than a group/channel;
+    * the sender is the configured trainer/owner for this interface
+      (``sender_is_trainer`` returns a definite ``True``; unknown is a refusal,
+      never an allow).
+
+    Any error or partial metadata returns ``False``.
+    """
+    try:
+        if message is None or not interface_name:
+            return False
+        if getattr(message, "grillo_beat", False):
+            return False
+        if context_memory is not None:
+            if not isinstance(context_memory, dict):
+                return False
+            if context_memory.get("grillo_beat") or context_memory.get("beat_type"):
+                return False
+        path = interface_path or getattr(message, "interface_path", None) or ""
+        if isinstance(path, str) and path.startswith("grillo"):
+            return False
+        if resolve_chat_kind(message, path or None) != DM:
+            return False
+        return sender_is_trainer(message, interface_name) is True
+    except Exception:
+        return False
+
+
 def resolve_chat_title(message: Any) -> str | None:
     """The chat's title as the interface reported it, when it did."""
     title = getattr(getattr(message, "chat", None), "title", None)

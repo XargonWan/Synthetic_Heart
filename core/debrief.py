@@ -115,6 +115,17 @@ async def run_debrief(
                 f"[debrief] Plugin {plugin.__class__.__name__} on_debrief failed: {e}"
             )
 
+    # Extension post-turn hook (debrief.contribute): the same moment for
+    # extensions that ran as plugins before.  Bounded and fail-soft inside.
+    try:
+        from core.extensions.debrief_hooks import notify_debrief
+
+        await notify_debrief(
+            processed_actions, failed_actions, results, context, original_message
+        )
+    except Exception as e:
+        log_warning(f"[debrief] Extension debrief hook failed: {type(e).__name__}")
+
     if recovery_actions:
         log_debug(f"[debrief] collected recovery_actions: {recovery_actions!r}")
         policy = str(

@@ -89,6 +89,39 @@ class RemoteRecon:
     def get_recon_instruction(self, **_: Any) -> str:
         return self.spec.instruction
 
+    async def get_recon_plan(
+        self, message: Any = None, context_memory: Any = None
+    ) -> tuple[bool, str | None]:
+        """Let the extension decide eligibility and tailor the question for this turn.
+
+        A dynamic question implements ``recon.instruction`` and answers
+        ``{"eligible": bool, "instruction": str}``.  An extension that does not
+        implement it keeps the manifest's static question.  The call is bounded
+        and a failure falls back to the static question.
+        """
+        from core.extensions.turn_info import turn_snapshot
+
+        if self._session.peer.closed:
+            return False, None
+        snapshot = turn_snapshot(message, context_memory)
+        if not snapshot.get("interface_path"):
+            return True, None
+        try:
+            result = await self._session.call(
+                "recon.instruction", {"turn": snapshot}, timeout=2.0
+            )
+        except RpcError:
+            return True, None
+        except Exception:  # noqa: BLE001 - fall back to the static question
+            return True, None
+        if not isinstance(result, dict):
+            return True, None
+        eligible = result.get("eligible", True)
+        instruction = result.get("instruction")
+        if not isinstance(instruction, str) or not instruction.strip():
+            instruction = None
+        return bool(eligible), (instruction.strip()[:4000] if instruction else None)
+
     def is_recon_eligible(self, message: Any, context_memory: Any) -> bool:
         return not self._session.peer.closed
 
