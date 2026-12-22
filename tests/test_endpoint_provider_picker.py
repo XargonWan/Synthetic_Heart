@@ -68,6 +68,31 @@ ENGINES_HTML = (
 ).read_text(encoding="utf-8")
 
 
+def test_the_voice_manager_dom_is_present_for_the_webui_script() -> None:
+    """af48b9d9 removed the voice manager modal with the model manager by accident.
+
+    The script still binds the button and all modal elements, so without the modal every
+    Manage Voices click returned early at ``if (!voiceManagerModal) return;``.
+    """
+    main_js = (
+        Path(__file__).resolve().parent.parent / "res/synth_webui/js/main.js"
+    ).read_text(encoding="utf-8")
+    for element_id in (
+        "voice-manager-modal",
+        "voice-manager-close",
+        "voice-manager-url",
+        "voice-manager-add-btn",
+        "voice-manager-error",
+        "voice-manager-list",
+        "voice-manager-row-tpl",
+    ):
+        assert f'id="{element_id}"' in ENGINES_HTML
+        assert f"getElementById('{element_id}')" in main_js
+    for class_name in ("vm-name", "vm-lang", "vm-id", "vm-delete-btn"):
+        assert f'class="{class_name}' in ENGINES_HTML
+        assert f"querySelector('.{class_name}')" in main_js
+
+
 def _card_template() -> str:
     start = ENGINES_HTML.index('<template id="ext-ep-card-tpl">')
     return ENGINES_HTML[start : ENGINES_HTML.index("</template>", start)]
