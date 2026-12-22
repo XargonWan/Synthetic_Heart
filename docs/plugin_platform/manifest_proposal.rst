@@ -217,6 +217,9 @@ exists:
    [permissions]
    capabilities = ["interfaces.register", "interfaces.inbound", "storage", "config", "stats", "web.static", "web.routes", "web.ws", "chats.deliver"]
    network = ["api.example.org:443"]
+   # Sensitive opt-in: the turn hooks may include the person's message text and the
+   # texts delivered in the chat. Default false; leave it off unless needed.
+   reads_text = false
 
    [python]
    requirements = ["some-client-lib==1.4.0"]
@@ -288,8 +291,9 @@ into start-up; see :doc:`migration_plan`):
   typo cannot silently drop a permission. Every problem is reported in one pass
   (``ManifestError.errors``). Checked: id ``publisher/name``, PEP 440 version
   and ``core_api`` / dependency specifiers, PEP 508 requirements, capability
-  names, ``host:port`` network destinations, engine kinds (``llm``, ``vox``,
-  ``auris``, ``iris``, ``live``), ``UPPER_SNAKE_CASE`` config keys with typed
+  names, ``host:port`` network destinations, ``permissions.reads_text`` (the
+  sensitive opt-in for message text and delivered replies), engine kinds
+  (``llm``, ``vox``, ``auris``, ``iris``, ``live``), ``UPPER_SNAKE_CASE`` config keys with typed
   defaults, interface path patterns starting with the interface id, duplicate
   and self dependencies.
 * ``archive.py``: reads and checks a single-file extension (an uncompressed

@@ -121,7 +121,7 @@ async def run_debrief(
         from core.extensions.debrief_hooks import notify_debrief
 
         await notify_debrief(
-            processed_actions, failed_actions, results, context, original_message
+            processed_actions, failed_actions, context, original_message
         )
     except Exception as e:
         log_warning(f"[debrief] Extension debrief hook failed: {type(e).__name__}")

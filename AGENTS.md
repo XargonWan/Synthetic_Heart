@@ -490,8 +490,12 @@ only through the JSON-RPC gateway in `core/extensions/`. The hard rules (details
   the operator, parameters are validated, calls are rate limited and time boxed.
   Installing grants nothing. A capability is one of `log`, `config`, `stats`, `storage`,
   `interfaces.*`, `avatar`, `calls`, `core.info`, `endpoints.manage`, `turns.request`,
-  `voice.synthesize`, `voice.play`, `voice.transcribe`, `recon.contribute`, `endpoints.protocol`, `vessel.connector`, `karada.subscribe`, `karada.presence`, `web.static`, `web.routes`, `web.ws`,
-  `web.origin`, `legacy.read`.
+  `voice.synthesize`, `voice.play`, `voice.transcribe`, `recon.contribute`, `actions.provide`, `prompt.contribute`, `debrief.contribute`, `model.complete`, `endpoints.protocol`, `vessel.connector`, `karada.subscribe`, `karada.presence`, `web.static`, `web.routes`, `web.ws`,
+  `web.origin`, `legacy.read`. `prompt.contribute`, `debrief.contribute` and the
+  `recon.instruction` sub-call of `recon.contribute` are **sensitive** capabilities:
+  they receive routing metadata and action names, and the person's message text and
+  delivered replies only when the manifest sets `[permissions] reads_text = true`. Grant
+  them only to extensions trusted with chat content.
 - **Nothing bypasses the message chain.** An interface extension delivers with
   `interfaces.inbound` and sends in `interface.send_message`; the Core owns history,
   aliases, commands and the queue. The Core learns what an interface is from its manifest

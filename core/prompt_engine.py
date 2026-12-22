@@ -1151,15 +1151,17 @@ def _pretty_anchor_time(time_val: str) -> str:
         return time_val
 
 
-def _current_scene_block(context_section: dict[str, Any]) -> str:
-    """Render optional extension-owned scene data on both anchor surfaces.
+def _context_note_block(context_section: dict[str, Any]) -> str:
+    """Render the optional extension-owned context note in the current-turn anchor only.
 
-    No extension import: removing the tracker leaves temporal grounding unchanged.
+    No extension import: removing the contributing extension leaves temporal grounding
+    unchanged.  The system context never carries this block (it changes every turn and
+    would break prompt-prefix caching).
     """
-    scene = context_section.get("scene_context")
-    if not isinstance(scene, str) or not scene.strip():
+    note = context_section.get("context_note")
+    if not isinstance(note, str) or not note.strip():
         return ""
-    return "[Current scene]\n" + scene.strip()[:2600]
+    return "[Context note]\n" + note.strip()[:2600]
 
 
 def _build_current_turn_anchor(context_section: dict[str, Any]) -> str:
@@ -1208,12 +1210,12 @@ def _build_current_turn_anchor(context_section: dict[str, Any]) -> str:
     if location:
         fields.append(location)
 
-    scene_block = _current_scene_block(context_section)
-    if not fields and not scene_block:
+    context_note = _context_note_block(context_section)
+    if not fields and not context_note:
         return ""
 
     anchor = f"{_REALITY_ANCHOR_HEADER} " + " · ".join(fields)
-    return anchor.rstrip() + ("\n" + scene_block if scene_block else "")
+    return anchor.rstrip() + ("\n" + context_note if context_note else "")
 
 
 # Plugin-injected context keys that this renderer knows how to render.
@@ -1272,6 +1274,7 @@ _PLUGIN_CONTEXT_BLOCKS: tuple[tuple[str, str, str | None], ...] = (
     ("pending_retractions", "[Retractions awaiting the trainer]", None),
 )
 
+
 def _render_extension_current_turn_blocks(
     context_section: dict[str, Any],
     *,
@@ -1291,7 +1294,7 @@ def _render_extension_current_turn_blocks(
     one that decides whether the text reaches the model.
     """
     from core.chat_context import is_verified_private_owner_turn
-    from core.extensions.prompt import EXTENSION_CURRENT_TURN_KEY
+    from core.extensions.prompt import EXTENSION_CURRENT_TURN_KEY, _clean_text
 
     raw_ext = context_section.pop(EXTENSION_CURRENT_TURN_KEY, None)
     if not isinstance(raw_ext, list) or not raw_ext:
@@ -1305,14 +1308,18 @@ def _render_extension_current_turn_blocks(
         if not isinstance(item, dict):
             continue
         label = str(item.get("label") or "").strip()
-        text = str(item.get("text") or "").strip()
+        text = _clean_text(str(item.get("text") or "").strip())
         end_label = str(item.get("end") or "").strip() or "extension contribution"
         if not label or not text:
             continue
         blocks.append(
-            "[" + label + " — external observations, not the user's words]\n"
+            "["
+            + label
+            + " — external observations, not the user's words]\n"
             + text
-            + "\n[End " + end_label + "]"
+            + "\n[End "
+            + end_label
+            + "]"
         )
     return "\n\n".join(blocks)
 
@@ -1357,7 +1364,7 @@ _RENDERED_CONTEXT_KEYS: frozenset[str] = frozenset(
         "recon",
         "recon_instructions",
         "_extension_current_turn",
-        "scene_context",
+        "context_note",
     }
 ) | frozenset(key for key, _heading, _legacy in _PLUGIN_CONTEXT_BLOCKS)
 
@@ -1504,9 +1511,6 @@ def _build_context_summary(
     anchor_lines.append(
         f"- Temporal Delta: It is now {curr_year}. It has been approximately 2-3 years since your primary core baseline training knowledge cutoff (early 2023 / mid-2024 depending on the model). Adjust your perspective on tools, software versions, and global releases to reflect this passage of time naturally."
     )
-    scene_block = _current_scene_block(context_section)
-    if scene_block:
-        anchor_lines.append(scene_block)
     parts.append("\n".join(anchor_lines))
 
     temporal_context = context_section.get("soul_temporal_context")

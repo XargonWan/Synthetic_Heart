@@ -99,11 +99,15 @@ class RemoteRecon:
         implement it keeps the manifest's static question.  The call is bounded
         and a failure falls back to the static question.
         """
-        from core.extensions.turn_info import turn_snapshot
+        from core.extensions.turn_info import session_reads_text, turn_snapshot
 
         if self._session.peer.closed:
             return False, None
-        snapshot = turn_snapshot(message, context_memory)
+        snapshot = turn_snapshot(
+            message,
+            context_memory,
+            include_text=session_reads_text(self._session),
+        )
         if not snapshot.get("interface_path"):
             return True, None
         try:

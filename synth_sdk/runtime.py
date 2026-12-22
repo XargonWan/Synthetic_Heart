@@ -1251,12 +1251,14 @@ class Recon(_Namespace):
         """Tailor your recon question for one turn, or skip it for that turn.
 
         ``handler(turn)`` receives the turn snapshot (``interface_path``, ``text``,
-        ``chat_kind``, ``owner``, ``beat``, ``sender_id``, ...) and returns
+        ``chat_kind``, ``owner``, ``beat``, ``sender_id``, ...; ``text`` is empty unless
+        the manifest sets ``permissions.reads_text = true``) and returns
         ``{"eligible": bool, "instruction": str}``.  Return ``eligible=False`` to leave
         your question out of the combined Recon call (for example on a group chat or
         when your feature is off), or a dynamic ``instruction`` that embeds state the
         model must see (the manifest's static question is the fallback).  The Core
-        bounds the call; a failure keeps the static question."""
+        bounds the call; a failure keeps the static question.  This hook is sensitive:
+        it receives turn metadata and, with ``reads_text``, message text."""
 
         async def adapter(params: dict[str, Any]) -> dict[str, Any]:
             result = handler(dict(params.get("turn") or {}))
@@ -1288,13 +1290,15 @@ class Prompt(_Namespace):
     ) -> None:
         """``handler(turn)`` returns a short list of blocks for this turn.
 
-        Each block is ``{"slot": "scene", "text": "..."}`` (rendered in the Reality
-        Anchor's scene slot, inside the system context, only for this turn) or
+        Each block is ``{"slot": "scene", "text": "..."}`` (becomes the context note,
+        rendered in the current-turn Reality Anchor only, not in the system context) or
         ``{"slot": "current_turn", "label": "...", "end": "...", "text": "..."}``
         (held out of the system context and rendered in the current user turn only,
         and only when the Core verifies the turn is a private chat with the interface
         owner; the Core gates again, fail closed).  Return ``[]`` when your block does
-        not apply.  The call sits on the critical path and is bounded.
+        not apply.  The call sits on the critical path and is bounded, and is skipped
+        on internal beats.  ``turn["text"]`` is empty unless the manifest sets
+        ``permissions.reads_text = true``; this capability is sensitive.
         """
 
         async def adapter(params: dict[str, Any]) -> Any:
@@ -1316,11 +1320,12 @@ class Debrief(_Namespace):
         """``handler(payload)`` runs after the actions of a turn have run.
 
         ``payload`` carries ``turn`` (the same snapshot as ``prompt.contribute``),
-        ``replies`` (the message texts actually delivered to the turn's chat),
+        ``replies`` (the message texts actually delivered to the turn's chat; empty
+        unless the manifest sets ``permissions.reads_text = true``),
         ``cortex_scope`` (``"trainer"``, ``"grillo"``, ``"vessel"`` or ``""``),
         ``processed_actions`` and ``failed_actions`` (action names).  The return value
         is ignored.  The call is bounded (30 s); work that needs a model call can use
-        ``await ctx.model.complete(...)``."""
+        ``await ctx.model.complete(...)``.  This capability is sensitive."""
 
         async def adapter(params: dict[str, Any]) -> None:
             result = handler(dict(params))

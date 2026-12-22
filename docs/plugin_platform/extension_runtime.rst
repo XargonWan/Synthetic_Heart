@@ -715,7 +715,8 @@ avatar directly.
        ``recon.instruction``: the Core calls it with the turn snapshot and the extension
        answers ``{"eligible": bool, "instruction": str}``, so it can leave the question
        out on a turn (a group chat, its feature off) or replace the manifest's static
-       question with one that embeds saved state.
+       question with one that embeds saved state. This hook is sensitive; its snapshot's
+       ``text`` is empty unless the manifest sets ``[permissions] reads_text = true``.
 
 Two small manifest and SDK pieces go with them. ``message_action`` in
 ``[[provides.interfaces]]`` names the interface's own action that is how it *speaks* (a
@@ -732,13 +733,21 @@ Prompt blocks, the post-turn hook and one model call
 ----------------------------------------------------
 
 A feature that used to be a plugin with ``get_static_injection``, ``on_debrief`` and its
-own small model call (scene context, the Workbench) gets four small hooks instead of
-Core access. Every hook receives the same **turn snapshot** (``core/extensions/turn_info.py``):
-``interface_path``, ``interface``, ``text`` (at most 4,000 characters), ``sender_id``,
+own small model call gets four small hooks instead of Core access. Every hook receives the
+same **turn snapshot** (``core/extensions/turn_info.py``): ``interface_path``, ``interface``,
+``text`` (at most 4,000 characters; empty unless the manifest asks for it), ``sender_id``,
 ``sender_is_bot``, ``chat_kind`` (``"dm"``/``"group"``/``None``), ``chat_type``, ``beat``,
 ``beat_type``, ``internal``, ``system``, ``vessel`` and ``owner`` (the Core's verified
-private owner check). The snapshot is built from routing metadata, never from message
-text. The action hook (``action.execute``) receives the same snapshot as its ``turn``.
+private owner check). The snapshot is built from routing metadata and, only with the
+opt-in, the message text. The action hook (``action.execute``) receives the same snapshot
+as its ``turn``.
+
+**Sensitive capabilities.** ``prompt.contribute``, ``debrief.contribute`` and the
+``recon.instruction`` sub-call of ``recon.contribute`` receive routing metadata,
+``sender_id`` and action names. Message ``text`` and the delivered ``replies`` are sent
+**only when the extension's manifest sets** ``[permissions] reads_text = true``
+(``Manifest.permissions.reads_text``, default false); otherwise ``text`` is ``""`` and
+``replies`` is ``[]``. Grant these capabilities deliberately; installing grants nothing.
 
 .. list-table::
    :header-rows: 1
@@ -750,20 +759,22 @@ text. The action hook (``action.execute``) receives the same snapshot as its ``t
    * - ``prompt.contribute`` (Core to extension)
      - ``prompt.contribute``
      - Called while the prompt is built, with ``{"turn": snapshot}``. The extension returns
-       a short list of blocks: ``{"slot": "scene", "text": ...}`` goes into the Reality
-       Anchor's scene slot for this turn only (where the scene-context plugin wrote);
+       a short list of blocks: ``{"slot": "scene", "text": ...}`` becomes the context
+       note (``context_note``) rendered only in the current-turn Reality Anchor, not in
+       the system context, so the system prefix stays stable for caching;
        ``{"slot": "current_turn", "label": ..., "end": ..., "text": ...}`` is held back
        from the system context and rendered in the current user turn only, and only when
        the Core verifies a non-beat private chat with the interface owner (checked again
-       at render time, fail closed). At most 4 blocks, 4,000 characters each, two seconds
-       to answer; a slow or silent extension contributes nothing.
+       at render time, fail closed). Block text is sanitised so it cannot forge the
+       closing marker. At most 4 blocks, 4,000 characters each, two seconds to answer;
+       a slow or silent extension contributes nothing. Internal beats are skipped.
    * - ``debrief.contribute`` (Core to extension)
      - ``debrief.contribute``
      - Called after the turn's actions have run (where plugins had ``on_debrief``), with
        ``turn``, ``replies`` (the message texts actually delivered to that chat, extracted
-       the same way the Core does; never raw model output), ``cortex_scope``,
-       ``processed_actions`` and ``failed_actions`` (action names). Thirty seconds are
-       allowed; the work happens off the prompt path.
+       the same way the Core does; never raw model output; empty unless ``reads_text``
+       is set), ``cortex_scope``, ``processed_actions`` and ``failed_actions`` (action
+       names). Thirty seconds are allowed; the work happens off the prompt path.
    * - ``model.complete``
      - ``model.complete``
      - One bounded raw chat completion on the Core's active cortex engine for the given

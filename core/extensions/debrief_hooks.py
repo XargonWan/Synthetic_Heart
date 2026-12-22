@@ -27,19 +27,14 @@ MAX_REPLY_CHARS = 5000
 
 
 def delivered_replies(processed_actions: Any, scope: str) -> list[str]:
-    """The texts of message actions that were delivered to ``scope`` this turn."""
+    """The texts of ``send_message`` actions that were delivered to ``scope`` this turn."""
     if not isinstance(scope, str) or not scope:
-        return []
-    try:
-        from core.interface_path_utils import extract_legacy_ids
-        from core.message_registry import is_message_action
-    except Exception:
         return []
     replies: list[str] = []
     seen: set[bytes] = set()
     budget = MAX_REPLY_CHARS
     for action in processed_actions or []:
-        if not isinstance(action, dict) or not is_message_action(action.get("type")):
+        if not isinstance(action, dict) or action.get("type") != "send_message":
             continue
         payload = action.get("payload") or {}
         if not isinstance(payload, Mapping) or not isinstance(payload.get("text"), str):
@@ -49,18 +44,6 @@ def delivered_replies(processed_actions: Any, scope: str) -> list[str]:
             continue
         if payload.get("interface_path", scope) != scope:
             continue
-        if action["type"] != "send_message":
-            try:
-                ids = extract_legacy_ids(scope)
-            except Exception:
-                continue
-            if action["type"] != "message_" + str(ids.get("interface")):
-                continue
-            if any(
-                payload.get(key) is not None and str(payload[key]) != str(ids.get(key))
-                for key in ("chat_id", "thread_id")
-            ):
-                continue
         signature = hashlib.sha256(text.encode()).digest()
         if signature in seen:
             continue
@@ -80,10 +63,12 @@ def build_debrief_payload(
     failed_actions: Any,
     context: Any,
     original_message: Any,
+    *,
+    reads_text: bool = False,
 ) -> dict[str, Any] | None:
     from core.extensions.turn_info import turn_snapshot
 
-    snapshot = turn_snapshot(original_message, context)
+    snapshot = turn_snapshot(original_message, context, include_text=reads_text)
     path = snapshot.get("interface_path") or ""
     if not path:
         return None
@@ -107,7 +92,7 @@ def build_debrief_payload(
 
     return {
         "turn": snapshot,
-        "replies": delivered_replies(processed_actions, path),
+        "replies": delivered_replies(processed_actions, path) if reads_text else [],
         "cortex_scope": scope,
         "processed_actions": types(processed_actions),
         "failed_actions": types(failed_actions),
@@ -117,7 +102,6 @@ def build_debrief_payload(
 async def notify_debrief(
     processed_actions: Any,
     failed_actions: Any,
-    results: Any,
     context: Any,
     original_message: Any,
 ) -> None:
@@ -137,14 +121,20 @@ async def notify_debrief(
     ]
     if not sessions:
         return
-    payload = build_debrief_payload(
-        processed_actions, failed_actions, context, original_message
-    )
-    if payload is None:
-        return
 
     async def ask(session: Any) -> None:
         if getattr(session.peer, "closed", False):
+            return
+        from core.extensions.turn_info import session_reads_text
+
+        payload = build_debrief_payload(
+            processed_actions,
+            failed_actions,
+            context,
+            original_message,
+            reads_text=session_reads_text(session),
+        )
+        if payload is None:
             return
         try:
             await session.call(CAP_DEBRIEF, payload, timeout=CALL_TIMEOUT)

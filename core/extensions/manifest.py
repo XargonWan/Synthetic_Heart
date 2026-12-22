@@ -373,6 +373,10 @@ class Permissions:
     #: it can carry over what an in-tree plugin it replaces had stored. The Core fixes the scope
     #: from this list; the extension never names a key.
     legacy: tuple[str, ...] = ()
+    #: Ask the Core to include the turn's message text and delivered replies in the hooks
+    #: that carry a turn snapshot. They are sensitive: without this opt-in the snapshot's
+    #: ``text`` is empty and ``debrief.contribute``'s ``replies`` is empty.
+    reads_text: bool = False
 
 
 @dataclass(frozen=True)
@@ -1297,10 +1301,13 @@ def _parse_permissions(data: Mapping[str, Any], c: _Collector) -> Permissions:
     if table is None:
         return Permissions()
     c.unknown_keys(
-        table, frozenset({"capabilities", "network", "legacy"}), "permissions"
+        table,
+        frozenset({"capabilities", "network", "legacy", "reads_text"}),
+        "permissions",
     )
     capabilities = c.string_list(table, "capabilities", "permissions")
     network = c.string_list(table, "network", "permissions")
+    reads_text = c.boolean(table, "reads_text", "permissions")
     legacy = c.string_list(table, "legacy", "permissions")
     c.matching(legacy, LEGACY_PREFIX_RE, "permissions.legacy", "key prefix")
     if bool(legacy) != ("legacy.read" in capabilities):
@@ -1317,7 +1324,12 @@ def _parse_permissions(data: Mapping[str, Any], c: _Collector) -> Permissions:
                 "permissions.network",
                 f"invalid destination {item!r} (expected 'host:port', port 1-65535)",
             )
-    return Permissions(capabilities=capabilities, network=network, legacy=legacy)
+    return Permissions(
+        capabilities=capabilities,
+        network=network,
+        legacy=legacy,
+        reads_text=reads_text,
+    )
 
 
 def _parse_python(data: Mapping[str, Any], c: _Collector) -> tuple[str, ...]:

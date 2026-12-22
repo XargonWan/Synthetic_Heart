@@ -3426,9 +3426,14 @@ async def gather_static_injections(message=None, context_memory=None):
         # asked as well: their blocks are per turn, not plugin static injections.
         base = _add_core_injections({})
         try:
-            from core.extensions.prompt import collect_prompt_blocks
+            from core.extensions.prompt import (
+                collect_prompt_blocks,
+                merge_prompt_blocks,
+            )
 
-            base.update(await collect_prompt_blocks(message, context_memory))
+            merge_prompt_blocks(
+                base, await collect_prompt_blocks(message, context_memory)
+            )
         except Exception as ext_exc:
             log_debug(f"[action_parser] extension prompt blocks skipped: {ext_exc}")
         return await _add_retraction_injections(
@@ -3451,13 +3456,15 @@ async def gather_static_injections(message=None, context_memory=None):
     except Exception as e:
         log_error(f"[action_parser] Error in asyncio.gather results: {e}")
 
-    # Per-turn blocks from extensions (prompt.contribute).  They arrive after
-    # the plugin injections so a matching legacy key (scene_context) can still
-    # participate in the supersede pass below.
+    # Per-turn blocks from extensions (prompt.contribute). Merge them into the plugin
+    # injections so a context note already present is joined, not replaced, and the
+    # block still takes part in the supersede pass below.
     try:
-        from core.extensions.prompt import collect_prompt_blocks
+        from core.extensions.prompt import collect_prompt_blocks, merge_prompt_blocks
 
-        injections.update(await collect_prompt_blocks(message, context_memory))
+        merge_prompt_blocks(
+            injections, await collect_prompt_blocks(message, context_memory)
+        )
     except Exception as ext_exc:
         log_debug(f"[action_parser] extension prompt blocks skipped: {ext_exc}")
 

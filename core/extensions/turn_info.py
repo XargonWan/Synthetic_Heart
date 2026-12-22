@@ -16,8 +16,8 @@ from typing import Any
 _MAX_TEXT = 4000
 
 #: Routing/context flags that mark a turn as internal work rather than a person
-#: talking to the synth.  Mirrors the set scene-context and Workbench relied on
-#: when they ran in-process.
+#: talking to the synth.  Mirrors the flags the old prompt hooks relied on when
+#: they ran in-process.
 _INTERNAL_FLAGS = (
     "is_grillo_internal",
     "is_grillo_beat",
@@ -30,9 +30,23 @@ _INTERNAL_FLAGS = (
 )
 
 
-def turn_snapshot(message: Any, context_memory: Any = None) -> dict[str, Any]:
+def session_reads_text(session: Any) -> bool:
+    """Whether the session's manifest opted in to message text and delivered replies."""
+    manifest = getattr(session, "manifest", None)
+    permissions = getattr(manifest, "permissions", None)
+    return bool(getattr(permissions, "reads_text", False))
+
+
+def turn_snapshot(
+    message: Any, context_memory: Any = None, *, include_text: bool = True
+) -> dict[str, Any]:
     """Return the snapshot shared by ``prompt.contribute``, ``recon.instruction``,
-    ``action.execute`` and ``debrief.contribute``."""
+    ``action.execute`` and ``debrief.contribute``.
+
+    ``include_text=False`` leaves ``text`` empty so a hook can receive routing metadata
+    without the person's message; only extensions whose manifest sets
+    ``permissions.reads_text`` get the text.
+    """
     ctx = context_memory if isinstance(context_memory, Mapping) else {}
     path = getattr(message, "interface_path", None) or ctx.get("interface_path") or ""
     path = str(path) if isinstance(path, str) else ""
@@ -101,7 +115,7 @@ def turn_snapshot(message: Any, context_memory: Any = None) -> dict[str, Any]:
     return {
         "interface_path": path[:200],
         "interface": interface,
-        "text": text[:_MAX_TEXT],
+        "text": text[:_MAX_TEXT] if include_text else "",
         "sender_id": sender_id,
         "sender_is_bot": sender_is_bot,
         "chat_kind": chat_kind,

@@ -124,8 +124,8 @@ def clean_specs(
     raw: Mapping[str, Any], declared: tuple[str, ...]
 ) -> dict[str, dict[str, Any]]:
     """The validated, normalised actions. Raises ``RpcError`` for anything off."""
-    if not isinstance(raw, Mapping) or len(raw) > MAX_ACTIONS:
-        raise RpcError(ErrorCode.INVALID_PARAMS, f"at most {MAX_ACTIONS} actions")
+    if not raw or len(raw) > MAX_ACTIONS:
+        raise RpcError(ErrorCode.INVALID_PARAMS, f"between 1 and {MAX_ACTIONS} actions")
     specs: dict[str, dict[str, Any]] = {}
     for name, spec in raw.items():
         if not isinstance(name, str) or not _NAME_RE.match(name):
@@ -434,9 +434,13 @@ class RemoteActionPlugin:
             return {"status": "failed", "message": f"Unknown action {name}"}
         raw = action.get("payload")
         payload = dict(raw) if isinstance(raw, Mapping) else {}
-        from core.extensions.turn_info import turn_snapshot
+        from core.extensions.turn_info import session_reads_text, turn_snapshot
 
-        turn = turn_snapshot(original_message, context)
+        turn = turn_snapshot(
+            original_message,
+            context,
+            include_text=session_reads_text(self._session),
+        )
         staged: list[Any] = []
         try:
             refusal = await self._stage_files(name, payload, staged)
@@ -588,7 +592,12 @@ def register_action_api(
         return given or ctx.manifest.name or ctx.extension_id
 
     async def provide(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
-        specs = clean_specs(args["actions"], ctx.manifest.provides.actions)
+        raw_actions = args["actions"]
+        specs = (
+            {}
+            if isinstance(raw_actions, Mapping) and not raw_actions
+            else clean_specs(raw_actions, ctx.manifest.provides.actions)
+        )
         old = current(ctx.session)["plugin"]
         blocks = dict(old.blocks) if old is not None else {}
         if not specs and not blocks:

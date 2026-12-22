@@ -175,8 +175,9 @@ def test_specs_that_are_off_are_refused(bad: dict[str, Any]) -> None:
         clean_specs(bad, ("get_forecast", "Get-Forecast"))
 
 
-def test_an_empty_set_is_allowed_so_actions_can_be_withdrawn() -> None:
-    assert clean_specs({}, ("get_forecast",)) == {}
+def test_clean_specs_still_refuses_an_empty_set() -> None:
+    with pytest.raises(RpcError):
+        clean_specs({}, ("get_forecast",))
 
 
 def test_a_spec_is_normalised_and_defaults_to_medium_safety() -> None:
