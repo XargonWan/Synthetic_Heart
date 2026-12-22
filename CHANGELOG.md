@@ -1,3 +1,11 @@
+### feat(extensions): legacy.read, a read-only snapshot of the old settings for the extension that replaces a plugin
+
+**Before.** Carrying the settings of an old in-tree plugin over to its extension meant a table in `core/extensions/legacy.py` that named the plugin and its keys.
+
+**Now.** The Core writes `legacy_config.json` (the `config` table and the `.env` keys, which in the container are the process environment, mode `0600`) once, at the first start that finds it missing, and never rewrites it. An extension that declares `[permissions] legacy = ["PREFIX_"]` and the capability `legacy.read` (granted by the operator) reads only the keys with those prefixes (`ctx.legacy.read()`) and records in its own storage that it migrated. The Core names no plugin.
+
+**Location.** `core/extensions/legacy_dump.py`, `core/extensions/manifest.py`, `core/extensions/runtime.py`, `synth_sdk/runtime.py`, `docs/plugin_platform/extension_runtime.rst`, `tests/test_extensions_legacy_dump.py`.
+
 ### fix(media): received files stay until the storage needs room, the least recently used leave first
 
 **Before.** Inbound media copies expired after 14 days (`inbound_ttl_seconds`), whatever the free space, so a file the synth was still working on could vanish while the 500 MB storage was nearly empty.

@@ -376,6 +376,17 @@ capability it announces in ``interfaces.register(capabilities=[...])``):
        Core the zone the household lives in (an IANA name); the Core's clock follows it with ``TZ`` as the fallback,
        ``""`` gives it back, an unknown name is refused. The last extension to set it wins; a session that
        ends gives the clock back only if the zone is still the one it set.
+   * - ``legacy.read`` capability
+     - ``legacy.read`` (``ctx.legacy.read()``) answers ``{available, config, env}``: the old settings
+       of a plugin the extension replaces, from a **read-only snapshot** the Core writes once, at the
+       first start that finds it missing (``<data>/extensions/legacy_config.json``, mode ``0600``,
+       the whole ``config`` table plus the keys of the ``.env`` file, never rewritten). The Core
+       names no plugin and migrates nothing: the manifest declares key prefixes
+       (``[permissions] legacy = ["HASS_"]``, which goes with the capability and the other way round),
+       the Core answers only with keys that start with one of them, and the operator must grant it
+       (the values include tokens). The extension carries what it wants over on its first run and
+       records that it did in its own storage; the old plugins let ``.env`` win over ``config``.
+       Tests: ``tests/test_extensions_legacy_dump.py``.
    * - ``extensions.list`` capability
      - ``extensions.list`` answers ``{"extensions": [{id, name, version, description, kind,
        enabled, running, provides, stats_prefix}]}`` for every extension the runtime knows.

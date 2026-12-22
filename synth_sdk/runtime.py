@@ -707,6 +707,21 @@ class Timezone(_Namespace):
         return str((await self._ctx.call("timezone.set", zone=zone))["zone"])
 
 
+class Legacy(_Namespace):
+    """The old settings of the plugin this extension replaces (capability ``legacy.read``).
+
+    Declare the key prefixes in the manifest (``[permissions] legacy = ["HASS_"]``). The Core
+    answers only with keys that start with one of them, from a read-only snapshot taken before
+    the old plugin went away. Carry the values over once, then record that you did in your own
+    storage: the snapshot never changes and the Core does not remember who read it."""
+
+    async def read(self) -> dict[str, Any]:
+        """``{"available": bool, "config": {key: value}, "env": {key: value}}``. ``config`` is
+        the old settings table, ``env`` the old ``.env`` file; the old plugins let ``env`` win."""
+        result = await self._ctx.call("legacy.read")
+        return dict(result) if isinstance(result, dict) else {"available": False}
+
+
 class Chats(_Namespace):
     """Delivering to a chat the operator named (capability ``chats.deliver``).
 
@@ -2027,6 +2042,7 @@ class Context:
         self.core = CoreInfo(self)
         self.actions = Actions(self)
         self.timezone = Timezone(self)
+        self.legacy = Legacy(self)
         self.chats = Chats(self)
         self.web = Web(self)
         self.endpoints = Endpoints(self)
