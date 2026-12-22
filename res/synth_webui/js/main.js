@@ -2003,7 +2003,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                                 const panel = document.createElement('div');
                                 panel.className = 'combo-dropdown';
-                                panel.style.cssText = 'display:none;position:absolute;top:100%;left:0;right:0;max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;background:var(--bg-card,#1a1a2e);z-index:999;margin-top:2px;';
+                                panel.addEventListener('mousedown', (ev) => ev.preventDefault()); // keep input focus so dragging the scrollbar does not close the list
 
                                 const MAX_VISIBLE = 80;
                                 const renderList = (filter) => {
@@ -2021,7 +2021,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                         }
                                         const row = document.createElement('div');
                                         row.textContent = opt;
-                                        row.style.cssText = 'padding:0.35rem 0.6rem;cursor:pointer;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+                                        row.title = opt;
                                         row.addEventListener('mouseenter', () => { row.style.background = 'var(--accent-dim, rgba(107,254,254,0.12))'; });
                                         row.addEventListener('mouseleave', () => { row.style.background = ''; });
                                         row.addEventListener('mousedown', (ev) => {
@@ -2042,7 +2042,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                                 input.addEventListener('focus', () => {
                                     renderList(input.value);
-                                    panel.style.display = '';
+                                    panel.style.display = 'block';
                                 });
                                 input.addEventListener('input', () => { renderList(input.value); });
                                 input.addEventListener('blur', () => {
@@ -3265,6 +3265,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         const modelSearch = document.getElementById('cortex-model-search');
                         const modelDropdown = document.getElementById('cortex-model-dropdown');
                         if (modelPicker && modelSearch && modelDropdown) {
+                            modelDropdown.addEventListener('mousedown', (ev) => ev.preventDefault()); // keep input focus so dragging the scrollbar does not close the list
                             const models = (active && Array.isArray(active.supported_models)) ? active.supported_models : [];
                             if (models.length > 1) {
                                 modelPicker.style.display = '';
@@ -3286,7 +3287,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                         }
                                         const row = document.createElement('div');
                                         row.textContent = m;
-                                        row.style.cssText = 'padding:0.4rem 0.7rem;cursor:pointer;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+                                        row.title = m;
                                         if (m === active.current_model) row.style.fontWeight = '700';
                                         row.addEventListener('mouseenter', () => { row.style.background = 'var(--accent-dim, rgba(107,254,254,0.12))'; });
                                         row.addEventListener('mouseleave', () => { row.style.background = ''; });
@@ -3327,7 +3328,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                     modelSearch.addEventListener('focus', () => {
                                         modelSearch.select();
                                         modelSearch._renderList(''); // always show ALL models on focus
-                                        modelDropdown.style.display = '';
+                                        modelDropdown.style.display = 'block';
                                     });
                                     modelSearch.addEventListener('input', () => { modelSearch._renderList(modelSearch.value); });
                                     modelSearch.addEventListener('blur', () => { setTimeout(() => { modelDropdown.style.display = 'none'; }, 180); });
@@ -3662,7 +3663,8 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                             if (models.length) {
                                 const dd = document.createElement('div');
-                                dd.style.cssText = 'display:none; position:absolute; top:100%; left:0; right:0; max-height:220px; overflow-y:auto; border:1px solid var(--border,#444); border-radius:6px; background:var(--bg-card,#1a1a2e); z-index:999; margin-top:2px;';
+                                dd.className = 'combo-dropdown';
+                                dd.addEventListener('mousedown', (ev) => ev.preventDefault()); // keep input focus so dragging the scrollbar does not close the list
                                 const MAX_SHOW = 60;
                                 const renderDd = (filter) => {
                                     dd.innerHTML = '';
@@ -3679,7 +3681,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                         }
                                         const rowEl = document.createElement('div');
                                         rowEl.textContent = m;
-                                        rowEl.style.cssText = 'padding:0.35rem 0.6rem; cursor:pointer; font-size:0.85rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;';
+                                        rowEl.title = m;
                                         if (m === val) rowEl.style.fontWeight = '700';
                                         rowEl.addEventListener('mouseenter', () => { rowEl.style.background = 'var(--accent-dim, rgba(107,254,254,0.12))'; });
                                         rowEl.addEventListener('mouseleave', () => { rowEl.style.background = ''; });
@@ -3698,7 +3700,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                         dd.appendChild(empty);
                                     }
                                 };
-                                inp.addEventListener('focus', () => { renderDd(inp.value); dd.style.display = ''; });
+                                inp.addEventListener('focus', () => { renderDd(inp.value); dd.style.display = 'block'; });
                                 inp.addEventListener('input', () => { renderDd(inp.value); });
                                 inp.addEventListener('blur', () => { setTimeout(() => { dd.style.display = 'none'; }, 180); });
                                 wrap.appendChild(dd);

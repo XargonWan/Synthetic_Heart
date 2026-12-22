@@ -1644,6 +1644,37 @@
             display: none;
         }
 
+        /* Searchable model/option dropdown shared by every combobox (Cortex model
+           picker, config comboboxes, plugin config rows). Wider than its input so
+           long ids like "org/Model-Name-V4.1-Flash" stay readable, long names wrap
+           instead of being cut, the list scrolls on its own and never scrolls the
+           page behind it. */
+        .combo-dropdown {
+            display: none;
+            position: absolute;
+            top: 100%;
+            left: 0;
+            min-width: 100%;
+            width: max-content;
+            max-width: min(40rem, 92vw);
+            max-height: min(24rem, 60vh);
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            border: 1px solid var(--border, #444);
+            border-radius: 8px;
+            background: var(--bg-card, #1a1a2e);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+            z-index: 999;
+            margin-top: 2px;
+        }
+        .combo-dropdown > div {
+            padding: 0.4rem 0.7rem;
+            font-size: 0.9rem;
+            cursor: pointer;
+            white-space: normal;
+            overflow-wrap: anywhere;
+        }
+
         /* Tags / tag-combobox chip styling */
         .tag-list-input {
             display: flex;
