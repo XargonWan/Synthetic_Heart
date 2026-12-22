@@ -47,7 +47,7 @@ async def read_config_table() -> dict[str, str]:
 
 
 async def read_env_file() -> dict[str, str]:
-    """The keys of the ``.env`` file (not the whole process environment)."""
+    """The keys of the ``.env`` file and of the process environment (the file wins)."""
     try:
         from dotenv import dotenv_values
     except Exception:  # noqa: BLE001 - python-dotenv is optional
@@ -63,6 +63,10 @@ async def read_env_file() -> dict[str, str]:
                     found[str(key)] = str(value)
     except Exception:  # noqa: BLE001 - an unreadable file is an empty one
         pass
+    # In the container the ``.env`` file stays on the host: compose hands its keys over as
+    # the process environment (``env_file``), so that is where the old settings live.
+    for key, value in os.environ.items():
+        found.setdefault(key, value)
     return found
 
 
