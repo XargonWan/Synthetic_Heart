@@ -43,6 +43,7 @@ IDENT_RE = re.compile(r"^[a-z][a-z0-9_.-]*$")
 #: Configuration key, as in ``config_registry``.
 CONFIG_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 #: ``host:port`` with an optional leading ``*.`` wildcard on the host.
+LEGACY_PREFIX_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{2,63}$")
 NETWORK_RE = re.compile(r"^(\*\.)?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?:[0-9]{1,5}$")
 #: Module path that the extension process will import.
 MODULE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
@@ -368,6 +369,10 @@ class Permissions:
 
     capabilities: tuple[str, ...] = ()
     network: tuple[str, ...] = ()
+    #: Key prefixes of the old settings snapshot the extension may read (``legacy.read``), so
+    #: it can carry over what an in-tree plugin it replaces had stored. The Core fixes the scope
+    #: from this list; the extension never names a key.
+    legacy: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1291,9 +1296,18 @@ def _parse_permissions(data: Mapping[str, Any], c: _Collector) -> Permissions:
     table = c.table(data.get("permissions"), "permissions")
     if table is None:
         return Permissions()
-    c.unknown_keys(table, frozenset({"capabilities", "network"}), "permissions")
+    c.unknown_keys(
+        table, frozenset({"capabilities", "network", "legacy"}), "permissions"
+    )
     capabilities = c.string_list(table, "capabilities", "permissions")
     network = c.string_list(table, "network", "permissions")
+    legacy = c.string_list(table, "legacy", "permissions")
+    c.matching(legacy, LEGACY_PREFIX_RE, "permissions.legacy", "key prefix")
+    if bool(legacy) != ("legacy.read" in capabilities):
+        c.add(
+            "permissions.legacy",
+            "'legacy.read' goes with a list of key prefixes, and the other way round",
+        )
     c.matching(capabilities, CAPABILITY_RE, "permissions.capabilities", "capability")
     for item in network:
         match = NETWORK_RE.match(item)
@@ -1303,7 +1317,7 @@ def _parse_permissions(data: Mapping[str, Any], c: _Collector) -> Permissions:
                 "permissions.network",
                 f"invalid destination {item!r} (expected 'host:port', port 1-65535)",
             )
-    return Permissions(capabilities=capabilities, network=network)
+    return Permissions(capabilities=capabilities, network=network, legacy=legacy)
 
 
 def _parse_python(data: Mapping[str, Any], c: _Collector) -> tuple[str, ...]:

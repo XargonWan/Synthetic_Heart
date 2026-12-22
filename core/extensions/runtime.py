@@ -38,6 +38,7 @@ from core.extensions.recon import ReconHost, attach_recon
 from core.extensions.turns import TurnPort, register_turn_api
 from core.extensions.actions import ActionHost, register_action_api
 from core.extensions.chats import ChatsPort, register_chats_api
+from core.extensions.legacy_dump import register_legacy_api
 from core.extensions.timezone import TimezonePort, register_timezone_api
 from core.extensions.karada import KaradaHost, register_karada_api
 from core.extensions.goals import CoreGoalsPort, register_goals_api
@@ -208,6 +209,7 @@ class ExtensionRuntime:
             register_action_api(self.gateway, action_host, lambda: self.media)
         if timezone_port is not None:
             register_timezone_api(self.gateway, timezone_port)
+        register_legacy_api(self.gateway, root)
         if chats_port is not None:
             register_chats_api(
                 self.gateway, chats_port, ports.config.get, lambda: self.media
@@ -568,6 +570,10 @@ async def start_extension_runtime() -> StartReport | None:
         register_github_token()
         defaults_note = await _install_defaults(root)
         legacy_note = await _migrate_legacy(root)
+        from core.extensions.legacy_dump import ensure_legacy_dump
+
+        if await ensure_legacy_dump(root):
+            log_info("[extensions] saved a read-only snapshot of the old settings")
         from core.config_manager import config_registry
 
         runtime = ExtensionRuntime(
