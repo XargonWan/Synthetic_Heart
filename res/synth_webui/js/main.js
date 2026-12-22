@@ -7961,3 +7961,78 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                 } catch (e) { /* ignore */ }
             });
         })();
+
+
+// Model selectors as filterable combo boxes. The <select> stays the source of
+// truth (its change handlers save the model); a text input with a searchable
+// .combo-dropdown is drawn next to it, mirrors its options, value and
+// visibility, and writes the picked option back with a change event.
+(function () {
+    const IDS = ['vox-model-select', 'auris-model-select', 'iris-model-select'];
+    const comboify = (sel) => {
+        if (!sel || sel.dataset.combo) return;
+        sel.dataset.combo = '1';
+        sel.classList.add('combo-src');
+        const wrap = document.createElement('div');
+        wrap.className = 'select-combo';
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.autocomplete = 'off';
+        input.placeholder = 'Search models…';
+        input.title = sel.title || '';
+        const panel = document.createElement('div');
+        panel.className = 'combo-dropdown';
+        panel.addEventListener('mousedown', (ev) => ev.preventDefault()); // keep focus while scrolling the list
+        wrap.append(input, panel);
+        sel.after(wrap);
+
+        const label = () => { const o = sel.options[sel.selectedIndex]; return o ? o.textContent : ''; };
+        const render = (filter) => {
+            const q = (filter || '').toLowerCase();
+            panel.innerHTML = '';
+            const opts = [...sel.options].filter((o) => !q || o.textContent.toLowerCase().includes(q) || o.value.toLowerCase().includes(q));
+            if (!opts.length) {
+                const none = document.createElement('div');
+                none.textContent = 'No match';
+                none.style.opacity = '0.6';
+                panel.appendChild(none);
+            }
+            opts.forEach((o) => {
+                const row = document.createElement('div');
+                row.textContent = o.textContent;
+                row.title = o.value;
+                if (o.value === sel.value) row.style.fontWeight = '700';
+                row.addEventListener('mouseenter', () => { row.style.background = 'var(--accent-dim, rgba(107,254,254,0.12))'; });
+                row.addEventListener('mouseleave', () => { row.style.background = ''; });
+                row.addEventListener('click', () => {
+                    panel.style.display = 'none';
+                    input.blur();
+                    if (sel.value !== o.value) {
+                        sel.value = o.value;
+                        sel.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                    input.value = label();
+                });
+                panel.appendChild(row);
+            });
+        };
+        const sync = () => {
+            wrap.style.display = sel.style.display === 'none' ? 'none' : '';
+            if (document.activeElement !== input) input.value = label();
+        };
+        input.addEventListener('focus', () => { input.select(); render(''); panel.style.display = 'block'; });
+        input.addEventListener('input', () => { render(input.value); panel.style.display = 'block'; });
+        input.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') { const first = panel.querySelector('div[title]'); if (first) first.click(); ev.preventDefault(); }
+            if (ev.key === 'Escape') input.blur();
+        });
+        input.addEventListener('blur', () => { setTimeout(() => { panel.style.display = 'none'; input.value = label(); }, 150); });
+        sel.addEventListener('change', sync);
+        new MutationObserver(sync).observe(sel, { childList: true, attributes: true, attributeFilter: ['style'] });
+        sync();
+    };
+    const scan = () => IDS.forEach((id) => comboify(document.getElementById(id)));
+    scan();
+    // Sections are injected lazily; pick the selects up when they appear.
+    new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
+})();

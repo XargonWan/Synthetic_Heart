@@ -1675,6 +1675,11 @@
             overflow-wrap: anywhere;
         }
 
+        /* Model <select>s turned into filterable combo boxes (main.js) */
+        select.combo-src { display: none !important; }
+        .select-combo { position: relative; flex: 1 1 22rem; min-width: min(22rem, 100%); max-width: 36rem; }
+        .select-combo > input { width: 100%; box-sizing: border-box; }
+
         /* Tags / tag-combobox chip styling */
         .tag-list-input {
             display: flex;
