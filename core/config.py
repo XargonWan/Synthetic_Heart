@@ -351,7 +351,7 @@ CORTEX_FALLBACK_ENGINE = config_registry.get_var(
     label="Cortex Fallback Engine",
     description=(
         "Registry name of the engine to retry once when the primary cortex "
-        "returns empty/whitespace or times out. Empty disables the fallback."
+        "returns empty/whitespace, fails or times out. Empty disables the fallback."
     ),
     group="core",
     component="cortex",
@@ -363,8 +363,8 @@ CORTEX_FALLBACK_ENGINES = config_registry.get_var(
     label="Cortex Fallback Engines",
     description=(
         "Ordered JSON list of engine registry names tried after "
-        "CORTEX_FALLBACK_ENGINE when the primary cortex returns empty/whitespace "
-        "or times out."
+        "CORTEX_FALLBACK_ENGINE when the primary cortex returns empty/whitespace, "
+        "fails or times out."
     ),
     group="core",
     component="cortex",

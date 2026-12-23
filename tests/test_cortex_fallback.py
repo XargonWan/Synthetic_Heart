@@ -414,7 +414,7 @@ async def test_timeout_primary_reraises_after_failed_fallback(
         )
 
 
-async def test_primary_non_timeout_exception_propagates(
+async def test_primary_provider_error_uses_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_config(monkeypatch, {"CORTEX_FALLBACK_ENGINE": "zen-llm-engine"})
@@ -422,7 +422,31 @@ async def test_primary_non_timeout_exception_propagates(
 
     async def call_engine(name: str) -> str:
         calls.append(name)
-        raise ValueError("primary broken")
+        if name == "primary":
+            raise RuntimeError("Error code 402 - Quota exceeded")
+        return "fallback reply"
+
+    result = await cf.run_cortex_with_fallback(
+        engine_name="primary",
+        scope=None,
+        call_engine=call_engine,
+        prompt_signature="sig",
+    )
+    assert result == "fallback reply"
+    assert calls == ["primary", "zen-llm-engine"]
+
+
+async def test_primary_non_timeout_exception_reraises_after_failed_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_config(monkeypatch, {"CORTEX_FALLBACK_ENGINE": "zen-llm-engine"})
+    calls: list[str] = []
+
+    async def call_engine(name: str) -> str:
+        calls.append(name)
+        if name == "primary":
+            raise ValueError("primary broken")
+        return ""
 
     with pytest.raises(ValueError):
         await cf.run_cortex_with_fallback(
@@ -431,9 +455,7 @@ async def test_primary_non_timeout_exception_propagates(
             call_engine=call_engine,
             prompt_signature="sig",
         )
-    # A non-timeout primary failure is the primary's own outcome and must not
-    # trigger the fallback (per spec: only empty/whitespace or TimeoutError).
-    assert calls == ["primary"]
+    assert calls == ["primary", "zen-llm-engine"]
 
 
 # ---------------------------------------------------------------------------
