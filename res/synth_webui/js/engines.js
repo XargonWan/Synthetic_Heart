@@ -96,6 +96,46 @@
     }
 
     // -----------------------------------------------------------------------
+    // Provider extra fields helpers (nested keys support, e.g. tts_extra_payload.temperature)
+    // -----------------------------------------------------------------------
+
+    function getPath(obj, path) {
+        let cur = obj;
+        for (const part of String(path || '').split('.')) {
+            if (!cur || typeof cur !== 'object') return undefined;
+            cur = cur[part];
+        }
+        return cur;
+    }
+
+    function setPath(obj, path, value) {
+        const parts = String(path || '').split('.');
+        if (!parts.length || !parts[0]) return;
+        let cur = obj;
+        for (let i = 0; i < parts.length - 1; i++) {
+            const part = parts[i];
+            if (!cur[part] || typeof cur[part] !== 'object' || Array.isArray(cur[part])) cur[part] = {};
+            cur = cur[part];
+        }
+        cur[parts[parts.length - 1]] = value;
+    }
+
+    function deepMerge(base, extra) {
+        const out = (base && typeof base === 'object' && !Array.isArray(base)) ? { ...base } : {};
+        for (const [key, value] of Object.entries(extra || {})) {
+            if (
+                value && typeof value === 'object' && !Array.isArray(value) &&
+                out[key] && typeof out[key] === 'object' && !Array.isArray(out[key])
+            ) {
+                out[key] = deepMerge(out[key], value);
+            } else {
+                out[key] = value;
+            }
+        }
+        return out;
+    }
+
+    // -----------------------------------------------------------------------
     // Render list
     // -----------------------------------------------------------------------
 
@@ -674,8 +714,9 @@
                 : 'display:block; margin-bottom:4px; font-weight:600;';
             label.textContent = spec.label || spec.key;
 
-            const value = (values && values[spec.key] !== undefined && values[spec.key] !== null)
-                ? values[spec.key]
+            const currentValue = getPath(values, spec.key);
+            const value = (currentValue !== undefined && currentValue !== null)
+                ? currentValue
                 : (spec.default ?? '');
 
             let input;
@@ -687,7 +728,21 @@
                     o.textContent = typeof opt === 'object' ? (opt.label || opt.value) : String(opt);
                     input.appendChild(o);
                 }
+                if (String(value) !== '' && !Array.from(input.options).some(o => o.value === String(value))) {
+                    const o = document.createElement('option');
+                    o.value = String(value);
+                    o.textContent = `${value} (current)`;
+                    input.appendChild(o);
+                }
                 input.value = String(value);
+            } else if (spec.type === 'number') {
+                input = document.createElement('input');
+                input.type = 'number';
+                if (spec.min !== undefined) input.min = String(spec.min);
+                if (spec.max !== undefined) input.max = String(spec.max);
+                if (spec.step !== undefined) input.step = String(spec.step);
+                input.placeholder = spec.placeholder || '';
+                input.value = value === '' || value === undefined ? '' : String(value);
             } else if (isToggle) {
                 input = document.createElement('input');
                 input.type = 'checkbox';
@@ -726,12 +781,24 @@
     }
 
     // Collect the current values of the rendered extra fields. Toggles are
-    // booleans so the backend's e2ee_enabled() check sees a real bool.
+    // booleans so the backend's e2ee_enabled() check sees a real bool; number
+    // fields are real numbers; dotted keys build nested objects (e.g.
+    // tts_extra_payload.temperature).
     function collectExtraFields() {
         const out = {};
         for (const spec of _activeExtraFields) {
             const el = document.getElementById(`ext-ep-extra-${spec.key}`);
-            if (el) out[spec.key] = spec.type === 'toggle' ? !!el.checked : el.value;
+            if (!el) continue;
+            if (spec.type === 'toggle') {
+                setPath(out, spec.key, !!el.checked);
+            } else if (spec.type === 'number') {
+                const raw = String(el.value ?? '').trim();
+                if (raw === '') continue;
+                const num = Number(raw);
+                if (Number.isFinite(num)) setPath(out, spec.key, num);
+            } else {
+                setPath(out, spec.key, el.value);
+            }
         }
         return out;
     }
@@ -927,13 +994,14 @@
         }
         if (key) payload.api_key = key;
 
-        // Provider-specific fields → extra_config. On edit, merge over the
-        // endpoint's existing extra_config so unrelated keys are preserved.
+        // Provider-specific fields → extra_config. On edit, deep-merge over the
+        // endpoint's existing extra_config so unrelated keys and sibling nested
+        // values (e.g. other tts_extra_payload entries) are preserved.
         if (_activeExtraFields.length > 0) {
-            payload.extra_config = {
-                ...(_editingExtraConfig || _activeExtraConfigBase),
-                ...collectExtraFields(),
-            };
+            payload.extra_config = deepMerge(
+                _editingExtraConfig || _activeExtraConfigBase,
+                collectExtraFields(),
+            );
         }
 
         try {

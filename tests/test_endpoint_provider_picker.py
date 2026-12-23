@@ -98,6 +98,26 @@ def _card_template() -> str:
     return ENGINES_HTML[start : ENGINES_HTML.index("</template>", start)]
 
 
+def test_fish_preset_exposes_the_extra_payload_controls() -> None:
+    fish = next(p for p in load_presets() if p["provider_id"] == "fish_audio")
+    fields = {f["key"]: f for f in fish["extra_fields"]}
+    for key, default in (
+        ("tts_extra_payload.prosody.speed", 1.0),
+        ("tts_extra_payload.temperature", 0.7),
+        ("tts_extra_payload.top_p", 0.7),
+        ("tts_extra_payload.repetition_penalty", 1.2),
+    ):
+        assert fields[key]["type"] == "number"
+        assert fields[key]["default"] == default
+    assert fields["tts_extra_payload.top_k"]["type"] == "number"
+    assert fields["tts_extra_payload.top_k"]["default"] == ""
+    # Dotted keys are read/written into nested extra_config objects, and the
+    # edit merge must preserve sibling tts_extra_payload keys.
+    assert "const currentValue = getPath(values, spec.key);" in ENGINES_JS
+    assert "setPath(out, spec.key" in ENGINES_JS
+    assert "payload.extra_config = deepMerge(" in ENGINES_JS
+
+
 def test_an_endpoint_card_folds_everything_but_its_header_behind_an_arrow() -> None:
     card = _card_template()
     details = card[
