@@ -324,3 +324,17 @@ def test_fish_generation_settings_live_under_vox_not_in_the_endpoint_editor() ->
         str(field["key"]).startswith("tts_extra_payload")
         for field in fish["extra_fields"]
     )
+
+
+def test_saving_only_extra_config_does_not_auto_probe_and_wipe_models() -> None:
+    root = Path(__file__).resolve().parent.parent
+    webui = (root / "core/webui.py").read_text(encoding="utf-8")
+    start = webui.index("async def update_external_endpoint")
+    body = webui[start : start + 4500]
+    guard = 'if set(data.keys()) <= {"extra_config"}:'
+    assert guard in body
+    assert body.index(guard) < body.index("probe_data = await self._run_auto_probe")
+    fish = next(p for p in load_presets() if p["provider_id"] == "fish_audio")
+    model_field = next(f for f in fish["extra_fields"] if f["key"] == "tts_model")
+    values = {o["value"] for o in model_field["options"]}
+    assert {"s3-pro", "s3-pro-free", "drama-3"} <= values
