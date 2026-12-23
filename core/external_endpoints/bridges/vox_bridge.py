@@ -199,19 +199,20 @@ class ExternalVoxEngine(VoxEngineBase):
         )
         return str(selected).strip() or None if selected else None
 
-    def supports_inline_speech_tags(self) -> bool:
-        """True for Fish endpoints, which accept inline voice-delivery cues."""
+    def voice_tag_dialect(self) -> str | None:
+        """Return the native inline speech-tag dialect for this endpoint.
+
+        Fish Audio speaks the canonical dialect. Kitten endpoints declare the
+        Kitten dialect; the adapter gates full Kitten TTS 2 against older
+        models. Every other protocol is plain text until it gains a dialect.
+        """
         protocol = getattr(self._endpoint, "protocol", "")
         value = str(getattr(protocol, "value", protocol) or "").lower()
-        return value == "fish"
-
-    def supports_scoped_speech_tags(self) -> bool:
-        """Paired tags such as ``<whisper>`` are S3 Pro / Drama 3 only."""
-        if not self.supports_inline_speech_tags():
-            return False
-        from core.fish_voice_tags import SCOPED_MODEL_TIERS
-
-        return str(self.active_model_id() or "").lower() in SCOPED_MODEL_TIERS
+        if value == "fish":
+            return "fish"
+        if value == "kitten":
+            return "kitten"
+        return None
 
     def _model_settings(self, model: str | None) -> dict[str, Any]:
         """Return the per-model TTS settings for ``model``, if configured.

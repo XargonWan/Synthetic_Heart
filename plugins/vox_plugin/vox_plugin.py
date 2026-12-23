@@ -49,6 +49,7 @@ from core.facial_expression_parser import (
     parse_facial_expressions,
 )
 from core.logging_utils import log_debug, log_error, log_info, log_warning
+from core.voice_tags import CanonicalSpeech
 from core.vox_registry import VOX_REGISTRY
 
 # ---------------------------------------------------------------------------
@@ -627,10 +628,17 @@ class VoxPlugin(AIPluginBase):
         clean_raw, em_events = parse_facial_expressions(text)
 
         # --- Clean text for the engine ---
-        # Keep both forms: vendor inline tags are preserved only for engines
-        # that understand them (Fish), while language detection and the
-        # expression timeline always see the tag-free spoken words.
-        clean_plain = _clean_tts_text(clean_raw)
+        # Preserve canonical delivery markup while emoji and symbols are
+        # removed. Every candidate adapter gets this same parsed message; the
+        # tag-free rendering drives detection and the expression timeline.
+        canonical = CanonicalSpeech.parse(
+            _clean_tts_text(
+                clean_raw,
+                preserve_bracket_tags=True,
+                preserve_scoped_tags=True,
+            )
+        )
+        clean_plain = canonical.plain_text()
         if not clean_plain:
             return {"status": "skipped", "reason": "empty_text"}
 
@@ -711,24 +719,40 @@ class VoxPlugin(AIPluginBase):
                 log_error(f"[vox_plugin] Cannot load engine '{engine_name_}': {exc}")
                 return None
 
-            # Emotional text preprocessing for capable engines.  Inline vendor
-            # cues (Fish Audio ``[happy]``, ``<whisper>``) are preserved only
-            # for engines that advertise support; every other engine gets the
-            # tag-free text.
+            # Emotional text preprocessing for a candidate. Canonical delivery
+            # cues are translated to that engine's native markup first; plain
+            # or unsupported models receive tag-free text. This runs per
+            # candidate so a fallback gets its own dialect from the same
+            # canonical message.
             try:
-                inline = bool(
-                    getattr(candidate, "supports_inline_speech_tags", lambda: False)()
+                translator = getattr(candidate, "translate_voice_tags", None)
+                if callable(translator):
+                    tts_text = translator(
+                        canonical,
+                        engine_name=engine_name_,
+                        model=engine_kwargs.get("model"),
+                        voice=engine_kwargs.get("voice"),
+                        language=engine_kwargs.get("language"),
+                        emotion=emotion,
+                    ).text
+                else:
+                    from core.voice_tags import translate_for_engine
+
+                    tts_text = translate_for_engine(
+                        candidate,
+                        canonical,
+                        engine_name=engine_name_,
+                        model=engine_kwargs.get("model"),
+                        voice=engine_kwargs.get("voice"),
+                        language=engine_kwargs.get("language"),
+                        emotion=emotion,
+                    ).text
+            except Exception as exc:
+                log_warning(
+                    f"[vox_plugin] voice-tag translation failed for "
+                    f"'{engine_name_}': {exc}; using plain text"
                 )
-                scoped = bool(
-                    getattr(candidate, "supports_scoped_speech_tags", lambda: False)()
-                )
-            except Exception:
-                inline = scoped = False
-            tts_text = _clean_tts_text(
-                clean_raw,
-                preserve_bracket_tags=inline,
-                preserve_scoped_tags=inline and scoped,
-            )
+                tts_text = canonical.plain_text()
             if (
                 em_events
                 and getattr(candidate, "supports_emotion_tags", lambda: False)()

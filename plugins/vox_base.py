@@ -138,20 +138,44 @@ class VoxEngineBase(ABC):
         """Called when the engine is unloaded or the application shuts down."""
 
     # ------------------------------------------------------------------
-    # Optional — inline vendor TTS markup
+    # Optional: native inline speech-tag dialect
     # ------------------------------------------------------------------
 
-    def supports_inline_speech_tags(self) -> bool:
-        """Whether ``text`` may carry inline vendor delivery tags (e.g. Fish)."""
-        return False
+    def voice_tag_dialect(self) -> str | None:
+        """Return this engine's native inline speech-tag dialect id.
 
-    def supports_scoped_speech_tags(self) -> bool:
-        """Whether inline paired tags such as ``<whisper>`` are supported."""
-        return False
+        ``None`` means plain text: canonical Fish Audio delivery tags are
+        stripped before the text reaches the engine. Known ids include
+        ``"fish"`` and ``"kitten"``; the Core selects the adapter.
+        """
+        return None
 
     def active_model_id(self) -> str | None:
         """Return the TTS model id this engine would use, when known."""
         return None
+
+    def translate_voice_tags(
+        self,
+        speech: Any,
+        *,
+        engine_name: str = "",
+        model: str | None = None,
+        voice: str | None = None,
+        language: str | None = None,
+        emotion: str | None = None,
+    ) -> Any:
+        """Translate canonical speech markup for this engine and model."""
+        from core.voice_tags import translate_for_engine
+
+        return translate_for_engine(
+            self,
+            speech,
+            engine_name=engine_name,
+            model=model,
+            voice=voice,
+            language=language,
+            emotion=emotion,
+        )
 
     # ------------------------------------------------------------------
     # Optional — emotional text preprocessing

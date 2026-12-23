@@ -137,6 +137,37 @@ These wrap only the words inside them and are supported on `s3-pro`,
 | `<stress>...</stress>` | Stress the wrapped words |
 | `<forceful>...</forceful>` | Forceful delivery |
 
+## Canonical prompt and engine adapters
+
+`core/voice_tags/` holds the canonical Fish Audio delivery vocabulary and turns
+it into each engine's native markup. The model is taught the finite canonical
+vocabulary in the `[Voice delivery tags]` prompt block: 49 emotions, six tone
+cues, eleven human sounds, five atmosphere/pause cues, seven scoped paired tags
+on eligible models, and finite intensity modifiers (`very`, `extremely`,
+`really`, `deeply`, `slightly`, `a little`, `a bit`, `mildly`, `somewhat`,
+`quite`).
+
+- **Fish Audio** (`voice_tag_dialect()` returns `"fish"`) receives canonical
+  bracket cues unchanged. Scoped tags such as `<whisper>...</whisper>` survive
+  only on `s3-pro`, `s3-pro-free` and `drama-3`; on other Fish models their words
+  stay and the markers are removed.
+- **Kitten TTS 2** (`"kitten"`, full `kitten-tts-2-latest` only) receives one
+  leading `[emotion]` per sentence from Kitten's ten emotion values, inline
+  native sound cues such as `<laugh>` and `<sigh>`, and `(((emphasis)))` for
+  short emphasis spans. Mini, Nano, Pico and KittenTTS 0.8 receive plain text.
+- **Everything else** receives plain text: delivery cues and scoped tags are
+  stripped so brackets are not read aloud. An engine can opt into a new dialect
+  by returning its dialect id from `voice_tag_dialect()`; unknown dialects fall
+  back to plain text.
+- Translation runs per synthesis candidate after the model actually selected is
+  known, so fallback and language-override candidates each receive their own
+  native markup. A failed adapter falls back to plain speech without blocking
+  synthesis.
+
+The free-form Fish directions shown below remain valid Fish reference syntax
+and pass through on Fish engines. Adapters drop unlisted bracket directions on
+other engines rather than inventing a mapping.
+
 ## Usage rules
 
 - Put sentence-level emotion cues at the beginning of the sentence. A cue placed
