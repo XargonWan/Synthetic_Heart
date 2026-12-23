@@ -5904,11 +5904,184 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         voiceManagerAddBtn.dataset.bound = '1';
                     }
 
+                    // ── Fish Audio generation settings row (under Vox) ──────────
+                    // Visible when the active Vox engine is a Fish endpoint. It edits
+                    // that endpoint's extra_config.tts_extra_payload in place through
+                    // the regular external-endpoint API, so no endpoint-editor trip is
+                    // needed and unrelated endpoint settings are preserved.
+                    const voxFishSettings = document.getElementById('vox-fish-settings');
+                    const voxFishToggle = document.getElementById('vox-fish-settings-toggle');
+                    const voxFishIcon = document.getElementById('vox-fish-settings-icon');
+                    const voxFishSummary = document.getElementById('vox-fish-settings-summary');
+                    const voxFishBody = document.getElementById('vox-fish-settings-body');
+                    const voxFishSaveBtn = document.getElementById('vox-fish-save-btn');
+                    const voxFishStatus = document.getElementById('vox-fish-status');
+                    const voxFishFields = {
+                        speed: document.getElementById('vox-fish-speed'),
+                        temperature: document.getElementById('vox-fish-temperature'),
+                        topP: document.getElementById('vox-fish-top-p'),
+                        repetitionPenalty: document.getElementById('vox-fish-repetition-penalty'),
+                        topK: document.getElementById('vox-fish-top-k'),
+                    };
+                    let voxFishEndpoint = null;
+                    let voxFishExpanded = false;
+
+                    const voxFishNumber = (el) => {
+                        const raw = String((el && el.value) ?? '').trim();
+                        if (raw === '') return null;
+                        const n = Number(raw);
+                        return Number.isFinite(n) ? n : null;
+                    };
+
+                    function setVoxFishStatus(message, isError) {
+                        if (!voxFishStatus) return;
+                        voxFishStatus.textContent = message || '';
+                        voxFishStatus.style.color = isError ? 'var(--danger,#c0392b)' : 'var(--muted)';
+                    }
+
+                    function setVoxFishOpen(open) {
+                        voxFishExpanded = !!open;
+                        if (voxFishBody) voxFishBody.style.display = voxFishExpanded ? 'block' : 'none';
+                        if (voxFishIcon) voxFishIcon.style.transform = voxFishExpanded ? 'rotate(90deg)' : '';
+                    }
+
+                    function fillVoxFishFields(extraConfig) {
+                        const extra = (extraConfig && typeof extraConfig === 'object') ? extraConfig : {};
+                        const payload = (extra.tts_extra_payload && typeof extra.tts_extra_payload === 'object' && !Array.isArray(extra.tts_extra_payload))
+                            ? extra.tts_extra_payload : {};
+                        const prosody = (payload.prosody && typeof payload.prosody === 'object' && !Array.isArray(payload.prosody))
+                            ? payload.prosody : {};
+                        const numOr = (value, fallback) => (typeof value === 'number' && Number.isFinite(value)) ? value : fallback;
+                        if (voxFishFields.speed) voxFishFields.speed.value = String(numOr(prosody.speed, 1.0));
+                        if (voxFishFields.temperature) voxFishFields.temperature.value = String(numOr(payload.temperature, 0.7));
+                        if (voxFishFields.topP) voxFishFields.topP.value = String(numOr(payload.top_p, 0.7));
+                        if (voxFishFields.repetitionPenalty) voxFishFields.repetitionPenalty.value = String(numOr(payload.repetition_penalty, 1.2));
+                        if (voxFishFields.topK) {
+                            voxFishFields.topK.value = (typeof payload.top_k === 'number' && Number.isFinite(payload.top_k))
+                                ? String(payload.top_k) : '';
+                        }
+                        if (voxFishSummary) {
+                            const parts = [
+                                'speed ' + (voxFishNumber(voxFishFields.speed) ?? ''),
+                                'temp ' + (voxFishNumber(voxFishFields.temperature) ?? ''),
+                                'top_p ' + (voxFishNumber(voxFishFields.topP) ?? ''),
+                                'rep ' + (voxFishNumber(voxFishFields.repetitionPenalty) ?? ''),
+                            ];
+                            const topK = voxFishNumber(voxFishFields.topK);
+                            if (topK !== null) parts.push('top_k ' + topK);
+                            voxFishSummary.textContent = parts.join(' · ');
+                        }
+                    }
+
+                    async function loadVoxFishSettings() {
+                        if (!voxFishSettings) return;
+                        const engine = voxEngineSel ? voxEngineSel.value : '';
+                        if (!engine || engine === 'disabled') {
+                            voxFishEndpoint = null;
+                            voxFishSettings.style.display = 'none';
+                            return;
+                        }
+                        try {
+                            const r = await fetch('/api/external-endpoints');
+                            if (!r.ok) throw new Error('HTTP ' + r.status);
+                            const data = await r.json();
+                            const endpoints = Array.isArray(data.endpoints) ? data.endpoints : [];
+                            const ep = endpoints.find((e) => {
+                                const extra = (e && e.extra_config && typeof e.extra_config === 'object') ? e.extra_config : {};
+                                const isFish = e.protocol === 'fish' || extra.provider_id === 'fish_audio';
+                                return isFish && (e.engine_name === engine || e.name === engine);
+                            });
+                            if (!ep) {
+                                voxFishEndpoint = null;
+                                voxFishSettings.style.display = 'none';
+                                return;
+                            }
+                            voxFishEndpoint = ep;
+                            voxFishSettings.style.display = '';
+                            fillVoxFishFields(ep.extra_config || {});
+                            setVoxFishOpen(voxFishExpanded);
+                            setVoxFishStatus('', false);
+                        } catch (e) {
+                            console.debug('[synth_webui] Fish settings row load failed', e);
+                            voxFishEndpoint = null;
+                            voxFishSettings.style.display = 'none';
+                        }
+                    }
+
+                    if (voxFishToggle && !voxFishToggle.dataset.bound) {
+                        const toggle = () => setVoxFishOpen(!voxFishExpanded);
+                        voxFishToggle.addEventListener('click', toggle);
+                        voxFishToggle.addEventListener('keydown', (ev) => {
+                            if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(); }
+                        });
+                        voxFishToggle.dataset.bound = '1';
+                    }
+
+                    if (voxFishSaveBtn && !voxFishSaveBtn.dataset.bound) {
+                        voxFishSaveBtn.addEventListener('click', async () => {
+                            if (!voxFishEndpoint) return;
+                            const speed = voxFishNumber(voxFishFields.speed);
+                            const temperature = voxFishNumber(voxFishFields.temperature);
+                            const topP = voxFishNumber(voxFishFields.topP);
+                            const repetitionPenalty = voxFishNumber(voxFishFields.repetitionPenalty);
+                            const topK = voxFishNumber(voxFishFields.topK);
+                            if (speed === null || speed < 0.5 || speed > 2) { setVoxFishStatus('Speed must be between 0.5 and 2.0', true); return; }
+                            if (temperature === null || temperature < 0 || temperature > 1) { setVoxFishStatus('Temperature must be between 0 and 1', true); return; }
+                            if (topP === null || topP < 0 || topP > 1) { setVoxFishStatus('Top P must be between 0 and 1', true); return; }
+                            if (repetitionPenalty === null || repetitionPenalty < 0.5 || repetitionPenalty > 2) { setVoxFishStatus('Repetition penalty must be between 0.5 and 2.0', true); return; }
+                            if (voxFishFields.topK && String(voxFishFields.topK.value).trim() !== '' && (topK === null || topK < 1)) { setVoxFishStatus('Top K must be at least 1 (or blank)', true); return; }
+                            voxFishSaveBtn.disabled = true;
+                            setVoxFishStatus('Saving…', false);
+                            try {
+                                const id = voxFishEndpoint.id;
+                                const curR = await fetch(`/api/external-endpoints/${encodeURIComponent(id)}`);
+                                if (!curR.ok) throw new Error('HTTP ' + curR.status);
+                                const curData = await curR.json();
+                                const current = curData.endpoint || voxFishEndpoint;
+                                const extra = (current.extra_config && typeof current.extra_config === 'object')
+                                    ? JSON.parse(JSON.stringify(current.extra_config)) : {};
+                                const payload = (extra.tts_extra_payload && typeof extra.tts_extra_payload === 'object' && !Array.isArray(extra.tts_extra_payload))
+                                    ? extra.tts_extra_payload : {};
+                                const prosody = (payload.prosody && typeof payload.prosody === 'object' && !Array.isArray(payload.prosody))
+                                    ? payload.prosody : {};
+                                prosody.speed = speed;
+                                payload.prosody = prosody;
+                                payload.temperature = temperature;
+                                payload.top_p = topP;
+                                payload.repetition_penalty = repetitionPenalty;
+                                if (topK === null) delete payload.top_k; else payload.top_k = topK;
+                                extra.tts_extra_payload = payload;
+                                const r = await fetch(`/api/external-endpoints/${encodeURIComponent(id)}`, {
+                                    method: 'PUT',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ extra_config: extra }),
+                                });
+                                if (!r.ok) {
+                                    let msg = 'HTTP ' + r.status;
+                                    try { const err = await r.json(); msg = err.detail || err.error || msg; } catch (e) { /* ignore */ }
+                                    throw new Error(msg);
+                                }
+                                const saved = await r.json().catch(() => ({}));
+                                voxFishEndpoint = saved.endpoint || current;
+                                fillVoxFishFields((voxFishEndpoint.extra_config) || extra);
+                                setVoxFishStatus('Saved ✓', false);
+                                window.showToast && window.showToast('Fish generation settings saved');
+                                window.SynthWebUI?.loadEnginesSummary?.();
+                            } catch (e) {
+                                setVoxFishStatus('Save failed: ' + (e && e.message ? e.message : e), true);
+                            } finally {
+                                voxFishSaveBtn.disabled = false;
+                            }
+                        });
+                        voxFishSaveBtn.dataset.bound = '1';
+                    }
+
                     // Keep the Manage Voices button visibility in sync with the
                     // picker: both react to the active engine's voice list.
                     async function updateVoxVoiceControls() {
                         await updateVoxVoiceVisibility();
                         await updateVoxManageVoicesVisibility();
+                        await loadVoxFishSettings();
                     }
 
                     updateVoxVoiceControls();

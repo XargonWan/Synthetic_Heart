@@ -46,57 +46,6 @@
       "default": "",
       "placeholder": "e.g. 6f45f4694be746f39466e5eb42bea6d4",
       "hint": "ID of the cloned/library voice this persona speaks with. Sent as 'reference_id' in the {text, reference_id, format} payload."
-    },
-    {
-      "key": "tts_extra_payload.prosody.speed",
-      "label": "Speed",
-      "type": "number",
-      "min": 0.5,
-      "max": 2.0,
-      "step": 0.05,
-      "default": 1.0,
-      "hint": "Speech speed (0.5-2.0). Sent as prosody.speed in the Fish payload."
-    },
-    {
-      "key": "tts_extra_payload.temperature",
-      "label": "Temperature",
-      "type": "number",
-      "min": 0,
-      "max": 1.0,
-      "step": 0.05,
-      "default": 0.7,
-      "hint": "Sampling temperature (0-1). Fish s3-pro / s3-pro-free manages sampling itself and ignores this; older models use it."
-    },
-    {
-      "key": "tts_extra_payload.top_p",
-      "label": "Top P",
-      "type": "number",
-      "min": 0,
-      "max": 1.0,
-      "step": 0.05,
-      "default": 0.7,
-      "hint": "Nucleus sampling top_p (0-1). Also ignored by s3-pro / s3-pro-free; older models use it."
-    },
-    {
-      "key": "tts_extra_payload.repetition_penalty",
-      "label": "Repetition penalty",
-      "type": "number",
-      "min": 0.5,
-      "max": 2.0,
-      "step": 0.05,
-      "default": 1.2,
-      "hint": "Penalty above 1.0 reduces repeated sounds. Ignored by s3-pro / s3-pro-free."
-    },
-    {
-      "key": "tts_extra_payload.top_k",
-      "label": "Top K (optional)",
-      "type": "number",
-      "min": 1,
-      "max": 200,
-      "step": 1,
-      "default": "",
-      "placeholder": "e.g. 30",
-      "hint": "Not in Fish's hosted API (sending it has no effect there). Leave blank unless pointing this endpoint at a self-hosted Fish Speech-compatible server."
     }
   ],
   "sort_order": 900

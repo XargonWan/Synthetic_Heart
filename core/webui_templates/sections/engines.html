@@ -163,6 +163,44 @@
                     <button id="vox-manage-voices-btn" class="pill secondary" title="Add voices by URL and manage the voice list" style="display:none;">🎙 Manage Voices</button>
                 </div>
 
+                <!-- Fish Audio generation settings: a discoverable row right under Vox -->
+                <div id="vox-fish-settings" style="display:none; margin:0 0 14px 0; border:1px solid var(--border,#444); border-radius:10px; background:var(--bg-card,#1a1a2e);">
+                    <div id="vox-fish-settings-toggle" role="button" tabindex="0" style="display:flex; align-items:center; gap:8px; padding:10px 14px; cursor:pointer; user-select:none; flex-wrap:wrap;">
+                        <span id="vox-fish-settings-icon" style="font-size:0.65rem; transition:transform 0.2s;">▶</span>
+                        <span style="font-weight:600; font-size:0.9rem;">Fish Audio generation settings</span>
+                        <span id="vox-fish-settings-summary" class="meta" style="font-size:0.8rem; color:var(--muted);"></span>
+                    </div>
+                    <div id="vox-fish-settings-body" style="display:none; padding:0 14px 14px;">
+                        <div style="display:flex; gap:12px; flex-wrap:wrap;">
+                            <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8rem; font-weight:600; min-width:140px;">Speed
+                                <input id="vox-fish-speed" type="number" min="0.5" max="2" step="0.05" style="padding:7px 9px; background:var(--background); color:var(--text); border:1px solid var(--border,#444); border-radius:6px;">
+                                <span style="font-weight:400; color:var(--muted); font-size:0.72rem;">prosody.speed, 0.5-2.0</span>
+                            </label>
+                            <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8rem; font-weight:600; min-width:140px;">Temperature
+                                <input id="vox-fish-temperature" type="number" min="0" max="1" step="0.05" style="padding:7px 9px; background:var(--background); color:var(--text); border:1px solid var(--border,#444); border-radius:6px;">
+                                <span style="font-weight:400; color:var(--muted); font-size:0.72rem;">0-1; s3-pro ignores it</span>
+                            </label>
+                            <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8rem; font-weight:600; min-width:140px;">Top P
+                                <input id="vox-fish-top-p" type="number" min="0" max="1" step="0.05" style="padding:7px 9px; background:var(--background); color:var(--text); border:1px solid var(--border,#444); border-radius:6px;">
+                                <span style="font-weight:400; color:var(--muted); font-size:0.72rem;">0-1; s3-pro ignores it</span>
+                            </label>
+                            <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8rem; font-weight:600; min-width:160px;">Repetition penalty
+                                <input id="vox-fish-repetition-penalty" type="number" min="0.5" max="2" step="0.05" style="padding:7px 9px; background:var(--background); color:var(--text); border:1px solid var(--border,#444); border-radius:6px;">
+                                <span style="font-weight:400; color:var(--muted); font-size:0.72rem;">above 1.0 reduces repeats</span>
+                            </label>
+                            <label style="display:flex; flex-direction:column; gap:4px; font-size:0.8rem; font-weight:600; min-width:140px;">Top K (optional)
+                                <input id="vox-fish-top-k" type="number" min="1" max="200" step="1" placeholder="e.g. 30" style="padding:7px 9px; background:var(--background); color:var(--text); border:1px solid var(--border,#444); border-radius:6px;">
+                                <span style="font-weight:400; color:var(--muted); font-size:0.72rem;">self-hosted Fish only</span>
+                            </label>
+                        </div>
+                        <div style="display:flex; gap:10px; align-items:center; margin-top:12px; flex-wrap:wrap;">
+                            <button id="vox-fish-save-btn" type="button" class="pill">Save settings</button>
+                            <span id="vox-fish-status" class="meta" style="font-size:0.82rem;"></span>
+                        </div>
+                        <div style="margin-top:8px; font-size:0.75rem; color:var(--muted);">Saved into this Fish endpoint's <code>tts_extra_payload</code>; speed applies on all models, sampling values apply on older models (s2.1-pro / s2-pro), not on s3-pro / s3-pro-free.</div>
+                    </div>
+                </div>
+
                 <!-- Ordered fallback engines: tried in turn when the active engine is unavailable -->
                 <div style="margin-top:20px; padding-top:16px; border-top:1px dashed var(--border,#444);">
                     <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;">

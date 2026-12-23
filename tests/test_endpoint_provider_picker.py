@@ -98,26 +98,6 @@ def _card_template() -> str:
     return ENGINES_HTML[start : ENGINES_HTML.index("</template>", start)]
 
 
-def test_fish_preset_exposes_the_extra_payload_controls() -> None:
-    fish = next(p for p in load_presets() if p["provider_id"] == "fish_audio")
-    fields = {f["key"]: f for f in fish["extra_fields"]}
-    for key, default in (
-        ("tts_extra_payload.prosody.speed", 1.0),
-        ("tts_extra_payload.temperature", 0.7),
-        ("tts_extra_payload.top_p", 0.7),
-        ("tts_extra_payload.repetition_penalty", 1.2),
-    ):
-        assert fields[key]["type"] == "number"
-        assert fields[key]["default"] == default
-    assert fields["tts_extra_payload.top_k"]["type"] == "number"
-    assert fields["tts_extra_payload.top_k"]["default"] == ""
-    # Dotted keys are read/written into nested extra_config objects, and the
-    # edit merge must preserve sibling tts_extra_payload keys.
-    assert "const currentValue = getPath(values, spec.key);" in ENGINES_JS
-    assert "setPath(out, spec.key" in ENGINES_JS
-    assert "payload.extra_config = deepMerge(" in ENGINES_JS
-
-
 def test_an_endpoint_card_folds_everything_but_its_header_behind_an_arrow() -> None:
     card = _card_template()
     details = card[
@@ -309,3 +289,38 @@ def test_each_route_is_a_block_with_its_icon_and_scope_overrides_have_their_own(
     )
     assert "border-top:1px solid var(--border,#444)" not in ENGINES_HTML
     assert "route(el.dataset.routeIcon" in ENGINES_JS
+
+
+def test_fish_generation_settings_live_under_vox_not_in_the_endpoint_editor() -> None:
+    for element_id in (
+        "vox-fish-settings",
+        "vox-fish-settings-toggle",
+        "vox-fish-settings-summary",
+        "vox-fish-settings-body",
+        "vox-fish-speed",
+        "vox-fish-temperature",
+        "vox-fish-top-p",
+        "vox-fish-repetition-penalty",
+        "vox-fish-top-k",
+        "vox-fish-save-btn",
+        "vox-fish-status",
+    ):
+        assert f'id="{element_id}"' in ENGINES_HTML
+    assert (
+        ENGINES_HTML.index('id="vox-controls"')
+        < ENGINES_HTML.index('id="vox-fish-settings"')
+        < ENGINES_HTML.index('id="vox-fallback-list"')
+    )
+    for marker in (
+        "async function loadVoxFishSettings()",
+        "getElementById('vox-fish-settings')",
+        "JSON.stringify({ extra_config: extra })",
+        "tts_extra_payload",
+        "extra.tts_extra_payload = payload",
+    ):
+        assert marker in MAIN_JS
+    fish = next(p for p in load_presets() if p["provider_id"] == "fish_audio")
+    assert not any(
+        str(field["key"]).startswith("tts_extra_payload")
+        for field in fish["extra_fields"]
+    )
