@@ -31,12 +31,14 @@ import asyncio
 import json
 import os
 import tempfile
+import time as _time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
 from synth_sdk.rpc import ErrorCode, RpcError
 
+from core.cortex_api_logger import log_cortex_request, log_cortex_response
 from core.extensions.gateway import Gateway, Session
 from core.extensions.manifest import ProtocolProvision
 from core.extensions.media import MediaBridge, MediaError
@@ -256,10 +258,91 @@ def adapter_class() -> type:
         ) -> bytes | None:
             if not self._mine("tts"):
                 return await self._base().generate_tts(text, voice=voice, **kwargs)
-            result = await self._ask(
-                "tts", {"text": text, "voice": voice, "kwargs": _plain(kwargs)}
+
+            # Protocol extensions replaced the Core's provider adapters, whose
+            # TTS calls were recorded in cortex_api.log and Langfuse. Keep that
+            # observability at the proxy boundary so every extension TTS call
+            # still appears as a provider trace, with the model and sampling
+            # settings the Core actually passed to the extension.
+            endpoint_extra = getattr(self._endpoint, "extra_config", None)
+            extra = endpoint_extra if isinstance(endpoint_extra, dict) else {}
+            provider = str(extra.get("provider_id") or "").strip()
+            if not provider:
+                provider = (
+                    "fish_audio" if self._spec.name == "fish" else self._spec.name
+                )
+            label = str(
+                getattr(self, "_engine_label", "")
+                or getattr(self._endpoint, "name", "")
+                or "default"
             )
-            return await self._files.receive(result)
+            engine_tag = f"{provider}:{label}"
+            model = str(
+                kwargs.get("model")
+                or extra.get("tts_model")
+                or getattr(self._endpoint, "default_model", "")
+                or ""
+            )
+            reference_id = str(
+                voice
+                or extra.get("tts_reference_id")
+                or extra.get("reference_id")
+                or ""
+            ).strip()
+            fmt = str(
+                kwargs.get("format")
+                or extra.get("tts_output_format")
+                or extra.get("output_format")
+                or "wav"
+            )
+            trace_payload: dict[str, Any] = {
+                "task": "generate_tts",
+                "text_length": len(text),
+                "reference_id": reference_id or None,
+                "format": fmt,
+            }
+            extra_payload = extra.get("tts_extra_payload")
+            if isinstance(extra_payload, dict) and extra_payload:
+                trace_payload["extra_payload"] = extra_payload
+            log_cortex_request(
+                engine_tag,
+                model=model,
+                url=str(getattr(self._endpoint, "base_url", "") or ""),
+                payload=trace_payload,
+            )
+            started = _time.monotonic()
+
+            try:
+                result = await self._ask(
+                    "tts", {"text": text, "voice": voice, "kwargs": _plain(kwargs)}
+                )
+                audio = await self._files.receive(result)
+            except Exception as exc:
+                log_cortex_response(
+                    engine_tag,
+                    model=model,
+                    error=f"{type(exc).__name__}: {exc}",
+                    elapsed_ms=(_time.monotonic() - started) * 1000,
+                )
+                raise
+
+            elapsed_ms = (_time.monotonic() - started) * 1000
+            if audio is None:
+                log_cortex_response(
+                    engine_tag,
+                    model=model,
+                    error="extension returned no audio",
+                    elapsed_ms=elapsed_ms,
+                )
+            else:
+                log_cortex_response(
+                    engine_tag,
+                    model=model,
+                    status=200,
+                    body=f"<audio: {len(audio)} bytes>",
+                    elapsed_ms=elapsed_ms,
+                )
+            return audio
 
         async def transcribe_audio(
             self, audio_bytes: bytes, mime_type: str | None = None, **kwargs: Any
