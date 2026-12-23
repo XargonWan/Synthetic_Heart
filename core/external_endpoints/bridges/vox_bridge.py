@@ -189,6 +189,30 @@ class ExternalVoxEngine(VoxEngineBase):
         selected = str(selected).strip()
         return selected or None
 
+    def active_model_id(self) -> str | None:
+        """Return the TTS model this endpoint resolves to right now."""
+        extra = self._endpoint.extra_config or {}
+        selected = (
+            self._runtime_selected_model()
+            or extra.get("tts_model")
+            or self._endpoint.default_model
+        )
+        return str(selected).strip() or None if selected else None
+
+    def supports_inline_speech_tags(self) -> bool:
+        """True for Fish endpoints, which accept inline voice-delivery cues."""
+        protocol = getattr(self._endpoint, "protocol", "")
+        value = str(getattr(protocol, "value", protocol) or "").lower()
+        return value == "fish"
+
+    def supports_scoped_speech_tags(self) -> bool:
+        """Paired tags such as ``<whisper>`` are S3 Pro / Drama 3 only."""
+        if not self.supports_inline_speech_tags():
+            return False
+        from core.fish_voice_tags import SCOPED_MODEL_TIERS
+
+        return str(self.active_model_id() or "").lower() in SCOPED_MODEL_TIERS
+
     def _model_settings(self, model: str | None) -> dict[str, Any]:
         """Return the per-model TTS settings for ``model``, if configured.
 

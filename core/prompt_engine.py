@@ -1260,6 +1260,10 @@ _PLUGIN_CONTEXT_BLOCKS: tuple[tuple[str, str, str | None], ...] = (
     # protocol that drives the avatar's face through the Karada state server.
     ("todays_dream", "[Today's dream]", None),
     ("facial_expression_guidance", "[Facial expressions]", None),
+    # Fish Audio inline delivery cues, injected only while a tag-capable TTS
+    # engine is active (core.fish_voice_tags); it teaches the model the
+    # ``[emotion]`` / ``<scoped>`` markers the voice path preserves.
+    ("fish_voice_tags", "[Voice delivery tags]", None),
     # ``upcoming_events`` (plugins/event_plugin) is the third block in that state:
     # the plugin writes "upcoming events (next N days) (informational only, do not
     # act unless relevant)", which is addressed to the model, and nothing rendered

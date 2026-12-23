@@ -243,6 +243,42 @@ config_registry.get_value(
 _EMOJI_RE = re.compile(r"[^\w\s,.!?;:\'\-\"\u2018\u2019]+")
 _MULTI_SPACE_RE = re.compile(r"\s+")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?\u3002\uff01\uff1f])\s+")
+_INLINE_BRACKET_TAG_RE = re.compile(r"\[[^\[\]\r\n]{1,80}\]")
+_INLINE_SCOPED_TAG_RE = re.compile(
+    r"</?(?:whisper|emphasis|soft|fast|slow|stress|forceful)>",
+    re.IGNORECASE,
+)
+
+
+def _clean_tts_text(
+    text: str,
+    *,
+    preserve_bracket_tags: bool = False,
+    preserve_scoped_tags: bool = False,
+) -> str:
+    """Clean TTS text while optionally keeping Fish Audio inline cues.
+
+    Ordinary engines get symbols stripped (including brackets), matching the
+    historical cleanup. Tag-capable engines keep bracket cues and, when the
+    model supports them, paired scoped tags such as ``<whisper>word</whisper>``.
+    """
+    if not preserve_bracket_tags and not preserve_scoped_tags:
+        return _MULTI_SPACE_RE.sub(" ", _EMOJI_RE.sub("", text)).strip()
+
+    patterns: list[str] = []
+    if preserve_bracket_tags:
+        patterns.append(_INLINE_BRACKET_TAG_RE.pattern)
+    if preserve_scoped_tags:
+        patterns.append(_INLINE_SCOPED_TAG_RE.pattern)
+    tag_re = re.compile("|".join(patterns), re.IGNORECASE)
+    parts: list[str] = []
+    last = 0
+    for match in tag_re.finditer(text):
+        parts.append(_EMOJI_RE.sub("", text[last : match.start()]))
+        parts.append(match.group(0))
+        last = match.end()
+    parts.append(_EMOJI_RE.sub("", text[last:]))
+    return _MULTI_SPACE_RE.sub(" ", "".join(parts)).strip()
 
 
 def _split_sentences(text: str, min_chars: int = 12) -> list[str]:
@@ -588,19 +624,21 @@ class VoxPlugin(AIPluginBase):
         # This MUST run before the emoji/symbol cleanup below: _EMOJI_RE strips
         # square brackets, which would break the ``[em_*]`` tag pattern and
         # leave the bare ``em_smile:0.6`` text to be spoken aloud.
-        clean, em_events = parse_facial_expressions(text)
+        clean_raw, em_events = parse_facial_expressions(text)
 
         # --- Clean text for the engine ---
-        clean = _EMOJI_RE.sub("", clean)
-        clean = _MULTI_SPACE_RE.sub(" ", clean).strip()
-        if not clean:
+        # Keep both forms: vendor inline tags are preserved only for engines
+        # that understand them (Fish), while language detection and the
+        # expression timeline always see the tag-free spoken words.
+        clean_plain = _clean_tts_text(clean_raw)
+        if not clean_plain:
             return {"status": "skipped", "reason": "empty_text"}
 
         # Attempt language detection on the cleaned text so that downstream
         # engines (e.g. cloud APIs) can pick an appropriate voice or model.
         # Uses lingua-language-detector for much better accuracy on short texts
         # and on closely-related language pairs (e.g. Italian / Spanish).
-        detected_lang: str | None = _detect_language(clean)
+        detected_lang: str | None = _detect_language(clean_plain)
         if detected_lang:
             log_info(
                 f"[vox_plugin] detected text language: '{detected_lang}'"
@@ -673,8 +711,24 @@ class VoxPlugin(AIPluginBase):
                 log_error(f"[vox_plugin] Cannot load engine '{engine_name_}': {exc}")
                 return None
 
-            # Emotional text preprocessing for capable engines.
-            tts_text = clean
+            # Emotional text preprocessing for capable engines.  Inline vendor
+            # cues (Fish Audio ``[happy]``, ``<whisper>``) are preserved only
+            # for engines that advertise support; every other engine gets the
+            # tag-free text.
+            try:
+                inline = bool(
+                    getattr(candidate, "supports_inline_speech_tags", lambda: False)()
+                )
+                scoped = bool(
+                    getattr(candidate, "supports_scoped_speech_tags", lambda: False)()
+                )
+            except Exception:
+                inline = scoped = False
+            tts_text = _clean_tts_text(
+                clean_raw,
+                preserve_bracket_tags=inline,
+                preserve_scoped_tags=inline and scoped,
+            )
             if (
                 em_events
                 and getattr(candidate, "supports_emotion_tags", lambda: False)()
@@ -684,7 +738,7 @@ class VoxPlugin(AIPluginBase):
                         (ev.position, ev.name, ev.intensity) for ev in em_events
                     ]
                     tts_text = candidate.preprocess_emotional_text(
-                        clean, emotion_tuples
+                        tts_text, emotion_tuples
                     )
                 except Exception as exc:
                     log_warning(f"[vox_plugin] preprocess_emotional_text failed: {exc}")
@@ -817,7 +871,7 @@ class VoxPlugin(AIPluginBase):
         # action, the action_parser already scheduled the timeline.
         if em_events and allow_fallback:
             self._schedule_expression_timeline(
-                em_events, clean, interface_path, audio_duration_s
+                em_events, clean_plain, interface_path, audio_duration_s
             )
 
         result: dict[str, Any] = {

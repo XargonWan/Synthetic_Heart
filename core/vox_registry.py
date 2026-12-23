@@ -70,6 +70,10 @@ class VoxRegistry:
     def get_engine_meta(self, name: str) -> Dict[str, Any]:
         return self._engine_meta.get(name, {})
 
+    def get_instance(self, name: str) -> Any | None:
+        """Return the loaded engine instance for *name*, or ``None``."""
+        return self._instances.get(name)
+
     def find_engine_by_capabilities(self, required: VoxCapabilities) -> Optional[str]:
         """Return the first registered engine satisfying all *required* caps."""
         for name, meta in self._engine_meta.items():

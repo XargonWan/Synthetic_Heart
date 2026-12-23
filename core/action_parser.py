@@ -3153,6 +3153,14 @@ def _add_core_injections(injections: dict[str, Any]) -> dict[str, Any]:
         )
     except Exception as exc:  # pragma: no cover - guidance is optional
         log_debug(f"[action_parser] facial expression guidance skipped: {exc}")
+    try:
+        from core.fish_voice_tags import fish_voice_tags_block
+
+        voice_tags = fish_voice_tags_block()
+        if voice_tags:
+            injections["fish_voice_tags"] = voice_tags
+    except Exception as exc:  # pragma: no cover - voice tags are optional
+        log_debug(f"[action_parser] fish voice tags injection skipped: {exc}")
     return injections
 
 

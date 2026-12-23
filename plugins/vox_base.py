@@ -138,6 +138,22 @@ class VoxEngineBase(ABC):
         """Called when the engine is unloaded or the application shuts down."""
 
     # ------------------------------------------------------------------
+    # Optional — inline vendor TTS markup
+    # ------------------------------------------------------------------
+
+    def supports_inline_speech_tags(self) -> bool:
+        """Whether ``text`` may carry inline vendor delivery tags (e.g. Fish)."""
+        return False
+
+    def supports_scoped_speech_tags(self) -> bool:
+        """Whether inline paired tags such as ``<whisper>`` are supported."""
+        return False
+
+    def active_model_id(self) -> str | None:
+        """Return the TTS model id this engine would use, when known."""
+        return None
+
+    # ------------------------------------------------------------------
     # Optional — emotional text preprocessing
     # ------------------------------------------------------------------
 
