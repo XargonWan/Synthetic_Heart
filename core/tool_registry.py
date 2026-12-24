@@ -22,6 +22,7 @@ up without a restart.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -62,12 +63,26 @@ class UnifiedToolManifest(ToolManifest):
         properties: dict[str, Any] = {}
         required: list[str] = []
         for param in self.parameters:
-            properties[param.name] = {
-                "type": param.type,
-                "description": param.description,
-            }
-            if param.enum:
-                properties[param.name]["enum"] = param.enum
+            # Preserve the parameter's full JSON schema (nested properties,
+            # array ``items``, bounds, enums). Rebuilding it from type and
+            # description alone dropped ``items`` from array parameters, and
+            # strict providers such as Gemini reject the whole request when an
+            # ARRAY schema has no items field.
+            raw_schema = getattr(param, "schema", None)
+            prop: dict[str, Any]
+            if isinstance(raw_schema, dict) and raw_schema:
+                prop = deepcopy(raw_schema)
+            else:
+                prop = {
+                    "type": param.type,
+                    "description": param.description,
+                }
+            prop.setdefault("type", param.type)
+            if param.description and "description" not in prop:
+                prop["description"] = param.description
+            if param.enum and "enum" not in prop:
+                prop["enum"] = list(param.enum)
+            properties[param.name] = prop
             if param.required:
                 required.append(param.name)
 
