@@ -1159,7 +1159,8 @@ def _build_current_turn_anchor(context_section: dict[str, Any]) -> str:
     message — on a long conversation that block can sit thousands of characters
     away from the text being generated. This returns the same temporal facts
     (date + weekday, exact time + part of day, season, location) compressed to a
-    single line, which the renderers place directly above the current user turn.
+    single line, which renderers append to the end of the system-role context
+    rather than the current user message.
 
     The exact clock IS included: the anchor is the authoritative temporal context
     (that is what ``TIME AUTHORITY`` names), and "what time is it / what is the

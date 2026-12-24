@@ -36,7 +36,11 @@ class Turn:
 
 @dataclass
 class RuntimeContext:
-    """Fully dynamic per-turn state injected into the current user turn."""
+    """Fully dynamic per-turn state rendered at the end of the system context.
+
+    The compact Reality Anchor and runtime bracket live in the system role so
+    models do not read their own date/emotion metadata as user-supplied content.
+    """
 
     interface_name: str | None = None
     interface_path: str | None = None
@@ -61,11 +65,13 @@ class RuntimeContext:
     addressee_note: str = ""
     # Compact Reality Anchor line, built by ``core.prompt_engine`` from the same
     # facts as the full ``[SYSTEM: REALITY ANCHOR]`` block, so the two cannot
-    # drift. Renderers place it on its own line directly above the current user
-    # turn: the full block rides in the system message, which on a long
-    # conversation sits thousands of characters away from the text being
+    # drift. Renderers append it to the system-role context (not the current
+    # user message): the full block rides in the system message, which on a
+    # long conversation sits thousands of characters away from the text being
     # generated, so the authoritative date/time/season loses its grip exactly
-    # where it is needed. Empty when the turn carries no temporal facts.
+    # where it is needed. Keeping the duplicate in the system role restores
+    # that grounding without making per-turn metadata look user-supplied.
+    # Empty when the turn carries no temporal facts.
     reality_anchor: str = ""
 
 
