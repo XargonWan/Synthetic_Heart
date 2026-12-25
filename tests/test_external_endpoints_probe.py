@@ -238,3 +238,35 @@ async def test_probe_endpoint_failure_names_a_silent_endpoint(monkeypatch):
 
     assert result.status == "failed"
     assert "no answer from the endpoint" in result.error_message
+
+
+@pytest.mark.asyncio
+async def test_connection_error_ping_is_inconclusive(monkeypatch):
+    """A ping that raises must not overwrite the cortex capability with False.
+
+    The ping result used to be written as ``cortex: False`` on any exception,
+    which deregistered the engine from the cortex registry until a manual
+    re-probe. An inconclusive ping leaves the detected capability intact and
+    tells set_probe_result to keep the stored value.
+    """
+
+    class BrokenPing(FakeAdapter):
+        async def probe_capabilities(self, models=None):
+            self.caps_models = models
+            return {"cortex": True, "vox": False, "auris": False, "live": False}
+
+        async def ping_test(self, model=None, timeout=None, models=None):
+            self.ping_model_arg = model
+            raise ConnectionError("Connection error.")
+
+    monkeypatch.setattr(
+        "core.external_endpoints.probe.get_adapter_for_endpoint",
+        lambda endpoint, api_key: BrokenPing(),
+    )
+
+    result = await probe_endpoint(_endpoint(), "key")
+
+    assert result.status == "success"
+    assert result.ping_inconclusive is True
+    assert result.capabilities["cortex"] is True
+    assert "Connection error." in result.error_message

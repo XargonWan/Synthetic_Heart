@@ -416,6 +416,7 @@ async def test_run_auto_probe_uses_300_second_default(monkeypatch):
         models_metadata=[],
         ping_echo="pong",
         error_message="",
+        ping_inconclusive=False,
     )
     captured: dict[str, object] = {}
 
@@ -440,6 +441,7 @@ async def test_run_auto_probe_uses_300_second_default(monkeypatch):
         capabilities={"cortex": True},
         models=["gemini-3-flash-preview"],
         models_metadata=[],
+        ping_inconclusive=False,
     )
 
 
@@ -716,6 +718,43 @@ async def test_set_probe_result_keeps_stored_models_when_probe_reports_none(
     assert params[2].tzinfo == timezone.utc
     assert params[4] == 7
     assert captured["committed"] is True
+
+
+@pytest.mark.asyncio
+async def test_inconclusive_ping_keeps_stored_cortex_capability(monkeypatch) -> None:
+    """A connection-error ping must not deregister a working cortex engine."""
+    captured: dict = {}
+    registry = ExternalEndpointRegistry()
+    stored = _make_endpoint()
+    stored.capabilities = {"cortex": True, "confidential_compute": True}
+
+    monkeypatch.setattr(
+        "core.external_endpoints.registry._ensure_table", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr("core.db.get_conn_ctx", lambda: _CapturingConnCtx(captured))
+    monkeypatch.setattr(registry, "get_endpoint", AsyncMock(return_value=stored))
+    monkeypatch.setattr(registry, "_sync_registries", AsyncMock(return_value=None))
+
+    await registry.set_probe_result(
+        endpoint_id=7,
+        status="success",
+        capabilities={
+            "confidential_compute": True,
+            "cortex": False,
+            "vox": False,
+            "auris": False,
+            "live": False,
+            "vision": False,
+        },
+        models=["model-a"],
+        ping_inconclusive=True,
+    )
+
+    query, params = _statement_matching(captured, "UPDATE external_endpoints")
+    assert "available_models" in query
+    written = json.loads(params[1])
+    assert written["cortex"] is True
+    assert written["confidential_compute"] is True
 
 
 @pytest.mark.asyncio
