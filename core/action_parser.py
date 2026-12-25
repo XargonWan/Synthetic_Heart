@@ -1323,6 +1323,57 @@ async def _persist_outbound_message(payload: Dict[str, Any]) -> None:
         log_debug(f"[action_parser] outbound message not persisted: {exc!r}")
 
 
+async def _persist_merged_tts_reply(
+    action: Any,
+    context: Any,
+    original_message: Any,
+) -> None:
+    """Record the reply text carried by a merged ``tts_speak`` as the persona's own line.
+
+    ``message_chain`` folds a reply's ``send_message`` text into an auto-injected
+    ``tts_speak`` (``payload["__merged_text"]``) and removes ``send_message``.
+    ``_dispatch_send_message`` then never runs, so its ``_persist_outbound_message``
+    call is skipped; VoxPlugin delivers the voice note without writing chat history.
+    Without this write, the next prompt renders the answered user turn as still
+    unanswered and the model answers the backlog again on every turn (live
+    2026-12-23, Telegram DM).
+    """
+    try:
+        if not isinstance(action, dict):
+            return
+        action_type = action.get("type") or action.get("action")
+        if action_type != "tts_speak":
+            return
+        payload = action.get("payload")
+        if not isinstance(payload, dict):
+            return
+        merged_text = payload.get("__merged_text")
+        if not isinstance(merged_text, str) or not merged_text.strip():
+            return
+        interface_path = payload.get("interface_path") or payload.get("chat_name")
+        if not interface_path and isinstance(context, dict):
+            interface_path = context.get("interface_path")
+        if not interface_path and original_message is not None:
+            interface_path = getattr(original_message, "interface_path", None)
+        if not isinstance(interface_path, str) or not interface_path.strip():
+            return
+        try:
+            from core.interface_path_utils import resolve_registered_interface_path
+
+            resolved = resolve_registered_interface_path(
+                interface_path.strip(),
+                context=context if isinstance(context, dict) else None,
+                original_message=original_message,
+            )
+        except Exception:
+            resolved = None
+        await _persist_outbound_message(
+            {"interface_path": resolved or interface_path, "text": merged_text}
+        )
+    except Exception as exc:
+        log_debug(f"[action_parser] merged tts reply not persisted: {exc!r}")
+
+
 async def _dispatch_send_message(
     action: Dict[str, Any], context: Dict[str, Any], bot, original_message
 ) -> Dict[str, Any]:
@@ -1556,6 +1607,62 @@ async def _dispatch_send_message(
             )
         except Exception as e:
             log_warning(f"[action_parser] voice media conversion failed: {e!r}")
+
+    # A text-only spoken reply has no media to turn into a voice note: route it
+    # through Vox (TTS), as the legacy message_* path does. Vox dispatches the
+    # audio plus its caption itself, so do NOT also call send_message here.
+    # allow_fallback=False keeps failure handling in this dispatcher: if no
+    # audio is produced, fall through to the ordinary text delivery below
+    # (which also avoids Vox sending a duplicate text fallback).
+    if payload.get("send_as_voice") and not payload.get("media"):
+        _voice_text = str(payload.get("text") or "").strip()
+        if _voice_text:
+            try:
+                from core.core_initializer import PLUGIN_REGISTRY
+                from plugins.vox_plugin import VoxPlugin
+
+                vox_plugin = None
+                if isinstance(PLUGIN_REGISTRY, dict):
+                    for _p in PLUGIN_REGISTRY.values():
+                        if isinstance(_p, VoxPlugin):
+                            vox_plugin = _p
+                            break
+
+                if vox_plugin is not None:
+                    log_info(
+                        f"[action_parser] 🎙️ send_as_voice=true — routing "
+                        f"send_message to Vox for interface '{iface_name}'"
+                    )
+                    vox_result = await vox_plugin.speak(
+                        text=str(payload.get("text") or ""),
+                        interface_path=interface_path,
+                        context=context,
+                        original_message=original_message,
+                        allow_fallback=False,
+                    )
+                    if (
+                        isinstance(vox_result, dict)
+                        and vox_result.get("status") == "success"
+                    ):
+                        out: Dict[str, Any] = {"ok": True, "result": vox_result}
+                        if drops:
+                            out["capability_drops"] = drops
+                        await _persist_outbound_message(payload)
+                        return out
+                    log_warning(
+                        "[action_parser] send_as_voice synthesis produced no "
+                        f"audio ({vox_result!r}); falling back to plain text send."
+                    )
+                else:
+                    log_warning(
+                        "[action_parser] send_as_voice=true but no Vox plugin "
+                        "loaded — falling back to plain text send."
+                    )
+            except Exception as e:
+                log_error(
+                    f"[action_parser] send_as_voice routing failed: {repr(e)} "
+                    "— falling back to plain text send."
+                )
 
     log_info(f"[action_parser] ✉️ Dispatching send_message to interface '{iface_name}'")
     try:
@@ -2427,8 +2534,20 @@ async def run_actions(actions: Any, context: Dict[str, Any], bot, original_messa
                         ),
                     }
                 )
+                # VoxPlugin's text-only fallback after a failed synthesis is the
+                # delivered reply for a merged voice message; store it too.
+                if (
+                    isinstance(result, dict)
+                    and result.get("reason") == "tts_failed_fallback_sent"
+                ):
+                    await _persist_merged_tts_reply(
+                        action, context, original_message
+                    )
             else:
                 processed_actions.append(action)
+                # A merged voice reply replaced its send_message action, so the
+                # send_message persistence hook never ran; store the reply here.
+                await _persist_merged_tts_reply(action, context, original_message)
                 # Collect capability drops reported by successful dispatches
                 # (e.g. a send_message whose unsupported features were
                 # skipped). Reported back to the LLM via the prompt context.
