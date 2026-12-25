@@ -2,19 +2,21 @@
 """Staged cortex fallback chain: primary -> local -> cached/safe.
 
 This module wraps the single chat-turn generation choke point with a fail-open,
-three-stage degradation ladder so that an empty or timed-out primary generation
-never leaves the persona silent when a usable alternative exists:
+three-stage degradation ladder so that an empty, failed or timed-out primary
+generation never leaves the persona silent when a usable alternative exists:
 
     Stage 0 (primary)    — call the resolved engine; return on success.
     Stage 1 (fallbacks)  — if the primary returned empty/whitespace or raised
-                           ``TimeoutError``, try ``CORTEX_FALLBACK_ENGINE`` and then
-                           each ``CORTEX_FALLBACK_ENGINES`` entry in order, each under
-                           a shorter ``CORTEX_FALLBACK_TIMEOUT_SEC`` budget.
+                           (including a provider ``APIStatusError`` or
+                           ``TimeoutError``), try ``CORTEX_FALLBACK_ENGINE`` and
+                           then each ``CORTEX_FALLBACK_ENGINES`` entry in order,
+                           each under a shorter ``CORTEX_FALLBACK_TIMEOUT_SEC``
+                           budget.
     Stage 2 (cached/safe)— if still no good text, replay a previously cached good
                            response for ``(engine_name, prompt_signature)`` when
-                           ``CORTEX_CACHED_RESPONSE_ENABLED``; otherwise re-raise the
-                           original exception / return empty so the terminal fallback
-                           message in ``core.message_chain`` still applies.
+                           ``CORTEX_CACHED_RESPONSE_ENABLED``; otherwise re-raise
+                           the original exception / return empty so the terminal
+                           fallback message in ``core.message_chain`` still applies.
 
 Every helper is side-effect-free and catches all exceptions, degrading to a safe
 default. Importing this module must never raise: config and logging access are
@@ -252,11 +254,11 @@ async def run_cortex_with_fallback(
     """
     # Stage 0 — primary engine.
     primary_text: Any = None
-    primary_timeout: TimeoutError | None = None
+    primary_error: Exception | None = None
     try:
         primary_text = await call_engine(engine_name)
-    except TimeoutError as exc:
-        primary_timeout = exc
+    except Exception as exc:
+        primary_error = exc
         primary_text = None
 
     if _is_good_text(primary_text):
@@ -265,7 +267,8 @@ async def run_cortex_with_fallback(
             set_cached_response(key, str(primary_text))
         return primary_text
 
-    # Stage 1 — fallback engines, in order (only for empty/whitespace or timeout).
+    # Stage 1 — fallback engines, in order (empty/whitespace, timeout or any
+    # other provider exception such as HTTP 402/401/5xx).
     if _fallback_enabled():
         for fallback_engine, fallback_model in resolve_fallback_entries():
             if fallback_engine == engine_name:
@@ -285,9 +288,9 @@ async def run_cortex_with_fallback(
                 fallback_text = None
             if _is_good_text(fallback_text):
                 log_info(
-                    f"[cortex_fallback] Primary engine {engine_name!r} produced no "
-                    f"good text (scope={scope!r}); served by fallback engine "
-                    f"{fallback_engine!r}"
+                    f"[cortex_fallback] Primary engine {engine_name!r} failed or "
+                    f"produced no good text (scope={scope!r}); served by fallback "
+                    f"engine {fallback_engine!r}"
                 )
                 key = _prompt_key(engine_name, prompt_signature, interface_path)
                 if key is not None and _cached_enabled():
@@ -309,6 +312,6 @@ async def run_cortex_with_fallback(
 
     # No good text anywhere. Preserve the primary outcome so the terminal
     # fallback in core.message_chain still applies.
-    if primary_timeout is not None:
-        raise primary_timeout
+    if primary_error is not None:
+        raise primary_error
     return primary_text
