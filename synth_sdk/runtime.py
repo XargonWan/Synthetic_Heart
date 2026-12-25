@@ -2262,10 +2262,49 @@ def _load_entry(spec: str) -> Callable[[Context], Awaitable[None]]:
     return function
 
 
-async def open_streams(
-    in_fd: int, out_fd: int
-) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+class _ThreadReader:
+    """Line reader for a pipe that the Windows Proactor loop cannot wrap.
+
+    ``connect_read_pipe``/``connect_write_pipe`` reject the inherited stdio
+    handles on Windows (WinError 87, the parameter is incorrect), so the
+    extension reads its stdin through a worker thread instead.
+    """
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+
+    async def readline(self) -> bytes:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, self._stream.readline)
+
+
+class _ThreadWriter:
+    """Writer counterpart of :class:`_ThreadReader` (flush in a worker thread)."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+
+    def write(self, data: bytes) -> None:
+        self._stream.write(data)
+
+    async def drain(self) -> None:
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, self._stream.flush)
+
+    def close(self) -> None:
+        try:
+            self._stream.close()
+        except Exception:  # noqa: BLE001 - closing a dead pipe is not an error
+            pass
+
+
+async def open_streams(in_fd: int, out_fd: int) -> tuple[Any, Any]:
     """Wrap the protocol file descriptors in asyncio streams."""
+    if sys.platform == "win32":
+        return (
+            _ThreadReader(os.fdopen(in_fd, "rb", buffering=0)),
+            _ThreadWriter(os.fdopen(out_fd, "wb", buffering=0)),
+        )
     loop = asyncio.get_running_loop()
     reader = asyncio.StreamReader(limit=MAX_MESSAGE_BYTES + 1)
     await loop.connect_read_pipe(
