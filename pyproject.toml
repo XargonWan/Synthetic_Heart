@@ -11,6 +11,16 @@ dependencies = [
     "aiosqlite>=0.17.0",
     "asyncpraw>=7.8.1",
     "beautifulsoup4>=4.14.3",
+    # Chutes E2E (/e2e/invoke) is a base dependency: the WebUI exposes an
+    # encryption toggle for Chutes endpoints, and uv run/sync installs it into
+    # the venv so that toggle works on every launch. Turns without the toggle
+    # simply never import it.
+    "chutes-e2ee>=0.1.0",
+    # chutes-e2ee 0.1.0 imports pqcrypto.kem.ml_kem_768.decrypt (the pre-1.0
+    # API). pqcrypto 1.0.0 is a Rust rewrite without that submodule, so an
+    # unpinned resolution installs a package that cannot be imported. Pin the
+    # compatible major here; uv.lock then carries 0.4.0.
+    "pqcrypto<1",
     "cryptography>=46.0.4",
     "discord-py>=2.6.4",
     "fastapi>=0.128.0",

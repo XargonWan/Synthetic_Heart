@@ -109,6 +109,98 @@ voice. The API key is sent as an ``Authorization: Bearer`` header
 automatically; requests use the Fish ``{text, reference_id, format}`` payload
 schema with the model tier passed as a ``model`` HTTP header.
 
+Chutes (TEE)
+------------
+
+``providers/chutes.json`` adds Chutes to the preset grid as **Chutes (TEE)**.
+It uses a direct Chutes account (``https://llm.chutes.ai/v1``), OpenAI-compatible
+protocol, and pre-fills Cortex + Iris capabilities, a ``cpk_`` API key, and the
+pinned model ``dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE``. Adding it
+registers it as a Cortex engine in the same way as any other external endpoint;
+select it in *Engine Configuration* to use it.
+
+The wizard shows two provider-specific fields, both persisted into the
+endpoint's ``extra_config``:
+
+- **End-to-end encryption (E2EE)** — a toggle (``chutes_e2ee``, off by
+  default). The same toggle also appears in the structured *Engine
+  Configuration* editor for endpoints created from this preset. When on, every
+  prompt-carrying path (chat, streaming, vision description and the probe ping)
+  goes through ``AsyncChutesE2EETransport`` from the ``chutes-e2ee`` package,
+  which rewrites requests to ``POST /e2e/invoke`` and decrypts
+  responses. ``chutes-e2ee`` and its compatible ``pqcrypto<1`` are declared in
+  ``pyproject.toml`` and locked in ``uv.lock``, so ``uv run`` / ``uv sync``
+  install them on every launch; there is no manual pip step (this venv has no
+  pip). If the venv ever needs repair, ``uv sync --frozen`` does it.
+
+  ``chutes-e2ee`` 0.1.0 defaults its invocation base to
+  ``https://api.chutes.dev``, which answers with a certificate/principal
+  mismatch from this host, and its discovery reads ``<api_base>/v1/models``
+  (404 on ``api.chutes.ai``). SyntH therefore builds the transport with
+  ``api_base=https://api.chutes.ai`` for ``/e2e/instances`` and
+  ``/e2e/invoke``, and reads the model-name -> ``chute_id`` map from the public
+  ``https://llm.chutes.ai/v1/models`` catalogue instead. Set
+  ``extra_config.chutes_e2ee_api_base`` only if a different management host is
+  needed; ``extra_config.chutes_e2ee_catalogue_base`` overrides the catalogue.
+
+  Without the transport the probe reports a readable failure instead of silently
+  falling back to plaintext. Capability probing reads the declared model
+  metadata only (no raw-HTTP image/TTS/STT probes), and the ping uses the
+  encrypted client. E2E costs the same per token as the plain path.
+- **Pinned model** — ``pinned_model``. The endpoint starts on this exact id when
+  it appears in the probe's ``GET /v1/models`` result, instead of the generic
+  ``ENDPOINT_MODEL_PREFERENCES`` auto-selection.
+
+Guardrails (``core/external_endpoints/chutes_e2ee.py``):
+
+- ``default``, ``default:latency`` and comma-separated failover aliases are
+  rejected: the platform may route them to a Standard Model served by a third
+  party. If failover is ever required, use only other ids whose
+  ``confidential_compute`` is true.
+- With E2E on, the startup check filters the probed model listing on the
+  declared ``confidential_compute`` boolean, not on the ``-TEE`` name suffix;
+  a model outside that set fails closed before any request is sent.
+- ``https://research-data-opt-in-proxy.chutes.ai/v1`` is refused: it is cheaper
+  but records prompts and responses for research.
+- The shipped transport does not verify the TEE quote by default. Real
+  attestation needs ``GET https://api.chutes.ai/chutes/<chute_id>/evidence?nonce=<64 hex chars>``
+  with Bearer auth and DCAP validation; parsed evidence is not a passed
+  verification.
+
+Vision turns build an OpenAI-style user message with the text part first and an
+``image_url`` part; a data URI is tried first and bare base64 is retried on an
+HTTP 400. There is no separate image rate: the image counts as input tokens.
+Usage logging captures ``usage.prompt_tokens_details.cached_tokens`` so the
+cache discount is visible in the cortex-API log and Langfuse (labelled
+``chutes`` / ``chutes_e2ee``). Under E2E the gateway cannot hash plaintext
+prefixes, so the hit rate may fall. Published rates per 1M tokens: input
+$0.25, cached input $0.025, output $1.07.
+
+Thinking is off by default where the model allows it, and the *Engine
+Configuration* editor exposes a **Reasoning effort** dropdown:
+``Default`` (provider/model default), ``None``, ``Low``, ``Medium``, ``High``,
+``Max``. The value is stored as ``extra_config.reasoning_effort`` and is sent as
+the OpenAI-compatible top-level ``reasoning_effort`` field plus, on Chutes,
+``chat_template_kwargs`` with both ``enable_thinking`` and ``thinking`` (off
+only when the level is ``none``). ``Medium`` maps to ``high`` on Chutes, which
+publishes ``low|high|max``.
+
+Model limits matter:
+
+- GLM-5.3 (including ``dealignai/GLM-5.3-Flash-UNCENSORED-TEE``) has thinking
+  **always on** and no disable switch. ``None`` has no effect there and the
+  model falls back to its default ``max``; pick ``Low`` for the lightest level.
+  Chutes documents this in "How to use GLM-5.3" (reasoning_effort low/high/max).
+- GLM-5.1/5.2, Qwen, Kimi and DeepSeek chutes accept their template switch
+  (``enable_thinking`` or ``thinking``) and honour ``none``.
+- A provider that rejects ``reasoning_effort`` is retried once without it, so an
+  unsupported level cannot take down a turn.
+
+Langfuse logs the raw response body, which includes a separate ``reasoning``
+field for reasoning-capable models; the assistant content is extracted from
+``content``, so a visible ``reasoning`` field in a trace is not proof the effort
+setting failed. This control is inside the encrypted payload under E2E as well.
+
 Probe status
 ------------
 
@@ -186,11 +278,20 @@ keys. Common ones:
 
 - ``timeout`` (number): per-endpoint request timeout in seconds. Overrides the
   global ``LLM_GENERATION_TIMEOUT_SEC`` for this endpoint.
-- ``enable_thinking`` (bool): opt into thinking/reasoning (default: ``false``).
-  ``disable_thinking`` remains accepted for backwards compatibility, but is no
-  longer needed. For Venice endpoints, SyntH translates this at the adapter
-  boundary to the nested ``venice_parameters.disable_thinking`` request field;
-  the alias is never sent at the top level or into action payloads.
+- ``reasoning_effort`` (string): ``default`` | ``none`` | ``low`` | ``medium``
+  | ``high`` | ``max``. The Engine Configuration dropdown writes this key. It
+  wins over ``enable_thinking``; ``none`` asks for no reasoning where the model
+  supports it. On Chutes it is sent as the top-level ``reasoning_effort``
+  (``medium`` maps to ``high``; ``none`` is only the template switch, because
+  always-on models such as GLM-5.3 reject no-reasoning), alongside
+  ``chat_template_kwargs`` with both ``enable_thinking`` and ``thinking``. An
+  unsupported value is retried once without ``reasoning_effort``.
+- ``enable_thinking`` (bool): legacy alias for the same setting; opt into
+  thinking/reasoning (default: ``false``). ``disable_thinking`` remains accepted
+  for backwards compatibility. For Venice endpoints, SyntH translates this at
+  the adapter boundary to the nested ``venice_parameters.disable_thinking``
+  request field; the alias is never sent at the top level or into action
+  payloads.
 - ``enable_tools`` (bool): opt this endpoint into native function/tool calling.
   Native tools remain disabled by default globally; ``disable_tools`` or
   ``force_action_grammar`` still takes precedence when present.

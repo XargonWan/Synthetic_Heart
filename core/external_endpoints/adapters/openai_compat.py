@@ -83,6 +83,8 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
         api_key: str = "",
         timeout: float = 60.0,
         headers: dict[str, str] | None = None,
+        *,
+        provider_tag: str = "openai_compat",
     ) -> None:
         self._extra_headers = dict(headers or {})
         self._base_url = base_url.rstrip("/")
@@ -90,6 +92,12 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
         self._timeout = timeout
         self._client: Any = None
         self._last_completion_metadata: dict[str, Any] = {}
+        # Labels the cortex-API log and Langfuse trace with the real provider
+        # (e.g. "chutes") instead of the generic wire protocol.
+        self._provider_tag = provider_tag or "openai_compat"
+
+    def _engine_tag(self) -> str:
+        return f"{self._provider_tag}:{self._engine_label or 'default'}"
 
     def _get_client(self) -> Any:
         if self._client is None:
@@ -249,6 +257,22 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
             or label.startswith("venice")
         )
 
+    def _is_chutes_endpoint(self) -> bool:
+        """Return whether this adapter targets the Chutes inference gateway.
+
+        ``probe.get_adapter_for_endpoint`` sets ``provider_tag`` to ``chutes``
+        (plain) or ``chutes_e2ee``; the host is a fallback for hand-built
+        adapters. Chutes needs the vLLM-style ``chat_template_kwargs`` thinking
+        switch, unlike Venice's nested envelope.
+        """
+        if str(getattr(self, "_provider_tag", "") or "").lower().startswith("chutes"):
+            return True
+        try:
+            host = (urlparse(self._base_url).hostname or "").lower()
+        except Exception:
+            host = ""
+        return host == "llm.chutes.ai" or host.endswith(".chutes.ai")
+
     def _resolve_disable_thinking(
         self, kwargs: dict[str, Any], extra_body: dict[str, Any] | None = None
     ) -> bool:
@@ -270,8 +294,12 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
         body = extra_body if isinstance(extra_body, dict) else {}
         enabled = kwargs.pop("enable_thinking", None)
         legacy_disabled = kwargs.pop("disable_thinking", None)
+        effort = kwargs.pop("reasoning_effort", None)
         body.pop("enable_thinking", None)
         top_level_disabled = body.pop("disable_thinking", None)
+        if effort is None:
+            effort = body.pop("reasoning_effort", None)
+        effort = str(effort or "").strip().lower()
         venice_body = body.get("venice_parameters")
         nested_disabled = (
             venice_body.get("disable_thinking")
@@ -279,7 +307,11 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
             else None
         )
 
-        if enabled is not None:
+        if effort:
+            # The explicit reasoning-effort setting wins over the legacy bool
+            # aliases. "none" means no reasoning where the model supports it.
+            disabled = effort == "none"
+        elif enabled is not None:
             disabled = not bool(enabled)
         elif legacy_disabled is not None:
             disabled = bool(legacy_disabled)
@@ -304,10 +336,42 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
             # not a portable OpenAI-compatible extension.  Drop it for other
             # providers rather than turning a default-off setting into a 400.
             body.pop("venice_parameters", None)
-            # Preserve explicit opt-in for providers that use the common
-            # OpenAI-compatible extension, while keeping the default request
-            # free of an unknown provider-specific key.
-            if enabled is True:
+            if self._is_chutes_endpoint():
+                # Chutes reasoning chutes (GLM, Qwen, DeepSeek, Kimi, ...)
+                # default thinking ON. The provider-facing switch is vLLM's
+                # chat_template_kwargs, not a top-level key: GLM/Qwen templates
+                # read `enable_thinking`, Kimi/MiMo/DeepSeek templates read
+                # `thinking`, and the Chutes gateway normalizes the two. Send
+                # both, but never override a value the endpoint configured.
+                # This travels inside the encrypted payload under E2E too.
+                template_kwargs = body.get("chat_template_kwargs")
+                if not isinstance(template_kwargs, dict):
+                    template_kwargs = {}
+                template_kwargs.setdefault("enable_thinking", not disabled)
+                template_kwargs.setdefault("thinking", not disabled)
+                body["chat_template_kwargs"] = template_kwargs
+                if effort in {"low", "medium", "high", "max"}:
+                    # Chutes/GLM expose low|high|max (GLM-5.3 cannot disable
+                    # thinking at all); map OpenAI's "medium" onto "high".
+                    body["reasoning_effort"] = (
+                        "high" if effort == "medium" else effort
+                    )
+                # "none"/absent: no top-level reasoning_effort. Switchable
+                # models honour chat_template_kwargs=False; always-on models
+                # (GLM-5.3) ignore it and keep their lightest default.
+            elif effort in {"low", "medium", "high"}:
+                body["reasoning_effort"] = effort
+            elif effort == "none":
+                # vLLM-based OpenAI-compatible servers accept "none" and
+                # translate it to enable_thinking=False; _create_chat_completion
+                # strips it on rejection and retries once.
+                body["reasoning_effort"] = "none"
+            elif effort == "max":
+                body["reasoning_effort"] = "high"
+            elif enabled is True:
+                # Preserve explicit opt-in for providers that use the common
+                # OpenAI-compatible extension, while keeping the default
+                # request free of an unknown provider-specific key.
                 body["enable_thinking"] = True
         return disabled
 
@@ -317,6 +381,24 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
         message = str(exc).lower()
         return ("disable_thinking" in message or "enable_thinking" in message) and (
             "unrecognized" in message or "unknown" in message
+        )
+
+    @staticmethod
+    def _is_reasoning_effort_rejection(exc: BaseException) -> bool:
+        """Recognize a provider rejecting the optional reasoning_effort field."""
+        message = str(exc).lower()
+        if "reasoning_effort" not in message:
+            return False
+        return any(
+            marker in message
+            for marker in (
+                "unrecognized",
+                "unknown",
+                "unsupported",
+                "invalid",
+                "bad request",
+                "400",
+            )
         )
 
     @staticmethod
@@ -409,6 +491,29 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
                     # the provider's original error for useful diagnostics.
                     if not self._is_thinking_parameter_rejection(compatibility_exc):
                         raise
+            if (
+                self._is_reasoning_effort_rejection(exc)
+                and "reasoning_effort" in extra_body
+            ):
+                # Not every OpenAI-compatible server implements the optional
+                # effort field. Drop it once instead of failing the turn; the
+                # provider then uses its own default level.
+                retry_body = {
+                    key: value
+                    for key, value in extra_body.items()
+                    if key != "reasoning_effort"
+                }
+                log_warning(
+                    "[openai_compat] Provider rejected reasoning_effort; "
+                    "retrying once without it"
+                )
+                return await client.chat.completions.create(
+                    model=model,
+                    messages=messages,
+                    stream=stream,
+                    extra_body=retry_body or None,
+                    **filtered,
+                )
             if not (
                 self._is_venice_endpoint()
                 and self._is_thinking_parameter_rejection(exc)
@@ -479,7 +584,7 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
     ) -> ChatResponse:
         client = self._get_client()
         request_model = model or "default"
-        engine_tag = f"openai_compat:{self._engine_label or 'default'}"
+        engine_tag = self._engine_tag()
 
         # Pull out vendor-extension keys that need to travel via ``extra_body``
         # (the OpenAI SDK rejects unknown root-level kwargs, but accepts extra_body).
@@ -517,13 +622,25 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
                 disable_thinking=disable_thinking,
             )
             choice = self._first_choice_or_raise(response)
-            usage = {}
+            usage: dict[str, Any] = {}
             if response.usage:
                 usage = {
                     "prompt_tokens": response.usage.prompt_tokens or 0,
                     "completion_tokens": response.usage.completion_tokens or 0,
                     "total_tokens": response.usage.total_tokens or 0,
                 }
+                # Chutes (and other OpenAI-compatible providers) report the
+                # cached-prefix discount here.  core/cortex_api_logger.py reads
+                # this nested shape for the log line and Langfuse's
+                # cache_read_input_tokens, so keep it verbatim.
+                details = getattr(response.usage, "prompt_tokens_details", None)
+                cached = (
+                    details.get("cached_tokens")
+                    if isinstance(details, dict)
+                    else getattr(details, "cached_tokens", None)
+                )
+                if cached is not None:
+                    usage["prompt_tokens_details"] = {"cached_tokens": int(cached)}
             # Prefer native tool_calls over message content — when a reasoning
             # model emits chain-of-thought before calling a function, its thinking
             # text ends up in `content` while the actual call is in `tool_calls`.
@@ -616,7 +733,7 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
     ) -> AsyncIterator[str]:
         client = self._get_client()
         request_model = model or "default"
-        engine_tag = f"openai_compat:{self._engine_label or 'default'}"
+        engine_tag = self._engine_tag()
         extra_body: dict[str, Any] = kwargs.pop("extra_body", {}) or {}
         disable_thinking = self._resolve_disable_thinking(kwargs, extra_body)
         filtered = {
@@ -760,13 +877,24 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
             entry_id = str(entry.get("id", "") or "")
             spec = entry.get("model_spec")
             spec = spec if isinstance(spec, dict) else {}
+            capabilities = self._normalize_capabilities(
+                entry.get("capabilities"), spec.get("capabilities")
+            )
+            # Chutes declares TEE availability as a top-level boolean on the
+            # /v1/models entry (``confidential_compute: true``).  Keep that
+            # declared boolean so the E2E startup check can filter on it rather
+            # than on a ``-TEE`` name suffix.  Non-boolean/absent values add no
+            # flag; a declared false one is preserved as false.
+            for source in (entry, spec):
+                declared = source.get("confidential_compute")
+                if isinstance(declared, bool):
+                    capabilities["confidential_compute"] = declared
+                    break
             return ModelInfo(
                 id=entry_id,
                 name=str(entry.get("name") or spec.get("name") or entry_id or ""),
                 owned_by=str(entry.get("owned_by", "")),
-                capabilities=self._normalize_capabilities(
-                    entry.get("capabilities"), spec.get("capabilities")
-                ),
+                capabilities=capabilities,
                 model_type=str(
                     entry.get("type")
                     or entry.get("model_type")
@@ -1058,7 +1186,7 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
         """
         import aiohttp
 
-        engine_tag = f"openai_compat:{self._engine_label or 'default'}"
+        engine_tag = self._engine_tag()
         stt_model = kwargs.get("model", "whisper-1")
         headers = {"Authorization": f"Bearer {self._api_key}"}
         ext = "wav"
@@ -1234,7 +1362,7 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
 
         import aiohttp
 
-        engine_tag = f"openai_compat:{self._engine_label or 'default'}"
+        engine_tag = self._engine_tag()
         effective_mime = mime_type or "image/jpeg"
 
         # Many vision endpoints (e.g. Harmony AI) reject requests whose body
