@@ -1,7 +1,7 @@
 {
   "provider_id": "fish_audio",
   "display_name": "Fish Audio",
-  "description": "Fish Audio cloud TTS (Speech 2.1) — voice cloning via reference IDs",
+  "description": "Fish Audio cloud TTS (S3 Pro / Drama 3) — voice cloning via reference IDs",
   "icon": "fish",
   "protocol": "fish",
   "base_url": "https://api.fish.audio/v1/tts",
@@ -20,12 +20,15 @@
       "label": "Model",
       "type": "select",
       "options": [
-        { "value": "s2.1-pro-free", "label": "s2.1-pro-free — Speech 2.1 Pro (free tier)" },
-        { "value": "s2.1-pro", "label": "s2.1-pro — Speech 2.1 Pro" },
-        { "value": "s1", "label": "s1 — Speech 1" }
+        { "value": "s3-pro", "label": "s3-pro — Speech 3 Pro (recommended)" },
+        { "value": "s3-pro-free", "label": "s3-pro-free — Speech 3 Pro (free tier)" },
+        { "value": "drama-3", "label": "drama-3 — Drama 3 (expressive)" },
+        { "value": "s2.1-pro", "label": "s2.1-pro — Speech 2.1 Pro (legacy)" },
+        { "value": "s2-pro", "label": "s2-pro — Speech 2 Pro (legacy)" },
+        { "value": "s1", "label": "s1 — Speech 1 (deprecated)" }
       ],
-      "default": "s2.1-pro-free",
-      "hint": "Sent as the 'model' HTTP header. s2.1-pro-free routes requests to the free tier so you aren't billed."
+      "default": "s3-pro-free",
+      "hint": "Sent as the 'model' HTTP header. s3-pro-free is the free tier of Speech 3 Pro so you aren't billed; s3-pro is the recommended paid model."
     },
     {
       "key": "tts_output_format",

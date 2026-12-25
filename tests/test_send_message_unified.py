@@ -272,6 +272,124 @@ class TestDispatchSendMessage:
         drop_features = {d["feature"] for d in result.get("capability_drops", [])}
         assert "media" in drop_features
 
+    @pytest.mark.asyncio
+    async def test_text_send_as_voice_routes_through_vox(self, monkeypatch) -> None:
+        import core.core_initializer as ci
+        import plugins.vox_plugin as vox_mod
+
+        class Iface:
+            def __init__(self) -> None:
+                self.sent: list = []
+
+            async def send_message(self, payload, original_message=None):
+                self.sent.append(payload)
+                return True
+
+            def send_voice(self, payload):
+                return True
+
+        class FakeVox:
+            def __init__(self) -> None:
+                self.calls: list = []
+
+            async def speak(self, **kwargs):
+                self.calls.append(kwargs)
+                return {"status": "success", "audio_path": "voice.wav"}
+
+        iface = Iface()
+        self._register(monkeypatch, "tg_bot", iface)
+        fake_vox = FakeVox()
+        monkeypatch.setattr(vox_mod, "VoxPlugin", FakeVox)
+        monkeypatch.setitem(ci.PLUGIN_REGISTRY, "vox_plugin", fake_vox)
+        persisted: list = []
+
+        async def fake_persist(payload):
+            persisted.append(dict(payload))
+
+        monkeypatch.setattr(ap, "_persist_outbound_message", fake_persist)
+
+        result = await ap._dispatch_send_message(
+            {
+                "type": "send_message",
+                "payload": {
+                    "interface_path": "tg_bot/9",
+                    "text": "[soft tone] hello",
+                    "send_as_voice": True,
+                },
+            },
+            context={"chat_id": 9},
+            bot=None,
+            original_message=None,
+        )
+
+        assert result["ok"] is True
+        assert result["result"]["status"] == "success"
+        assert iface.sent == []
+        assert len(fake_vox.calls) == 1
+        assert fake_vox.calls[0]["text"] == "[soft tone] hello"
+        assert fake_vox.calls[0]["interface_path"] == "tg_bot/9"
+        assert fake_vox.calls[0]["allow_fallback"] is False
+        assert persisted and persisted[0]["text"] == "[soft tone] hello"
+
+    @pytest.mark.asyncio
+    async def test_text_send_as_voice_falls_back_when_vox_fails(
+        self, monkeypatch
+    ) -> None:
+        import core.core_initializer as ci
+        import plugins.vox_plugin as vox_mod
+
+        class Iface:
+            def __init__(self) -> None:
+                self.sent: list = []
+
+            async def send_message(self, payload, original_message=None):
+                self.sent.append(payload)
+                return True
+
+            def send_voice(self, payload):
+                return True
+
+        class FailingVox:
+            def __init__(self) -> None:
+                self.calls: list = []
+
+            async def speak(self, **kwargs):
+                self.calls.append(kwargs)
+                return {
+                    "status": "error",
+                    "reason": "tts_failed_no_fallback_allowed",
+                }
+
+        iface = Iface()
+        self._register(monkeypatch, "tg_bot", iface)
+        fake_vox = FailingVox()
+        monkeypatch.setattr(vox_mod, "VoxPlugin", FailingVox)
+        monkeypatch.setitem(ci.PLUGIN_REGISTRY, "vox_plugin", fake_vox)
+
+        async def fake_persist(payload):
+            return None
+
+        monkeypatch.setattr(ap, "_persist_outbound_message", fake_persist)
+
+        result = await ap._dispatch_send_message(
+            {
+                "type": "send_message",
+                "payload": {
+                    "interface_path": "tg_bot/9",
+                    "text": "[soft tone] hello",
+                    "send_as_voice": True,
+                },
+            },
+            context={},
+            bot=None,
+            original_message=None,
+        )
+
+        assert result["ok"] is True
+        assert len(fake_vox.calls) == 1
+        assert len(iface.sent) == 1
+        assert iface.sent[0]["text"] == "[soft tone] hello"
+
 
 class TestMediaTypes:
     """An interface that takes only some kinds of file: the others are left out and the model

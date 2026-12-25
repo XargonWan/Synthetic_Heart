@@ -68,6 +68,31 @@ ENGINES_HTML = (
 ).read_text(encoding="utf-8")
 
 
+def test_the_voice_manager_dom_is_present_for_the_webui_script() -> None:
+    """af48b9d9 removed the voice manager modal with the model manager by accident.
+
+    The script still binds the button and all modal elements, so without the modal every
+    Manage Voices click returned early at ``if (!voiceManagerModal) return;``.
+    """
+    main_js = (
+        Path(__file__).resolve().parent.parent / "res/synth_webui/js/main.js"
+    ).read_text(encoding="utf-8")
+    for element_id in (
+        "voice-manager-modal",
+        "voice-manager-close",
+        "voice-manager-url",
+        "voice-manager-add-btn",
+        "voice-manager-error",
+        "voice-manager-list",
+        "voice-manager-row-tpl",
+    ):
+        assert f'id="{element_id}"' in ENGINES_HTML
+        assert f"getElementById('{element_id}')" in main_js
+    for class_name in ("vm-name", "vm-lang", "vm-id", "vm-delete-btn"):
+        assert f'class="{class_name}' in ENGINES_HTML
+        assert f"querySelector('.{class_name}')" in main_js
+
+
 def _card_template() -> str:
     start = ENGINES_HTML.index('<template id="ext-ep-card-tpl">')
     return ENGINES_HTML[start : ENGINES_HTML.index("</template>", start)]
@@ -264,3 +289,52 @@ def test_each_route_is_a_block_with_its_icon_and_scope_overrides_have_their_own(
     )
     assert "border-top:1px solid var(--border,#444)" not in ENGINES_HTML
     assert "route(el.dataset.routeIcon" in ENGINES_JS
+
+
+def test_fish_generation_settings_live_under_vox_not_in_the_endpoint_editor() -> None:
+    for element_id in (
+        "vox-fish-settings",
+        "vox-fish-settings-toggle",
+        "vox-fish-settings-summary",
+        "vox-fish-settings-body",
+        "vox-fish-speed",
+        "vox-fish-temperature",
+        "vox-fish-top-p",
+        "vox-fish-repetition-penalty",
+        "vox-fish-top-k",
+        "vox-fish-save-btn",
+        "vox-fish-status",
+    ):
+        assert f'id="{element_id}"' in ENGINES_HTML
+    assert (
+        ENGINES_HTML.index('id="vox-controls"')
+        < ENGINES_HTML.index('id="vox-fish-settings"')
+        < ENGINES_HTML.index('id="vox-fallback-list"')
+    )
+    for marker in (
+        "async function loadVoxFishSettings()",
+        "getElementById('vox-fish-settings')",
+        "JSON.stringify({ extra_config: extra })",
+        "tts_extra_payload",
+        "extra.tts_extra_payload = payload",
+    ):
+        assert marker in MAIN_JS
+    fish = next(p for p in load_presets() if p["provider_id"] == "fish_audio")
+    assert not any(
+        str(field["key"]).startswith("tts_extra_payload")
+        for field in fish["extra_fields"]
+    )
+
+
+def test_saving_only_extra_config_does_not_auto_probe_and_wipe_models() -> None:
+    root = Path(__file__).resolve().parent.parent
+    webui = (root / "core/webui.py").read_text(encoding="utf-8")
+    start = webui.index("async def update_external_endpoint")
+    body = webui[start : start + 4500]
+    guard = 'if set(data.keys()) <= {"extra_config"}:'
+    assert guard in body
+    assert body.index(guard) < body.index("probe_data = await self._run_auto_probe")
+    fish = next(p for p in load_presets() if p["provider_id"] == "fish_audio")
+    model_field = next(f for f in fish["extra_fields"] if f["key"] == "tts_model")
+    values = {o["value"] for o in model_field["options"]}
+    assert {"s3-pro", "s3-pro-free", "drama-3"} <= values

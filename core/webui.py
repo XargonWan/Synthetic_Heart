@@ -7154,6 +7154,15 @@ class SynthWebUIInterface:
             if ep is None:
                 raise HTTPException(status_code=404, detail="Endpoint not found")
 
+            # Saving only extra_config changes synthesis options (sampling,
+            # speed, etc.), not connectivity. Auto-probing here is unnecessary
+            # and used to replace the stored model list with a stale provider
+            # list (Fish Audio lost its s3 tiers after a settings save).
+            if set(data.keys()) <= {"extra_config"}:
+                return JSONResponse(
+                    {"endpoint": ep.to_dict(), "probe": {"status": ep.probe_status}}
+                )
+
             # Auto-probe on every save (including label-only changes)
             api_key = decrypt_api_key(ep.api_key_enc or "")
             probe_data = await self._run_auto_probe(ep.id, api_key, reg)

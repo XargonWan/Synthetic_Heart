@@ -189,6 +189,31 @@ class ExternalVoxEngine(VoxEngineBase):
         selected = str(selected).strip()
         return selected or None
 
+    def active_model_id(self) -> str | None:
+        """Return the TTS model this endpoint resolves to right now."""
+        extra = self._endpoint.extra_config or {}
+        selected = (
+            self._runtime_selected_model()
+            or extra.get("tts_model")
+            or self._endpoint.default_model
+        )
+        return str(selected).strip() or None if selected else None
+
+    def voice_tag_dialect(self) -> str | None:
+        """Return the native inline speech-tag dialect for this endpoint.
+
+        Fish Audio speaks the canonical dialect. Kitten endpoints declare the
+        Kitten dialect; the adapter gates full Kitten TTS 2 against older
+        models. Every other protocol is plain text until it gains a dialect.
+        """
+        protocol = getattr(self._endpoint, "protocol", "")
+        value = str(getattr(protocol, "value", protocol) or "").lower()
+        if value == "fish":
+            return "fish"
+        if value == "kitten":
+            return "kitten"
+        return None
+
     def _model_settings(self, model: str | None) -> dict[str, Any]:
         """Return the per-model TTS settings for ``model``, if configured.
 
