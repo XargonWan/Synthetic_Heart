@@ -3326,15 +3326,21 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                             });
                         }
 
-                        const active = engines.find(e => e.active) || engines.find(e => e.name === (data.cortex && data.cortex.active_engine)) || engines[0] || null;
+                        const active = engines.find(e => e.active) || null;
 
                         // --- Searchable model picker for engines with supported_models ---
                         const modelPicker = document.getElementById('cortex-model-picker');
                         const modelSearch = document.getElementById('cortex-model-search');
                         const modelDropdown = document.getElementById('cortex-model-dropdown');
                         if (modelPicker && modelSearch && modelDropdown) {
-                            modelDropdown.addEventListener('mousedown', (ev) => ev.preventDefault()); // keep input focus so dragging the scrollbar does not close the list
+                            modelDropdown.onmousedown = (ev) => ev.preventDefault(); // keep input focus so dragging the scrollbar does not close the list
+                            modelDropdown.replaceChildren();
+                            modelDropdown.style.display = 'none';
+                            modelSearch.value = '';
+                            modelSearch.placeholder = '';
+                            modelSearch.onfocus = modelSearch.oninput = modelSearch.onkeydown = null;
                             const models = (active && Array.isArray(active.supported_models)) ? active.supported_models : [];
+                            modelSearch.disabled = models.length <= 1;
                             if (models.length > 1) {
                                 modelPicker.style.display = '';
                                 modelSearch.value = active.current_model || '';
@@ -3361,6 +3367,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                         row.addEventListener('mouseleave', () => { row.style.background = ''; });
                                         row.addEventListener('mousedown', (ev) => {
                                             ev.preventDefault();
+                                            if (!modelDropdown.contains(row)) return;
                                             modelSearch.value = m;
                                             modelDropdown.style.display = 'none';
                                             // Persist model selection via API
@@ -3370,7 +3377,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                                 body: JSON.stringify({ engine: active.name, model: m })
                                             }).then((res) => {
                                                 if (!res.ok) throw new Error('HTTP ' + res.status);
-                                                if (_engineCfgActive) _engineCfgActive.current_model = m;
+                                                active.current_model = m;
                                                 if (window.showToast) window.showToast('Saved', false);
                                             }).catch((err) => {
                                                 console.error('[synth_webui] Failed to set model', err);
@@ -3389,42 +3396,36 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
 
                                 // Keep render function current every pass so stale-closure issues
                                 // don't arise when available models change after first bind.
-                                modelSearch._renderList = renderModelList;
-
-                                // Wire events only once
-                                if (!modelSearch.dataset.bound) {
-                                    modelSearch.addEventListener('focus', () => {
-                                        modelSearch.select();
-                                        modelSearch._renderList(''); // always show ALL models on focus
-                                        modelDropdown.style.display = 'block';
-                                    });
-                                    modelSearch.addEventListener('input', () => { modelSearch._renderList(modelSearch.value); });
-                                    modelSearch.addEventListener('blur', () => { setTimeout(() => { modelDropdown.style.display = 'none'; }, 180); });
-                                    modelSearch.addEventListener('keydown', (ev) => {
-                                        if (ev.key === 'Enter') {
-                                            ev.preventDefault();
-                                            modelDropdown.style.display = 'none';
-                                            const val = modelSearch.value.trim();
-                                            if (val && active) {
-                                                fetch('/api/components/cortex/model', {
-                                                    method: 'POST',
-                                                    headers: { 'Content-Type': 'application/json' },
-                                                    body: JSON.stringify({ engine: active.name, model: val })
-                                                }).then((res) => {
-                                                    if (!res.ok) throw new Error('HTTP ' + res.status);
-                                                    if (_engineCfgActive) _engineCfgActive.current_model = val;
-                                                    if (window.showToast) window.showToast('Saved', false);
-                                                }).catch((err) => {
-                                                    console.error('[synth_webui] Failed to set model', err);
-                                                });
-                                            }
-                                        } else if (ev.key === 'Escape') {
-                                            modelDropdown.style.display = 'none';
-                                            modelSearch.blur();
+                                modelSearch.onfocus = () => {
+                                    modelSearch.select();
+                                    renderModelList('');
+                                    modelDropdown.style.display = 'block';
+                                };
+                                modelSearch.oninput = () => renderModelList(modelSearch.value);
+                                modelSearch.onblur = () => { modelDropdown.style.display = 'none'; };
+                                modelSearch.onkeydown = (ev) => {
+                                    if (ev.key === 'Enter') {
+                                        ev.preventDefault();
+                                        modelDropdown.style.display = 'none';
+                                        const val = modelSearch.value.trim();
+                                        if (val && active) {
+                                            fetch('/api/components/cortex/model', {
+                                                method: 'POST',
+                                                headers: { 'Content-Type': 'application/json' },
+                                                body: JSON.stringify({ engine: active.name, model: val })
+                                            }).then((res) => {
+                                                if (!res.ok) throw new Error('HTTP ' + res.status);
+                                                active.current_model = val;
+                                                if (window.showToast) window.showToast('Saved', false);
+                                            }).catch((err) => {
+                                                console.error('[synth_webui] Failed to set model', err);
+                                            });
                                         }
-                                    });
-                                    modelSearch.dataset.bound = '1';
-                                }
+                                    } else if (ev.key === 'Escape') {
+                                        modelDropdown.style.display = 'none';
+                                        modelSearch.blur();
+                                    }
+                                };
                             } else {
                                 modelPicker.style.display = 'none';
                             }
@@ -3454,6 +3455,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         // --- Per-endpoint extra config editor (external endpoints only) ---
                         const cfgWrap = document.getElementById('cortex-engine-config-wrap');
                         const cfgStatus = document.getElementById('cortex-engine-config-status');
+                        _engineCfgActive = null;
                         if (cfgWrap) {
                             if (active && active.is_external && active.endpoint_id != null) {
                                 cfgWrap.style.display = '';
@@ -3484,13 +3486,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         });
 
                         // Bind change handler
-                        if (!cortexKindSelect.dataset.bound) {
-                            cortexKindSelect.addEventListener('change', () => {
-                                const kind = cortexKindSelect.value;
-                                renderForCortex(kind);
-                            });
-                            cortexKindSelect.dataset.bound = '1';
-                        }
+                        cortexKindSelect.onchange = () => renderForCortex(cortexKindSelect.value);
                     }
 
                     // Initial render
@@ -3518,8 +3514,8 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         engineSelect.dataset.bound = '1';
                     }
 
-                    if (engineLoginBtn && !engineLoginBtn.dataset.bound) {
-                            engineLoginBtn.addEventListener('click', async () => {
+                    if (engineLoginBtn) {
+                            engineLoginBtn.onclick = async () => {
                                 const selected = engineSelect.value;
                                 if (!selected) return;
                                 try {
@@ -3545,8 +3541,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                                     console.error('[synth_webui] Failed to start cortex login', e);
                                     alert('Cortex login flow failed to start.');
                                 }
-                            });
-                            engineLoginBtn.dataset.bound = '1';
+                            };
                         }
 
                     // Shared config-row builder used by both the classic details list and

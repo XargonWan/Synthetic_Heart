@@ -171,6 +171,7 @@ CAPABILITY_TEXT: dict[str, str] = {
     "vessel.connector": "Connect SyntH to a game or virtual world.",
     "extensions.list": "See which extensions are installed.",
     "time.house_zone": "Read the house time zone.",
+    "turn.read_text": "Read message text and replies in turn hooks, including private chats.",
     "legacy.read": "Read old settings of the plugin it replaces (only the keys it names).",
     "ui.panel": "Show a panel in the WebUI.",
     "commands.register": "Add slash commands (e.g. /diary) that only you, the operator, can run.",

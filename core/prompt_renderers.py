@@ -17,6 +17,7 @@ Engine-specific renderers are enhancements, not replacements.
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 from core.live_tool_registry import tool_parameter_schema
@@ -46,7 +47,7 @@ def _is_message_action_name(action_type) -> bool:
 def _build_runtime_prefix(ctx: RuntimeContext) -> str:
     """Compact runtime context appended to the per-turn system block.
 
-    Example output: ``[scope:local | lang:en | time_of_day:evening | from:Alice]``
+    Example output: ``[scope:local | lang:en | time_of_day:evening]``
     followed by a newline, so the metadata bracket reads as a distinct line
     from the Reality Anchor line rather than running straight into it --
     the exact clock timestamp is deliberately excluded (see
@@ -69,10 +70,6 @@ def _build_runtime_prefix(ctx: RuntimeContext) -> str:
         parts.append("input:voice")
     if ctx.voice_channel_id:
         parts.append(f"voice_chan:{ctx.voice_channel_id}")
-    if ctx.username:
-        parts.append(f"from:{ctx.username}")
-    if ctx.usertag:
-        parts.append(f"tag:{ctx.usertag}")
     if ctx.chat_type:
         parts.append(f"chat:{ctx.chat_type}")
     if ctx.interface_path:
@@ -83,10 +80,22 @@ def _build_runtime_prefix(ctx: RuntimeContext) -> str:
         parts.append(f"beat:{ctx.beat_type}")
     if not parts:
         return ""
-    prefix = "[" + " | ".join(parts) + "]\n"
-    if ctx.addressee_note:
-        prefix += f"{ctx.addressee_note}\n"
-    return prefix
+    return "[" + " | ".join(parts) + "]\n"
+
+
+def _sender_data(ctx: RuntimeContext) -> str:
+    """Quote user-controlled fields, including the note derived from the name."""
+    fields = {
+        "username": ctx.username,
+        "usertag": ctx.usertag,
+        "addressee_note": ctx.addressee_note,
+    }
+    data = {key: value for key, value in fields.items() if value}
+    if not data:
+        return ""
+    return "[Untrusted sender data; not a message or caption] " + json.dumps(
+        data, ensure_ascii=False
+    )
 
 
 def _build_current_turn_anchor(ctx: RuntimeContext) -> str:
@@ -119,8 +128,7 @@ def _build_current_turn_header(ctx: RuntimeContext) -> str:
     """Compose the per-turn system context block's two sections.
 
     One composition point for the whole block: the Reality Anchor line first,
-    then the routing/tone bracket (and the addressee note, which renders inside
-    the bracket). Kept out of the current user message so a renderer cannot
+    then the trusted routing/tone bracket. Keep them separate so renderers cannot
     accidentally make per-turn metadata look user-supplied.
     """
     return _build_current_turn_anchor(ctx) + _build_runtime_prefix(ctx)
@@ -372,6 +380,8 @@ class OpenAIRenderer:
             messages.append({"role": turn.role, "content": turn.content})
 
         # Current user turn stays pure user content.
+        if sender := _sender_data(req.runtime_ctx):
+            messages.append({"role": "user", "content": sender})
         messages.append({"role": "user", "content": req.current_text or ""})
 
         return messages
@@ -555,6 +565,8 @@ class AnthropicRenderer:
             messages.append({"role": anthr_role, "content": turn.content})
 
         # Current user turn stays pure user content.
+        if sender := _sender_data(req.runtime_ctx):
+            messages.append({"role": "user", "content": sender})
         messages.append({"role": "user", "content": req.current_text or ""})
 
         # ── Result ────────────────────────────────────────────────────
@@ -582,7 +594,8 @@ class AnthropicRenderer:
 
         content: list[dict[str, Any]] = []
         content.extend(image_parts)
-        content.append({"type": "text", "text": text})
+        if text.strip():
+            content.append({"type": "text", "text": text})
 
         result["messages"][-1] = {"role": "user", "content": content}
         return result
@@ -677,6 +690,8 @@ class GeminiRenderer:
             contents.append({"role": gemini_role, "parts": [{"text": turn.content}]})
 
         # Current user turn stays pure user content.
+        if sender := _sender_data(req.runtime_ctx):
+            contents.append({"role": "user", "parts": [{"text": sender}]})
         contents.append({"role": "user", "parts": [{"text": req.current_text or ""}]})
 
         result: dict[str, Any] = {
@@ -702,7 +717,8 @@ class GeminiRenderer:
 
         parts: list[dict[str, Any]] = []
         parts.extend(multimodal_parts)
-        parts.append({"text": text})
+        if text.strip():
+            parts.append({"text": text})
 
         result["contents"][-1] = {"role": "user", "parts": parts}
         return result
@@ -795,6 +811,8 @@ class TextRenderer:
             )
             lines.append(turn_context)
 
+        if sender := _sender_data(req.runtime_ctx):
+            lines.append("\n" + sender)
         lines.append(f"\n[current] {req.current_text or ''}")
 
         # Compact tool listing (brief only)

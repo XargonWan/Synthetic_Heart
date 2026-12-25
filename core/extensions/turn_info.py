@@ -31,10 +31,12 @@ _INTERNAL_FLAGS = (
 
 
 def session_reads_text(session: Any) -> bool:
-    """Whether the session's manifest opted in to message text and delivered replies."""
+    """Check both the extension's opt-in and the operator's live grant per hook."""
     manifest = getattr(session, "manifest", None)
     permissions = getattr(manifest, "permissions", None)
-    return bool(getattr(permissions, "reads_text", False))
+    return bool(
+        getattr(permissions, "reads_text", False) and session.allowed("turn.read_text")
+    )
 
 
 def turn_snapshot(

@@ -338,7 +338,7 @@ async def test_prompt_text_is_opt_in(env: Env, monkeypatch: pytest.MonkeyPatch) 
     )
     await connect(
         e,
-        manifest("dev/reader", "prompt.contribute", reads_text=True),
+        manifest("dev/reader", "prompt.contribute", "turn.read_text", reads_text=True),
         {"prompt.contribute": lambda params: reader.append(params["turn"]) or []},
         ("prompt.contribute",),
     )
@@ -348,7 +348,13 @@ async def test_prompt_text_is_opt_in(env: Env, monkeypatch: pytest.MonkeyPatch) 
     )
     await collect_prompt_blocks(private_message(), {})
     assert quiet and quiet[0]["text"] == ""
-    assert reader and reader[0]["text"] == "hello"
+    assert reader and reader[0]["text"] == ""
+    e.grants.grant("dev/reader", "turn.read_text")
+    await collect_prompt_blocks(private_message(), {})
+    assert reader[1]["text"] == "hello"
+    e.grants.revoke("dev/reader", "turn.read_text")
+    await collect_prompt_blocks(private_message(), {})
+    assert reader[2]["text"] == ""
 
 
 def test_debrief_is_opt_in_for_turn_text_and_replies() -> None:

@@ -745,8 +745,11 @@ as its ``turn``.
 **Sensitive capabilities.** ``prompt.contribute``, ``debrief.contribute`` and the
 ``recon.instruction`` sub-call of ``recon.contribute`` receive routing metadata,
 ``sender_id`` and action names. Message ``text`` and the delivered ``replies`` are sent
-**only when the extension's manifest sets** ``[permissions] reads_text = true``
-(``Manifest.permissions.reads_text``, default false); otherwise ``text`` is ``""`` and
+**only when** the manifest sets ``[permissions] reads_text = true`` (default false),
+declares ``turn.read_text`` in ``permissions.capabilities`` and the operator grants it.
+Existing extensions need this separate grant even if their hook is already enabled.
+Revocation applies on the next hook call, including private chats. Without consent,
+``text`` is ``""`` and
 ``replies`` is ``[]``. Grant these capabilities deliberately; installing grants nothing.
 
 .. list-table::

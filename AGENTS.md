@@ -494,7 +494,8 @@ only through the JSON-RPC gateway in `core/extensions/`. The hard rules (details
   `web.origin`, `legacy.read`. `prompt.contribute`, `debrief.contribute` and the
   `recon.instruction` sub-call of `recon.contribute` are **sensitive** capabilities:
   they receive routing metadata and action names, and the person's message text and
-  delivered replies only when the manifest sets `[permissions] reads_text = true`. Grant
+  delivered replies only when the manifest sets `[permissions] reads_text = true` and
+  `turn.read_text` is declared and currently granted by the operator. Grant
   them only to extensions trusted with chat content.
 - **Nothing bypasses the message chain.** An interface extension delivers with
   `interfaces.inbound` and sends in `interface.send_message`; the Core owns history,

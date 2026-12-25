@@ -1,3 +1,9 @@
+### fix(turns): require text consent, separate sender data and clear stale Cortex selections
+
+- Extension hooks used to receive private text on manifest opt-in alone. Prompt, Recon, action and Debrief snapshots now also require the declared and currently granted `turn.read_text` capability. Existing readers must update their manifest and obtain consent. Metadata remains available; this does not change delivery outcomes.
+- Prompt renderers separate sender-controlled identity from system instructions and omit empty image text blocks. Role placement is deterministic; model interpretation is not.
+- The Cortex editor no longer uses the first engine for model or configuration changes when the selected scope has no active engine. Switching scopes clears stale controls and handlers.
+
 ### feat(endpoints): Chutes (TEE) provider preset, optional end-to-end encryption and reasoning effort
 
 **Before.** A Chutes endpoint ran as a generic OpenAI-compatible endpoint: the Add Endpoint wizard had no Chutes card, requests had no encrypted transport, model ids that cannot serve E2E had no guardrails, and the thinking toggle could not express a reasoning level.
