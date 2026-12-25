@@ -1151,6 +1151,19 @@ def _pretty_anchor_time(time_val: str) -> str:
         return time_val
 
 
+def _context_note_block(context_section: dict[str, Any]) -> str:
+    """Render the optional extension-owned context note in the current-turn anchor only.
+
+    No extension import: removing the contributing extension leaves temporal grounding
+    unchanged.  The system context never carries this block (it changes every turn and
+    would break prompt-prefix caching).
+    """
+    note = context_section.get("context_note")
+    if not isinstance(note, str) or not note.strip():
+        return ""
+    return "[Context note]\n" + note.strip()[:2600]
+
+
 def _build_current_turn_anchor(context_section: dict[str, Any]) -> str:
     """Build the compact one-line Reality Anchor duplicate for the current turn.
 
@@ -1197,10 +1210,12 @@ def _build_current_turn_anchor(context_section: dict[str, Any]) -> str:
     if location:
         fields.append(location)
 
-    if not fields:
+    context_note = _context_note_block(context_section)
+    if not fields and not context_note:
         return ""
 
-    return f"{_REALITY_ANCHOR_HEADER} " + " · ".join(fields)
+    anchor = f"{_REALITY_ANCHOR_HEADER} " + " · ".join(fields)
+    return anchor.rstrip() + ("\n" + context_note if context_note else "")
 
 
 # Plugin-injected context keys that this renderer knows how to render.
@@ -1259,6 +1274,56 @@ _PLUGIN_CONTEXT_BLOCKS: tuple[tuple[str, str, str | None], ...] = (
     ("pending_retractions", "[Retractions awaiting the trainer]", None),
 )
 
+
+def _render_extension_current_turn_blocks(
+    context_section: dict[str, Any],
+    *,
+    message: Any,
+    interface_name: str | None,
+    interface_path: str | None,
+    is_grillo_internal: bool,
+    beat_type: str = "",
+) -> str:
+    """Pop current-turn blocks contributed by extensions (prompt.contribute) and
+    label them when verified.
+
+    The key is always popped from ``context_section`` so it can never reach the
+    cached system context or the legacy prompt blob unlabelled. It is rendered
+    only when the turn is a non-beat, verified private owner turn (fail closed);
+    the extension gates on the same turn snapshot, but this second gate is the
+    one that decides whether the text reaches the model.
+    """
+    from core.chat_context import is_verified_private_owner_turn
+    from core.extensions.prompt import EXTENSION_CURRENT_TURN_KEY, _clean_text
+
+    raw_ext = context_section.pop(EXTENSION_CURRENT_TURN_KEY, None)
+    if not isinstance(raw_ext, list) or not raw_ext:
+        return ""
+    if is_grillo_internal or str(beat_type or "").strip():
+        return ""
+    if not is_verified_private_owner_turn(message, interface_name, interface_path):
+        return ""
+    blocks: list[str] = []
+    for item in raw_ext[:4]:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label") or "").strip()
+        text = _clean_text(str(item.get("text") or "").strip())
+        end_label = str(item.get("end") or "").strip() or "extension contribution"
+        if not label or not text:
+            continue
+        blocks.append(
+            "["
+            + label
+            + " — external observations, not the user's words]\n"
+            + text
+            + "\n[End "
+            + end_label
+            + "]"
+        )
+    return "\n\n".join(blocks)
+
+
 # Injected keys that some renderer already consumes. The drop detector in
 # ``build_prompt_request`` names the keys outside this set once per process, so a
 # plugin whose block never reaches a prompt stops being invisible. ``weather``
@@ -1298,6 +1363,8 @@ _RENDERED_CONTEXT_KEYS: frozenset[str] = frozenset(
         "capability_drops",
         "recon",
         "recon_instructions",
+        "_extension_current_turn",
+        "context_note",
     }
 ) | frozenset(key for key, _heading, _legacy in _PLUGIN_CONTEXT_BLOCKS)
 
@@ -2239,6 +2306,18 @@ def _assemble_prompt_request(  # noqa: PLR0913
         current_turn_text=text,
     )
 
+    # Current-turn-only extension blocks (prompt.contribute slot current_turn).
+    # Always popped so they never enter the stable system context; rendered into
+    # the current user turn only on verified private owner turns.
+    _current_turn_extension_prefix = _render_extension_current_turn_blocks(
+        context_section,
+        message=message,
+        interface_name=interface_name,
+        interface_path=interface_path,
+        is_grillo_internal=is_grillo_internal,
+        beat_type=beat_type,
+    )
+
     # ── Conversation history ─────────────────────────────────────────────────
     # Group or DM, from what the interface reported on the message (never from
     # one platform's path convention); shared by the history turns, the runtime
@@ -2516,7 +2595,25 @@ def _assemble_prompt_request(  # noqa: PLR0913
 
     _soul_user_prefix = f"{_soul_identity_prefix}{_soul_dsp_prefix}{_soul_delta}"
 
-    _combined_prefix = _soul_user_prefix + _forward_prefix + _reply_quote_prefix
+    if _current_turn_extension_prefix:
+        # Legacy dict-path engines get the same labelled block in the current
+        # input payload; PromptRequest renderers get it in current_text.
+        try:
+            prompt_dict.setdefault("input", {}).setdefault("payload", {})[
+                "current_turn_context"
+            ] = _current_turn_extension_prefix
+        except Exception:
+            pass
+        _current_turn_extension_block = _current_turn_extension_prefix + "\n\n"
+    else:
+        _current_turn_extension_block = ""
+
+    _combined_prefix = (
+        _soul_user_prefix
+        + _forward_prefix
+        + _reply_quote_prefix
+        + _current_turn_extension_block
+    )
 
     return PromptRequest(
         system_instruction=system_instruction,

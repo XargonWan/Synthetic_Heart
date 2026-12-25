@@ -55,6 +55,7 @@ optional = true
 [permissions]
 capabilities = ["interfaces.register", "storage"]
 network = ["api.example.org:443", "*.example.org:8443"]
+reads_text = true
 
 [python]
 requirements = ["httpx>=0.27", "pydantic==2.*"]
@@ -119,6 +120,7 @@ class TestValidManifests:
             True,
         )
         assert m.permissions.capabilities == ("interfaces.register", "storage")
+        assert m.permissions.reads_text is True
         assert m.python_requirements == ("httpx>=0.27", "pydantic==2.*")
         keys = {f.key: f for f in m.config}
         assert keys["API_TOKEN"].sensitive and keys["API_TOKEN"].required
@@ -129,6 +131,7 @@ class TestValidManifests:
         assert m.entry is None
         assert m.provides.interfaces == () and m.provides.actions == ()
         assert m.permissions.capabilities == () and m.permissions.network == ()
+        assert m.permissions.reads_text is False
         assert m.requires.extensions == ()
         assert m.experimental is False
 

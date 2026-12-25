@@ -711,7 +711,12 @@ avatar directly.
        extension's own name): its memories are then left out of passive recall, and an item
        ``{"recall": {"query": ..., "limit": ...}}`` in the answer makes the **Core** recall
        them (SOUL's privacy rules apply, at most five) and put them in the prompt. The
-       extension never reads a memory.
+       extension never reads a memory. A question that needs per-turn state implements
+       ``recon.instruction``: the Core calls it with the turn snapshot and the extension
+       answers ``{"eligible": bool, "instruction": str}``, so it can leave the question
+       out on a turn (a group chat, its feature off) or replace the manifest's static
+       question with one that embeds saved state. This hook is sensitive; its snapshot's
+       ``text`` is empty unless the manifest sets ``[permissions] reads_text = true``.
 
 Two small manifest and SDK pieces go with them. ``message_action`` in
 ``[[provides.interfaces]]`` names the interface's own action that is how it *speaks* (a
@@ -723,6 +728,65 @@ and ``ctx.recon.on_contribute(handler)``. Tests: ``tests/test_extensions_turns_v
 (the API against fakes), ``tests/test_extensions_core_turns_voice.py`` (the Core services),
 ``tests/test_extension_radio_host_process.py`` (a real extension process, a fake station
 and the whole path of one remark).
+
+Prompt blocks, the post-turn hook and one model call
+----------------------------------------------------
+
+A feature that used to be a plugin with ``get_static_injection``, ``on_debrief`` and its
+own small model call gets four small hooks instead of Core access. Every hook receives the
+same **turn snapshot** (``core/extensions/turn_info.py``): ``interface_path``, ``interface``,
+``text`` (at most 4,000 characters; empty unless the manifest asks for it), ``sender_id``,
+``sender_is_bot``, ``chat_kind`` (``"dm"``/``"group"``/``None``), ``chat_type``, ``beat``,
+``beat_type``, ``internal``, ``system``, ``vessel`` and ``owner`` (the Core's verified
+private owner check). The snapshot is built from routing metadata and, only with the
+opt-in, the message text. The action hook (``action.execute``) receives the same snapshot
+as its ``turn``.
+
+**Sensitive capabilities.** ``prompt.contribute``, ``debrief.contribute`` and the
+``recon.instruction`` sub-call of ``recon.contribute`` receive routing metadata,
+``sender_id`` and action names. Message ``text`` and the delivered ``replies`` are sent
+**only when the extension's manifest sets** ``[permissions] reads_text = true``
+(``Manifest.permissions.reads_text``, default false); otherwise ``text`` is ``""`` and
+``replies`` is ``[]``. Grant these capabilities deliberately; installing grants nothing.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 22 54
+
+   * - Method
+     - Capability
+     - Behaviour
+   * - ``prompt.contribute`` (Core to extension)
+     - ``prompt.contribute``
+     - Called while the prompt is built, with ``{"turn": snapshot}``. The extension returns
+       a short list of blocks: ``{"slot": "scene", "text": ...}`` becomes the context
+       note (``context_note``) rendered only in the current-turn Reality Anchor, not in
+       the system context, so the system prefix stays stable for caching;
+       ``{"slot": "current_turn", "label": ..., "end": ..., "text": ...}`` is held back
+       from the system context and rendered in the current user turn only, and only when
+       the Core verifies a non-beat private chat with the interface owner (checked again
+       at render time, fail closed). Block text is sanitised so it cannot forge the
+       closing marker. At most 4 blocks, 4,000 characters each, two seconds to answer;
+       a slow or silent extension contributes nothing. Internal beats are skipped.
+   * - ``debrief.contribute`` (Core to extension)
+     - ``debrief.contribute``
+     - Called after the turn's actions have run (where plugins had ``on_debrief``), with
+       ``turn``, ``replies`` (the message texts actually delivered to that chat, extracted
+       the same way the Core does; never raw model output; empty unless ``reads_text``
+       is set), ``cortex_scope``, ``processed_actions`` and ``failed_actions`` (action
+       names). Thirty seconds are allowed; the work happens off the prompt path.
+   * - ``model.complete``
+     - ``model.complete``
+     - One bounded raw chat completion on the Core's active cortex engine for the given
+       ``scope`` (``""`` base, ``trainer``, ``grillo``, ``vessel``): ``messages`` (at most
+       12, 16,000 characters total), ``max_tokens`` (at most 2,048), ``timeout`` (at most
+       60 s). Returns ``{"text": ...}``. Same scope resolution and model override as
+       Recon and Debrief; at most 30 calls a minute per extension. It is not a persona
+       turn: no tools, no history, no persona prompt.
+
+SDK: ``ctx.prompt.on_contribute(handler)``, ``ctx.debrief.on_contribute(handler)``,
+``ctx.recon.on_instruction(handler)`` and ``await ctx.model.complete(messages, ...)``.
+Tests: ``tests/test_extensions_prompt_debrief_model.py``.
 
 Skins
 -----

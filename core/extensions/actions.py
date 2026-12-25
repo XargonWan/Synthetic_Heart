@@ -434,8 +434,13 @@ class RemoteActionPlugin:
             return {"status": "failed", "message": f"Unknown action {name}"}
         raw = action.get("payload")
         payload = dict(raw) if isinstance(raw, Mapping) else {}
-        beat, beat_type = beat_info(original_message, context)
-        turn = {"beat": beat, "beat_type": beat_type[:60]}
+        from core.extensions.turn_info import session_reads_text, turn_snapshot
+
+        turn = turn_snapshot(
+            original_message,
+            context,
+            include_text=session_reads_text(self._session),
+        )
         staged: list[Any] = []
         try:
             refusal = await self._stage_files(name, payload, staged)
@@ -587,9 +592,22 @@ def register_action_api(
         return given or ctx.manifest.name or ctx.extension_id
 
     async def provide(ctx: CallContext, args: dict[str, Any]) -> dict[str, Any]:
-        specs = clean_specs(args["actions"], ctx.manifest.provides.actions)
+        raw_actions = args["actions"]
+        specs = (
+            {}
+            if isinstance(raw_actions, Mapping) and not raw_actions
+            else clean_specs(raw_actions, ctx.manifest.provides.actions)
+        )
         old = current(ctx.session)["plugin"]
         blocks = dict(old.blocks) if old is not None else {}
+        if not specs and not blocks:
+            # An empty set withdraws the actions (a setting can switch them off
+            # at run time; the extension does not have to reconnect).
+            if old is not None:
+                current(ctx.session)["plugin"] = None
+                forget_blocks(old)
+                await host.unregister(old.name, old)
+            return {"registered": []}
         await replace(ctx, specs, blocks, display_of(ctx, args["display_name"]))
         return {"registered": sorted(specs)}
 

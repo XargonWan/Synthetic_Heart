@@ -1,5 +1,6 @@
 from core import stats_registry, turn_cards
 import asyncio
+import inspect
 import json
 import threading
 import time
@@ -670,9 +671,42 @@ async def gather_recon_contributions(
         log_debug("[recon] No combined recon plugins available; skipping Recon")
         return []
 
-    recon_specs = []
-    for plugin in recon_plugins:
+    async def _plan_for(plugin: Any) -> tuple[bool, str | None]:
         key = str(plugin.get_recon_key())
+        plan_hook = getattr(plugin, "get_recon_plan", None)
+        if not callable(plan_hook):
+            return True, None
+        try:
+            plan = plan_hook(message, context_memory)
+            if inspect.isawaitable(plan):
+                plan = await asyncio.wait_for(plan, timeout=5)
+        except Exception as exc:
+            log_warning(
+                f"[recon] Dynamic question {key} unavailable: {type(exc).__name__}"
+            )
+            return True, None
+        if isinstance(plan, tuple) and len(plan) == 2:
+            plan_eligible, instruction = plan
+            text = (
+                instruction.strip()[:4000]
+                if isinstance(instruction, str) and instruction.strip()
+                else None
+            )
+            return bool(plan_eligible), text
+        return True, None
+
+    plans = await asyncio.gather(*(_plan_for(plugin) for plugin in recon_plugins))
+    recon_specs = []
+    for plugin, (plan_eligible, dynamic_instruction) in zip(recon_plugins, plans):
+        key = str(plugin.get_recon_key())
+        if not plan_eligible:
+            log_debug(
+                f"[recon] Question {key} skipped for this turn by its contributor"
+            )
+            continue
+        if isinstance(dynamic_instruction, str) and dynamic_instruction.strip():
+            recon_specs.append((plugin, key, dynamic_instruction.strip()[:4000]))
+            continue
         try:
             # Pass the message/context so plugins can tailor their instruction
             # (e.g. whether the user attached files). Older plugins take none.

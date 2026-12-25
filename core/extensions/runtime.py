@@ -37,6 +37,7 @@ from core.extensions.protocols import ProtocolHost, attach_protocols
 from core.extensions.recon import ReconHost, attach_recon
 from core.extensions.turns import TurnPort, register_turn_api
 from core.extensions.actions import ActionHost, register_action_api
+from core.extensions.model import register_model_api
 from core.extensions.chats import ChatsPort, register_chats_api
 from core.extensions.legacy_dump import register_legacy_api
 from core.extensions.timezone import TimezonePort, register_timezone_api
@@ -168,6 +169,7 @@ class ExtensionRuntime:
             register_endpoint_api(self.gateway, endpoint_port)
         if turn_port is not None:
             register_turn_api(self.gateway, turn_port)
+        register_model_api(self.gateway)
         if recon_host is not None:
             attach_recon(self.gateway, recon_host, warn=self._warn)
         self.web_hub = WebSocketHub()
