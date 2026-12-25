@@ -1275,6 +1275,62 @@ _PLUGIN_CONTEXT_BLOCKS: tuple[tuple[str, str, str | None], ...] = (
     ("pending_retractions", "[Retractions awaiting the trainer]", None),
 )
 
+# Plugin-injected blocks that belong on the *current user turn* rather than in
+# ``context_summary``. ``context_summary`` is merged into the system message by
+# every renderer and is expected to be stable across turns; workbench cards
+# change whenever another profile publishes and are only for one verified
+# private owner conversation. Core renders these under the ``hermes_workbench``
+# key into the current user turn (PromptRequest.current_text and the legacy
+# input payload) and removes the key from the system-side context on every
+# route. The renderer gate is ``chat_context.is_verified_private_owner_turn``:
+# fail closed when the chat is not a DM or the sender is not the interface's
+# trainer. See tests/hermes_workbench/test_private_work.py.
+_CURRENT_TURN_CONTEXT_BLOCKS: tuple[tuple[str, str], ...] = (
+    (
+        "hermes_workbench",
+        "Hermes workbench — private, this turn only, verified private owner",
+    ),
+)
+
+
+def _render_current_turn_plugin_blocks(
+    context_section: dict[str, Any],
+    *,
+    message: Any,
+    interface_name: str | None,
+    interface_path: str | None,
+    is_grillo_internal: bool,
+    beat_type: str = "",
+) -> str:
+    """Pop current-turn-only plugin blocks and label them when verified.
+
+    The key is always popped from ``context_section`` so it can never reach
+    the cached system context or the legacy prompt blob unlabelled. It is
+    rendered only when the turn is a non-beat, verified private owner turn.
+    """
+    from core.chat_context import is_verified_private_owner_turn
+
+    blocks: list[str] = []
+    verified: bool | None = None
+    for key, label in _CURRENT_TURN_CONTEXT_BLOCKS:
+        raw = context_section.pop(key, None)
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        if is_grillo_internal or str(beat_type or "").strip():
+            continue
+        if verified is None:
+            verified = is_verified_private_owner_turn(
+                message, interface_name, interface_path
+            )
+        if not verified:
+            continue
+        blocks.append(
+            "[" + label + " — external observations, not the user's words]\n"
+            + raw.strip()
+            + "\n[End hermes workbench]"
+        )
+    return "\n\n".join(blocks)
+
 
 def _render_extension_current_turn_blocks(
     context_section: dict[str, Any],
@@ -1367,7 +1423,9 @@ _RENDERED_CONTEXT_KEYS: frozenset[str] = frozenset(
         "_extension_current_turn",
         "context_note",
     }
-) | frozenset(key for key, _heading, _legacy in _PLUGIN_CONTEXT_BLOCKS)
+) | frozenset(key for key, _heading, _legacy in _PLUGIN_CONTEXT_BLOCKS) | frozenset(
+    key for key, _label in _CURRENT_TURN_CONTEXT_BLOCKS
+)
 
 # Keys already reported by the drop detector, so it logs once per process.
 _WARNED_UNRENDERED_KEYS: set[str] = set()
@@ -2319,6 +2377,18 @@ def _assemble_prompt_request(  # noqa: PLR0913
         beat_type=beat_type,
     )
 
+    # Current-turn-only plugin blocks (e.g. Hermes workbench cards). Always
+    # popped so they never enter the stable system context; rendered into the
+    # current user turn only on verified private owner turns.
+    _current_turn_plugin_prefix = _render_current_turn_plugin_blocks(
+        context_section,
+        message=message,
+        interface_name=interface_name,
+        interface_path=interface_path,
+        is_grillo_internal=is_grillo_internal,
+        beat_type=beat_type,
+    )
+
     # ── Conversation history ─────────────────────────────────────────────────
     # Group or DM, from what the interface reported on the message (never from
     # one platform's path convention); shared by the history turns, the runtime
@@ -2596,16 +2666,21 @@ def _assemble_prompt_request(  # noqa: PLR0913
 
     _soul_user_prefix = f"{_soul_identity_prefix}{_soul_dsp_prefix}{_soul_delta}"
 
-    if _current_turn_extension_prefix:
-        # Legacy dict-path engines get the same labelled block in the current
+    if _current_turn_extension_prefix or _current_turn_plugin_prefix:
+        # Legacy dict-path engines get the same labelled blocks in the current
         # input payload; PromptRequest renderers get it in current_text.
+        _current_turn_combined_prefix = "\n\n".join(
+            block
+            for block in (_current_turn_extension_prefix, _current_turn_plugin_prefix)
+            if block
+        )
         try:
             prompt_dict.setdefault("input", {}).setdefault("payload", {})[
                 "current_turn_context"
-            ] = _current_turn_extension_prefix
+            ] = _current_turn_combined_prefix
         except Exception:
             pass
-        _current_turn_extension_block = _current_turn_extension_prefix + "\n\n"
+        _current_turn_extension_block = _current_turn_combined_prefix + "\n\n"
     else:
         _current_turn_extension_block = ""
 
