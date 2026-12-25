@@ -1,3 +1,13 @@
+### refactor(endpoints): move Chutes out of the Core
+
+The provider-specific adapter, preset, smoke client, settings and mandatory
+`chutes-e2ee` / `pqcrypto` dependencies are removed. Install the separate
+Chutes extension and configure its own protocol before switching engines.
+An old endpoint with encryption enabled will refuse plain OpenAI requests;
+no stored keys or endpoint rows are migrated or deleted. Generic reasoning
+controls, provider form toggles and cache accounting remain. Extension protocol
+proxies recheck the grant before sharing files or issuing requests.
+
 ### fix(turns): require text consent, separate sender data and clear stale Cortex selections
 
 - Extension hooks used to receive private text on manifest opt-in alone. Prompt, Recon, action and Debrief snapshots now also require the declared and currently granted `turn.read_text` capability. Existing readers must update their manifest and obtain consent. Metadata remains available; this does not change delivery outcomes.

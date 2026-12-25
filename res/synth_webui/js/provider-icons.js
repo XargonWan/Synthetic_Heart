@@ -22,7 +22,6 @@
         venice: ['<path d="M4 6.5l8 12.5 8-12.5"/><path d="M2.5 21c3 0 3-1.2 6-1.2s3 1.2 6 1.2 3-1.2 6-1.2"/>', '#F5B83D', false],
         zen: ['<path d="M12 3.4a8.6 8.6 0 1 0 8.3 6.4"/>', '#34D399', false],
         custom: ['<path d="M4 7h9M17 7h3M4 17h3M11 17h9M4 12h5M13 12h7"/><circle cx="15" cy="7" r="1.8"/><circle cx="9" cy="17" r="1.8"/><circle cx="11" cy="12" r="1.8"/>', '#9AA0B4', false],
-        chutes: ['<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>', '#E8B23A', false],
     };
 
     // Preset `icon` values and protocol names -> a mark

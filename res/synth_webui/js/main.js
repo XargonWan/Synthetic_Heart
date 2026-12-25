@@ -2740,7 +2740,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
         // switches; number fields as value boxes (empty = keep engine default,
         // the key is omitted on save).
         const ENGINE_CONFIG_FIELDS = [
-            { key: 'reasoning_effort', id: 'cfg-select-reasoning-effort', type: 'select', label: 'Reasoning effort', desc: 'Thinking budget. Default leaves the provider/model default. None requests no reasoning where supported; always-on models such as Chutes GLM-5.3 ignore None and fall back to max, so use Low/High/Max there.', options: [
+            { key: 'reasoning_effort', id: 'cfg-select-reasoning-effort', type: 'select', label: 'Reasoning effort', desc: 'Thinking budget. Default leaves the provider/model default. None requests no reasoning where supported.', options: [
                 { value: '', label: 'Default (provider/model)' },
                 { value: 'none', label: 'None' },
                 { value: 'low', label: 'Low' },
@@ -2756,7 +2756,6 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
             { key: 'force_json_object', id: 'cfg-bool-force-json-object', type: 'bool', label: 'Force JSON object', desc: 'Request response_format={"type":"json_object"}.' },
             { key: 'retry_on_timeout', id: 'cfg-bool-retry-on-timeout', type: 'bool', label: 'Retry on timeout', desc: 'Retry the request when it times out.' },
             { key: 'retry_on_empty', id: 'cfg-bool-retry-on-empty', type: 'bool', label: 'Retry on empty', desc: 'Retry when the provider returns an empty-content 200 (engine default: on).' },
-            { key: 'chutes_e2ee', id: 'cfg-bool-chutes-e2ee', type: 'bool', label: 'End-to-end encryption', desc: 'Chutes only: encrypt prompts and responses client-side (/e2e/invoke). Requires chutes-e2ee and a confidential_compute model.', provider: 'chutes' },
             { key: 'max_tools', id: 'cfg-num-max-tools', type: 'number', label: 'Max tools', desc: 'Cap on native tool definitions (Venice default: 20).', step: 1, min: 0 },
             { key: 'max_tokens', id: 'cfg-num-max-tokens', type: 'number', label: 'Max tokens', desc: 'Cap on completion length. Blank = no cap (or 4096 on local-model endpoints).', step: 1, min: 1 },
             { key: 'timeout', id: 'cfg-num-timeout', type: 'number', label: 'Timeout (s)', desc: 'Per-endpoint request timeout in seconds.', step: 1, min: 1 },
@@ -2838,7 +2837,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
             boolGrid.style.cssText = 'display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:6px 16px;';
             for (const f of ENGINE_CONFIG_FIELDS) {
                 if (f.type !== 'bool') continue;
-                // Provider-specific toggles (e.g. Chutes E2E) render only for
+                // Provider-specific toggles render only for
                 // an endpoint created from that provider preset.
                 if (f.provider && f.provider !== (ec.provider_id || '')) continue;
                 const row = document.createElement('div');

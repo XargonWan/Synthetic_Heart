@@ -93,7 +93,7 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
         self._client: Any = None
         self._last_completion_metadata: dict[str, Any] = {}
         # Labels the cortex-API log and Langfuse trace with the real provider
-        # (e.g. "chutes") instead of the generic wire protocol.
+        # instead of the generic wire protocol.
         self._provider_tag = provider_tag or "openai_compat"
 
     def _engine_tag(self) -> str:
@@ -257,22 +257,6 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
             or label.startswith("venice")
         )
 
-    def _is_chutes_endpoint(self) -> bool:
-        """Return whether this adapter targets the Chutes inference gateway.
-
-        ``probe.get_adapter_for_endpoint`` sets ``provider_tag`` to ``chutes``
-        (plain) or ``chutes_e2ee``; the host is a fallback for hand-built
-        adapters. Chutes needs the vLLM-style ``chat_template_kwargs`` thinking
-        switch, unlike Venice's nested envelope.
-        """
-        if str(getattr(self, "_provider_tag", "") or "").lower().startswith("chutes"):
-            return True
-        try:
-            host = (urlparse(self._base_url).hostname or "").lower()
-        except Exception:
-            host = ""
-        return host == "llm.chutes.ai" or host.endswith(".chutes.ai")
-
     def _resolve_disable_thinking(
         self, kwargs: dict[str, Any], extra_body: dict[str, Any] | None = None
     ) -> bool:
@@ -336,30 +320,7 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
             # not a portable OpenAI-compatible extension.  Drop it for other
             # providers rather than turning a default-off setting into a 400.
             body.pop("venice_parameters", None)
-            if self._is_chutes_endpoint():
-                # Chutes reasoning chutes (GLM, Qwen, DeepSeek, Kimi, ...)
-                # default thinking ON. The provider-facing switch is vLLM's
-                # chat_template_kwargs, not a top-level key: GLM/Qwen templates
-                # read `enable_thinking`, Kimi/MiMo/DeepSeek templates read
-                # `thinking`, and the Chutes gateway normalizes the two. Send
-                # both, but never override a value the endpoint configured.
-                # This travels inside the encrypted payload under E2E too.
-                template_kwargs = body.get("chat_template_kwargs")
-                if not isinstance(template_kwargs, dict):
-                    template_kwargs = {}
-                template_kwargs.setdefault("enable_thinking", not disabled)
-                template_kwargs.setdefault("thinking", not disabled)
-                body["chat_template_kwargs"] = template_kwargs
-                if effort in {"low", "medium", "high", "max"}:
-                    # Chutes/GLM expose low|high|max (GLM-5.3 cannot disable
-                    # thinking at all); map OpenAI's "medium" onto "high".
-                    body["reasoning_effort"] = (
-                        "high" if effort == "medium" else effort
-                    )
-                # "none"/absent: no top-level reasoning_effort. Switchable
-                # models honour chat_template_kwargs=False; always-on models
-                # (GLM-5.3) ignore it and keep their lightest default.
-            elif effort in {"low", "medium", "high"}:
+            if effort in {"low", "medium", "high"}:
                 body["reasoning_effort"] = effort
             elif effort == "none":
                 # vLLM-based OpenAI-compatible servers accept "none" and
@@ -629,7 +590,7 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
                     "completion_tokens": response.usage.completion_tokens or 0,
                     "total_tokens": response.usage.total_tokens or 0,
                 }
-                # Chutes (and other OpenAI-compatible providers) report the
+                # OpenAI-compatible providers can report the
                 # cached-prefix discount here.  core/cortex_api_logger.py reads
                 # this nested shape for the log line and Langfuse's
                 # cache_read_input_tokens, so keep it verbatim.
@@ -880,16 +841,6 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
             capabilities = self._normalize_capabilities(
                 entry.get("capabilities"), spec.get("capabilities")
             )
-            # Chutes declares TEE availability as a top-level boolean on the
-            # /v1/models entry (``confidential_compute: true``).  Keep that
-            # declared boolean so the E2E startup check can filter on it rather
-            # than on a ``-TEE`` name suffix.  Non-boolean/absent values add no
-            # flag; a declared false one is preserved as false.
-            for source in (entry, spec):
-                declared = source.get("confidential_compute")
-                if isinstance(declared, bool):
-                    capabilities["confidential_compute"] = declared
-                    break
             return ModelInfo(
                 id=entry_id,
                 name=str(entry.get("name") or spec.get("name") or entry_id or ""),

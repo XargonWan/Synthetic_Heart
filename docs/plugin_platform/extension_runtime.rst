@@ -911,7 +911,8 @@ extension (``protocol.request``).
 * **What it is given.** The endpoint's name, base URL, default model and extra settings and
   its **decrypted API key**, because it needs the key to speak the protocol. It is given the
   keys of the endpoints that use *its* protocol and of no others, which is what the
-  capability's grant means. It cannot take over a protocol the Core has built in (OpenAI,
+  capability's grant means. The grant is checked again before each request and before
+  staging media. It cannot take over a protocol the Core has built in (OpenAI,
   Gemini, Anthropic and ``custom``: the prompt and tool rendering is built around those
   dialects).
 * **Files, not blobs.** Audio and images do not travel in a message: the Core stages a file

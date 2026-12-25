@@ -32,7 +32,6 @@ def test_the_plain_apis_are_the_openai_compatible_ones_and_claude() -> None:
         "venice",
         "custom",
         "anthropic",
-        "chutes",
     }
 
 

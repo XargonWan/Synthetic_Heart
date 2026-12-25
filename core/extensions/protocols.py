@@ -108,6 +108,12 @@ def _model_info(raw: Any) -> Any:
     )
 
 
+def _require_protocol(session: Session) -> None:
+    # The adapter can outlive a grant. Check before staging media as well as RPC.
+    if not session.allowed(CAP_PROTOCOL):
+        raise RpcError(ErrorCode.PERMISSION_DENIED, "endpoints.protocol is not granted")
+
+
 class _Files:
     """Moving audio and images across the boundary as files."""
 
@@ -116,6 +122,7 @@ class _Files:
 
     async def send(self, data: bytes, suffix: str) -> tuple[str, Callable[[], None]]:
         """Stage ``data`` for the extension; returns its path and a cleanup function."""
+        _require_protocol(self._session)
         if self._media is None:
             raise RpcError(
                 ErrorCode.INTERNAL_ERROR, "files are not enabled on this Core"
@@ -189,6 +196,7 @@ def adapter_class() -> type:
             return op in self._spec.ops
 
         async def _ask(self, op: str, args: dict[str, Any]) -> Any:
+            _require_protocol(self._session)
             params = {
                 "protocol": self._spec.name,
                 "op": op,

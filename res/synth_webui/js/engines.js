@@ -654,8 +654,7 @@
 
     // Render provider-specific fields (preset.extra_fields) into step 2.
     // `values` overrides each field's default (used when editing an endpoint).
-    // Supported types: "text", "select", "toggle" (a real boolean checkbox,
-    // used by the Chutes E2E encryption capability).
+    // Supported types: "text", "select", "toggle" (a boolean checkbox).
     function renderExtraFields(fields, values) {
         const container = document.getElementById('ext-ep-extra-fields');
         if (!container) return;

@@ -447,7 +447,7 @@ class ExternalCortexEngine(AIPluginBase):
             # newer control and wins over the legacy booleans: "none" means
             # no reasoning, any other level opts in at that effort.
             effort = extra.get("reasoning_effort")
-            if isinstance(effort, str) and effort.strip():
+            if isinstance(effort, str) and effort.strip().lower() not in {"", "default"}:
                 effort = effort.strip().lower()
                 kwargs["reasoning_effort"] = effort
                 kwargs["enable_thinking"] = effort != "none"

@@ -1731,9 +1731,23 @@ def test_thinking_is_opt_in_and_native_tools_are_per_endpoint():
     assert legacy_override._native_tools_enabled() is False
 
 
+def test_provider_tag_does_not_change_openai_reasoning():
+    adapter = OpenAICompatAdapter("https://example.invalid", provider_tag="example")
+    body = {}
+    adapter._resolve_disable_thinking({"reasoning_effort": "medium"}, body)
+    assert body == {"reasoning_effort": "medium"}
+
+
 def test_reasoning_effort_drives_the_thinking_alias():
     """The effort dropdown wins over the legacy enable_thinking bool."""
     from core.external_endpoints.bridges.cortex_bridge import ExternalCortexEngine
+
+    default = ExternalCortexEngine(
+        _openai_endpoint({"reasoning_effort": "default"}), cast(Any, SimpleNamespace())
+    )
+    assert default._extra_api_kwargs() == ExternalCortexEngine(
+        _openai_endpoint({}), cast(Any, SimpleNamespace())
+    )._extra_api_kwargs()
 
     low = ExternalCortexEngine(
         _openai_endpoint({"reasoning_effort": "low", "enable_thinking": False}),

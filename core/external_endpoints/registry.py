@@ -459,30 +459,7 @@ class ExternalEndpointRegistry:
             if status == "success" and models and ep.default_model is None:
                 from core.external_endpoints.model_choice import select_default_model
 
-                chosen = select_default_model(
-                    models,
-                    pinned_model=(ep.extra_config or {}).get("pinned_model"),
-                )
-                # E2E startup check: the probe's GET /v1/models result is the
-                # attested listing.  Filter on the declared
-                # ``confidential_compute`` boolean, not on a ``-TEE`` suffix,
-                # and never auto-select a model outside that set when the
-                # encryption toggle is on.
-                if chosen:
-                    from core.external_endpoints.chutes_e2ee import (
-                        e2ee_enabled,
-                        validate_e2ee_model,
-                    )
-
-                    if e2ee_enabled(ep.extra_config):
-                        try:
-                            validate_e2ee_model(chosen, models_metadata)
-                        except ValueError as exc:
-                            log_warning(
-                                f"[ext_endpoints] E2E startup check rejected "
-                                f"model '{chosen}' for id={endpoint_id}: {exc}"
-                            )
-                            chosen = None
+                chosen = select_default_model(models)
                 if chosen:
                     await self._auto_set_default_model(endpoint_id, chosen)
                     ep = await self.get_endpoint(endpoint_id)
