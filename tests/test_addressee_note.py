@@ -72,11 +72,13 @@ def test_no_note_for_grillo_beats() -> None:
     assert req.runtime_ctx.addressee_note == ""
 
 
-def test_note_renders_into_current_turn_prefix() -> None:
+def test_note_renders_into_system_turn_context() -> None:
     from core.prompt_renderers import OpenAIRenderer
 
     req = _build("Rekku, che ne pensi?")
     messages = OpenAIRenderer(req).render()
+    system_text = messages[0]["content"]
     user_turns = [m for m in messages if m["role"] == "user"]
     assert user_turns, "expected at least one user turn"
-    assert any("YOUR own name" in str(m["content"]) for m in user_turns)
+    assert "YOUR own name" in system_text
+    assert all("YOUR own name" not in str(m["content"]) for m in user_turns)

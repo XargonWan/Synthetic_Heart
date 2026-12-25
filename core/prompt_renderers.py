@@ -44,16 +44,15 @@ def _is_message_action_name(action_type) -> bool:
 
 
 def _build_runtime_prefix(ctx: RuntimeContext) -> str:
-    """Compact runtime context prefix injected at the start of the current turn.
+    """Compact runtime context appended to the per-turn system block.
 
     Example output: ``[scope:local | lang:en | time_of_day:evening | from:Alice]``
     followed by a newline, so the metadata bracket reads as a distinct line
-    from the actual message text rather than running straight into it --
+    from the Reality Anchor line rather than running straight into it --
     the exact clock timestamp is deliberately excluded (see
-    ``test_runtime_prefix_omits_exact_timestamp_from_current_turn``); this is
-    only the coarse time-of-day bucket, which doesn't carry the same
-    stale-quote risk and helps ground turn-of-day judgment right at the
-    point of generation.
+    ``test_runtime_prefix_omits_exact_timestamp``); this is only the coarse
+    time-of-day bucket, which doesn't carry the same stale-quote risk and
+    helps ground turn-of-day judgment right at the point of generation.
     """
     parts: list[str] = []
     if ctx.scope and ctx.scope != "local":
@@ -91,7 +90,7 @@ def _build_runtime_prefix(ctx: RuntimeContext) -> str:
 
 
 def _build_current_turn_anchor(ctx: RuntimeContext) -> str:
-    """Compact Reality Anchor restated on its own line above the current turn.
+    """Compact Reality Anchor restated in the per-turn system context block.
 
     ``PromptRequest.context_summary`` carries the full ``[SYSTEM: REALITY
     ANCHOR]`` block, but every renderer merges that into the *system* message —
@@ -102,11 +101,12 @@ def _build_current_turn_anchor(ctx: RuntimeContext) -> str:
 
     ``RuntimeContext.reality_anchor`` (built by ``core.prompt_engine``, from the
     same helpers that build the system block, so the two cannot drift) is those
-    same facts compressed to one line. Rendering it directly above the current
-    user turn keeps the temporal grounding at the point of generation.
+    same facts compressed to one line. Renderers append it to the end of the
+    system context rather than the current user message. Putting these facts in
+    the user turn let models read their own date and emotion values as content
+    the user, or an attached image, had sent.
 
-    Returns the anchor line followed by a newline, so it stays a distinct line
-    from the routing bracket and the message text, or ``""`` when the request
+    Returns the anchor line followed by a newline, or ``""`` when the request
     carries no anchor.
     """
     anchor = str(ctx.reality_anchor or "").strip()
@@ -116,18 +116,40 @@ def _build_current_turn_anchor(ctx: RuntimeContext) -> str:
 
 
 def _build_current_turn_header(ctx: RuntimeContext) -> str:
-    """Everything that sits above the current user turn's own text.
+    """Compose the per-turn system context block's two sections.
 
-    One composition point for the whole header — the Reality Anchor line first,
+    One composition point for the whole block: the Reality Anchor line first,
     then the routing/tone bracket (and the addressee note, which renders inside
-    the bracket) — so a renderer cannot accidentally place one without the other,
-    and so a future line has an obvious home.
+    the bracket). Kept out of the current user message so a renderer cannot
+    accidentally make per-turn metadata look user-supplied.
     """
     return _build_current_turn_anchor(ctx) + _build_runtime_prefix(ctx)
 
 
+def _build_turn_context_block(ctx: RuntimeContext) -> str:
+    """Strip padding so callers can append the turn context cleanly."""
+    return _build_current_turn_header(ctx).strip()
+
+
+def _build_system_text(req: PromptRequest) -> str:
+    """Return system-role text: instruction + context summary + turn context.
+
+    The compact Reality Anchor and runtime bracket are system metadata. They
+    stay in the system role so image-only turns do not present them as text the
+    user or the image supplied.
+    """
+    parts: list[str] = []
+    if req.system_instruction:
+        parts.append(req.system_instruction)
+    if req.context_summary:
+        parts.append(req.context_summary)
+    turn_context = _build_turn_context_block(req.runtime_ctx)
+    if turn_context:
+        parts.append(turn_context)
+    return "\n\n".join(parts)
+
+
 def _build_multimodal_turn_text(
-    ctx: RuntimeContext,
     current_text: str,
     multimodal_parts: list[dict[str, Any]],
 ) -> str:
@@ -136,14 +158,11 @@ def _build_multimodal_turn_text(
     Image-only turns are especially prone to hallucinated details when they carry
     no user caption. Add a short grounding instruction so OpenAI-compatible
     models describe only visible content instead of filling gaps from prior chat
-    context.
+    context. The per-turn anchor and runtime bracket remain in the system
+    instruction, not here, so the model does not attribute them to the image.
     """
 
     segments: list[str] = []
-
-    header = _build_current_turn_header(ctx).strip()
-    if header:
-        segments.append(header)
 
     user_text = current_text.strip()
     image_count = sum(1 for part in multimodal_parts if part.get("type") == "image_url")
@@ -344,21 +363,16 @@ class OpenAIRenderer:
         messages: list[dict[str, Any]] = []
 
         # System message = stable persona/rules + moderately-stable context
-        system_content = req.system_instruction
-        if req.context_summary:
-            system_content = system_content + "\n\n" + req.context_summary
+        # + the per-turn Reality Anchor and runtime bracket.
+        system_content = _build_system_text(req)
         messages.append({"role": "system", "content": system_content})
 
         # Past turns — preserve them as proper user/assistant pairs
         for turn in req.conversation_history:
             messages.append({"role": turn.role, "content": turn.content})
 
-        # Current user turn: the Reality Anchor line (when the turn carries
-        # temporal facts) on its own line, then the compact runtime prefix.
-        current_content = _build_current_turn_header(req.runtime_ctx) + (
-            req.current_text or ""
-        )
-        messages.append({"role": "user", "content": current_content})
+        # Current user turn stays pure user content.
+        messages.append({"role": "user", "content": req.current_text or ""})
 
         return messages
 
@@ -383,7 +397,6 @@ class OpenAIRenderer:
             return messages
 
         text = _build_multimodal_turn_text(
-            self.req.runtime_ctx,
             self.req.current_text or "",
             multimodal_parts,
         )
@@ -529,17 +542,20 @@ class AnthropicRenderer:
             # Context summary is moderately dynamic — no cache_control
             system_blocks.append({"type": "text", "text": req.context_summary})
 
+        turn_context = _build_turn_context_block(req.runtime_ctx)
+        if turn_context:
+            # Per-turn Reality Anchor and runtime bracket. Kept in the system
+            # role, separate from the current user message, and uncached.
+            system_blocks.append({"type": "text", "text": turn_context})
+
         # ── Messages ──────────────────────────────────────────────────
         messages: list[dict[str, Any]] = []
         for turn in req.conversation_history:
             anthr_role = "assistant" if turn.role == "assistant" else "user"
             messages.append({"role": anthr_role, "content": turn.content})
 
-        # Current user turn
-        current_text = _build_current_turn_header(req.runtime_ctx) + (
-            req.current_text or ""
-        )
-        messages.append({"role": "user", "content": current_text})
+        # Current user turn stays pure user content.
+        messages.append({"role": "user", "content": req.current_text or ""})
 
         # ── Result ────────────────────────────────────────────────────
         result: dict[str, Any] = {
@@ -562,8 +578,7 @@ class AnthropicRenderer:
         if not image_parts or not result.get("messages"):
             return result
 
-        prefix = _build_current_turn_header(self.req.runtime_ctx)
-        text = prefix + (self.req.current_text or "")
+        text = self.req.current_text or ""
 
         content: list[dict[str, Any]] = []
         content.extend(image_parts)
@@ -651,10 +666,9 @@ class GeminiRenderer:
         """
         req = self.req
 
-        # System instruction text
-        sys_text = req.system_instruction
-        if req.context_summary:
-            sys_text = sys_text + "\n\n" + req.context_summary
+        # System instruction text (includes the per-turn anchor and runtime
+        # bracket, so they never ride inside the current user turn).
+        sys_text = _build_system_text(req)
 
         # Conversation history
         contents: list[dict[str, Any]] = []
@@ -662,11 +676,8 @@ class GeminiRenderer:
             gemini_role = "model" if turn.role == "assistant" else "user"
             contents.append({"role": gemini_role, "parts": [{"text": turn.content}]})
 
-        # Current user turn
-        current_text = _build_current_turn_header(req.runtime_ctx) + (
-            req.current_text or ""
-        )
-        contents.append({"role": "user", "parts": [{"text": current_text}]})
+        # Current user turn stays pure user content.
+        contents.append({"role": "user", "parts": [{"text": req.current_text or ""}]})
 
         result: dict[str, Any] = {
             "system_instruction_text": sys_text,
@@ -687,8 +698,7 @@ class GeminiRenderer:
         if not multimodal_parts or not result.get("contents"):
             return result
 
-        prefix = _build_current_turn_header(self.req.runtime_ctx)
-        text = prefix + (self.req.current_text or "")
+        text = self.req.current_text or ""
 
         parts: list[dict[str, Any]] = []
         parts.extend(multimodal_parts)
@@ -778,8 +788,14 @@ class TextRenderer:
                 tag = "assistant" if turn.role == "assistant" else "user"
                 lines.append(f"[{tag}] {turn.content}")
 
-        prefix = _build_current_turn_header(req.runtime_ctx)
-        lines.append(f"\n[current] {prefix}{req.current_text or ''}")
+        turn_context = _build_turn_context_block(req.runtime_ctx)
+        if turn_context:
+            lines.append(
+                "\n--- Current Turn Context (system metadata, not user message) ---"
+            )
+            lines.append(turn_context)
+
+        lines.append(f"\n[current] {req.current_text or ''}")
 
         # Compact tool listing (brief only)
         if req.tool_declarations:

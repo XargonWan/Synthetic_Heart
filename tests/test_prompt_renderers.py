@@ -127,25 +127,29 @@ class TestOpenAIRenderer:
         assert messages[-1]["role"] == "user"
         assert "How are you?" in messages[-1]["content"]
 
-    def test_runtime_prefix_injected_in_current_turn(self) -> None:
+    def test_runtime_prefix_injected_in_system_message(self) -> None:
         req = _basic_request()
         renderer = OpenAIRenderer(req)
         messages = renderer.render()
+        system = messages[0]["content"]
         last = messages[-1]["content"]
-        # Runtime context prefix should appear before the text
-        assert "from:Tester" in last or "Tester" in last
+        # Runtime context belongs to the system role, never the user turn.
+        assert "from:Tester" in system
+        assert "lang:en" in system
+        assert "[lang:en" not in last
+        assert last == "How are you?"
 
-    def test_runtime_prefix_omits_exact_timestamp_from_current_turn(self) -> None:
+    def test_runtime_prefix_omits_exact_timestamp_from_system_message(self) -> None:
         req = _basic_request()
         req.runtime_ctx.timestamp = "2026-04-20 17:43 CEST (15:43 UTC)"
         renderer = OpenAIRenderer(req)
 
         messages = renderer.render()
 
-        last = messages[-1]["content"]
-        assert "2026-04-20 17:43 CEST" not in last
-        assert "lang:en" in last
-        assert "from:Tester" in last
+        system = messages[0]["content"]
+        assert "2026-04-20 17:43 CEST" not in system
+        assert "lang:en" in system
+        assert "from:Tester" in system
 
     def test_runtime_prefix_includes_time_of_day(self) -> None:
         req = _basic_request()
@@ -154,7 +158,8 @@ class TestOpenAIRenderer:
 
         messages = renderer.render()
 
-        assert "time_of_day:evening" in messages[-1]["content"]
+        assert "time_of_day:evening" in messages[0]["content"]
+        assert "time_of_day:evening" not in messages[-1]["content"]
 
     def test_runtime_prefix_includes_chat_type(self) -> None:
         req = _basic_request()
@@ -163,7 +168,8 @@ class TestOpenAIRenderer:
 
         messages = renderer.render()
 
-        assert "chat:dm" in messages[-1]["content"]
+        assert "chat:dm" in messages[0]["content"]
+        assert "chat:dm" not in messages[-1]["content"]
 
     def test_runtime_prefix_omits_chat_type_when_unset(self) -> None:
         req = _basic_request()
@@ -171,19 +177,16 @@ class TestOpenAIRenderer:
 
         messages = renderer.render()
 
-        assert "chat:" not in messages[-1]["content"]
+        assert "chat:" not in messages[0]["content"]
 
-    def test_runtime_prefix_separated_from_text_by_newline(self) -> None:
+    def test_current_turn_kept_separate_from_system_runtime_prefix(self) -> None:
         req = _basic_request()
         renderer = OpenAIRenderer(req)
 
         messages = renderer.render()
-        last = messages[-1]["content"]
 
-        assert last.startswith("[")
-        bracket_end = last.index("]")
-        assert last[bracket_end + 1] == "\n"
-        assert last.endswith("How are you?")
+        assert messages[-1]["content"] == "How are you?"
+        assert messages[0]["content"].endswith("]")
 
     def test_no_tools_when_disabled(self) -> None:
         req = _basic_request(supports_tool_calling=False)
@@ -746,13 +749,13 @@ class TestTextRenderer:
 
 
 # ---------------------------------------------------------------------------
-# Reality Anchor on the current turn
+# Reality Anchor and runtime context live in the system role
 #
-# The full `[SYSTEM: REALITY ANCHOR]` block rides in the system message —
-# measured live at character 11 115 of a 15 406-character system message, so
-# roughly 11 000 characters away from the text being generated. These tests pin
-# the compact duplicate that every renderer places directly above the current
-# user turn.
+# The full `[SYSTEM: REALITY ANCHOR]` block rides in the system message, and
+# the compact per-turn duplicate used to be pasted into the current user turn.
+# On image-only turns models then read their own date/emotion metadata as text
+# the user or the image had supplied. These tests pin the block to the system
+# surface on every renderer path and require the user turn to stay clean.
 # ---------------------------------------------------------------------------
 
 ANCHOR_LINE = (
@@ -777,11 +780,50 @@ def _anchored_request() -> PromptRequest:
     return req
 
 
+def _system_context_texts(req: PromptRequest) -> list[tuple[str, str]]:
+    """System-role text from EVERY renderer path, labelled."""
+    out: list[tuple[str, str]] = []
+
+    openai_msgs = OpenAIRenderer(req).render()
+    out.append(("openai", openai_msgs[0]["content"]))
+
+    openai_mm = OpenAIRenderer(req).render_with_multimodal([_IMAGE_PART])
+    out.append(("openai.multimodal", openai_mm[0]["content"]))
+
+    anthropic = AnthropicRenderer(req).render()
+    out.append(
+        (
+            "anthropic",
+            "\n".join(block["text"] for block in anthropic["system"]),
+        )
+    )
+
+    anthropic_img = AnthropicRenderer(req).render_with_image_parts(
+        [_ANTHROPIC_IMAGE_PART]
+    )
+    out.append(
+        (
+            "anthropic.image",
+            "\n".join(block["text"] for block in anthropic_img["system"]),
+        )
+    )
+
+    gemini = GeminiRenderer(req).render()
+    out.append(("gemini", gemini["system_instruction_text"]))
+
+    gemini_mm = GeminiRenderer(req).render_with_multimodal([_GEMINI_IMAGE_PART])
+    out.append(("gemini.multimodal", gemini_mm["system_instruction_text"]))
+
+    out.append(("text", TextRenderer(req).render()))
+
+    return out
+
+
 def _current_turn_texts(req: PromptRequest) -> list[tuple[str, str]]:
     """The current-turn text from EVERY renderer path, labelled.
 
-    Enumerated so a renderer that forgets the anchor is a visible failure rather
-    than an untested path.
+    Enumerated so a renderer that leaks turn metadata into the user turn is a
+    visible failure rather than an untested path.
     """
     out: list[tuple[str, str]] = []
 
@@ -807,19 +849,57 @@ def _current_turn_texts(req: PromptRequest) -> list[tuple[str, str]]:
     gemini_mm = GeminiRenderer(req).render_with_multimodal([_GEMINI_IMAGE_PART])
     out.append(("gemini.multimodal", gemini_mm["contents"][-1]["parts"][-1]["text"]))
 
-    out.append(("text", TextRenderer(req).render()))
+    text = TextRenderer(req).render()
+    current_line = text.split("[current] ", 1)[1].splitlines()[0]
+    out.append(("text.current", current_line))
 
     return out
 
 
-def test_anchor_renders_above_the_current_turn_on_every_renderer_path() -> None:
-    """The anchor line precedes the routing bracket, on all seven paths."""
-    for label, text in _current_turn_texts(_anchored_request()):
-        assert ANCHOR_LINE in text, f"{label}: anchor line missing from the turn"
+def test_anchor_renders_in_system_context_not_current_turn_on_every_renderer_path() -> (
+    None
+):
+    """Every renderer puts the anchor and bracket in system context only."""
+    req = _anchored_request()
+    for label, text in _system_context_texts(req):
+        assert ANCHOR_LINE in text, f"{label}: anchor line missing from system context"
         assert "[lang:en" in text, f"{label}: routing bracket missing"
         assert text.index(ANCHOR_LINE) < text.index("[lang:en"), (
             f"{label}: the anchor must come before the routing bracket"
         )
+    for label, text in _current_turn_texts(req):
+        assert ANCHOR_LINE not in text, f"{label}: anchor leaked into user content"
+        assert "[lang:en" not in text, (
+            f"{label}: routing bracket leaked into user content"
+        )
+
+
+def test_image_only_turn_does_not_put_turn_context_in_user_content() -> None:
+    """Regression: an image-only turn must not carry its own metadata as text.
+
+    Gemini read the user-turn anchor and emotion values as content the snow
+    photo contained. System role only, with the vision frame left in the user
+    turn to ground the image.
+    """
+    req = _anchored_request()
+    req.runtime_ctx.emotions = "neutral 5.0, relaxed 4.1"
+    req.current_text = ""
+
+    openai_msgs = OpenAIRenderer(req).render_with_multimodal([_IMAGE_PART])
+    assert ANCHOR_LINE in openai_msgs[0]["content"]
+    assert "emotions:" in openai_msgs[0]["content"]
+    user_parts = openai_msgs[-1]["content"]
+    user_text = next(part["text"] for part in user_parts if part["type"] == "text")
+    assert ANCHOR_LINE not in user_text
+    assert "[VISION:" in user_text
+
+    gemini_msgs = GeminiRenderer(req).render_with_multimodal([_GEMINI_IMAGE_PART])
+    assert ANCHOR_LINE in gemini_msgs["system_instruction_text"]
+    assert "emotions:" in gemini_msgs["system_instruction_text"]
+    gemini_user_text = gemini_msgs["contents"][-1]["parts"][-1]["text"]
+    assert ANCHOR_LINE not in gemini_user_text
+    assert "[VISION:" not in gemini_user_text
+    assert gemini_msgs["contents"][-1]["parts"][0] == _GEMINI_IMAGE_PART
 
 
 def test_anchor_keeps_the_clock_out_of_the_routing_bracket() -> None:
@@ -833,13 +913,16 @@ def test_anchor_keeps_the_clock_out_of_the_routing_bracket() -> None:
     req = _anchored_request()
     req.runtime_ctx.timestamp = "2026-04-20 17:43 CEST (15:43 UTC)"
 
-    last = OpenAIRenderer(req).render()[-1]["content"]
+    messages = OpenAIRenderer(req).render()
+    system = messages[0]["content"]
+    current = messages[-1]["content"]
 
-    assert "2026-04-20 17:43 CEST" not in last, (
+    assert "2026-04-20 17:43 CEST" not in system, (
         "the bracket leaked an absolute timestamp"
     )
-    assert "11:42 AM" in last, "the anchor lost the clock"
-    assert ANCHOR_LINE in last
+    assert "11:42 AM" in system, "the anchor lost the clock"
+    assert ANCHOR_LINE in system
+    assert ANCHOR_LINE not in current
 
 
 def test_no_anchor_means_no_blank_line() -> None:
@@ -847,10 +930,14 @@ def test_no_anchor_means_no_blank_line() -> None:
     req = _basic_request()
     assert req.runtime_ctx.reality_anchor == ""
 
-    for label, text in _current_turn_texts(req):
-        assert ANCHOR_LINE not in text, f"{label}: renderered an anchor with no data"
-        # The turn must not open with an empty/whitespace line.
-        assert text.lstrip() == text.rstrip() or not text.startswith("\n"), (
-            f"{label}: the turn starts with an empty line"
-        )
+    for label, text in _system_context_texts(req):
+        assert ANCHOR_LINE not in text, f"{label}: rendered an anchor with no data"
+        assert not text.startswith("\n"), f"{label}: context starts with an empty line"
         assert "[lang:en" in text, f"{label}: routing bracket missing"
+
+    for label, text in _current_turn_texts(req):
+        assert ANCHOR_LINE not in text, f"{label}: rendered an anchor with no data"
+        assert "[lang:en" not in text, (
+            f"{label}: routing bracket leaked into user content"
+        )
+        assert not text.startswith("\n"), f"{label}: the turn starts with an empty line"

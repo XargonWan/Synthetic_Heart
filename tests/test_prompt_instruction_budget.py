@@ -309,16 +309,17 @@ async def test_persona_is_emitted_verbatim_ahead_of_the_instruction_block(
     )
 
 
-async def test_temporal_facts_reach_the_current_turn_as_an_anchor_line(
+async def test_temporal_facts_reach_the_system_context_as_an_anchor_line(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """End to end: injected temporal fields become an anchor at the turn.
+    """End to end: injected temporal fields stay in the system context.
 
     The authoritative temporal facts are supplied as static injections (the time
     plugin's shape). They must reach the model twice: as the full block in the
-    system message, and as the compact per-turn line above the current message —
-    because on a long conversation the system block sits thousands of characters
-    away from the text being generated, which is what the duplication is for.
+    system message, and as the compact per-turn line at the end of that system
+    context. The compact duplicate must not be pasted into the current user
+    message; models read it as user-supplied content, and on image-only turns
+    treated it as text the image contained.
     """
     from core.prompt_engine import build_prompt_request
     from core.prompt_renderers import OpenAIRenderer
@@ -356,13 +357,19 @@ async def test_temporal_facts_reach_the_current_turn_as_an_anchor_line(
     assert prompt_request.runtime_ctx.reality_anchor == expected
 
     messages = OpenAIRenderer(prompt_request).render()
-    current_turn = messages[-1]["content"]
-    assert current_turn.startswith(expected + "\n"), (
-        "the anchor line must open the current turn, on its own line"
-    )
-
-    # ...and the full block is still in the system message, from the same facts.
     system_message = messages[0]["content"]
+    current_turn = messages[-1]["content"]
+
+    assert current_turn == "hi", (
+        "the anchor must not ride inside the current user message"
+    )
+    assert expected in system_message, (
+        "the compact per-turn anchor must be appended to the system context"
+    )
+    assert system_message.rindex(expected) > system_message.index(
+        "- Current Date: Monday, September 21, 2026"
+    ), "the compact anchor must sit at the end of the system context"
+    # ...and the full block is still in the system message, from the same facts.
     assert "[SYSTEM: REALITY ANCHOR]" in system_message
     assert "- Current Date: Monday, September 21, 2026" in system_message
 
