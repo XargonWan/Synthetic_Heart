@@ -304,7 +304,7 @@ CHUTES_API_KEY = config_registry.get_var(
 
 CHUTES_MODEL = config_registry.get_var(
     "CHUTES_MODEL",
-    "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
+    "dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE",
     label="Chutes Model",
     description=(
         "Exact Chutes model id. Never 'default', 'default:latency' or a "

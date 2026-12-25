@@ -1,3 +1,13 @@
+### feat(endpoints): Chutes (TEE) provider preset, optional end-to-end encryption and reasoning effort
+
+**Before.** A Chutes endpoint ran as a generic OpenAI-compatible endpoint: the Add Endpoint wizard had no Chutes card, requests had no encrypted transport, model ids that cannot serve E2E had no guardrails, and the thinking toggle could not express a reasoning level.
+
+**Now.** `providers/chutes.json` adds a **Chutes (TEE)** preset (`https://llm.chutes.ai/v1`, Cortex and Iris, pinned model `dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE`) with two provider fields: an opt-in **End-to-end encryption (E2EE)** toggle and a **Pinned model** field. Provider form fields support `type: "toggle"` as a real boolean. `core/external_endpoints/chutes_e2ee.py` holds the direct-account decision and guardrails; `ChutesE2EEAdapter` routes chat, streaming, vision and probe pings through `POST /e2e/invoke` and derives capability probes from model metadata without sending plaintext prompts. `OpenAICompatAdapter` keeps `cached_tokens`, labels Chutes requests for logs and Langfuse, passes `chat_template_kwargs` for thinking-off, and accepts `reasoning_effort`; Engine Configuration exposes a **Reasoning effort** dropdown. The Chutes env vars and smoke client are documented in `.env.example`, `core/config.py`, `docs/compose_env_vars.rst`, `docs/external_endpoints.rst` and `scripts/chutes_client.py`. `chutes-e2ee>=0.1.0` and `pqcrypto<1` are declared, locked dependencies so the toggle works on a normal `uv run` launch.
+
+**Not changed.** E2E stays opt-in and off by default; other OpenAI-compatible providers keep their existing transport, request and probing behaviour. `CHUTES_API_KEY` remains env-only.
+
+**Location.** `providers/chutes.json`, `core/external_endpoints/{chutes_e2ee.py,preset_registry.py,probe.py,registry.py,model_choice.py}`, `core/external_endpoints/adapters/`, `core/config.py`, `res/synth_webui/js/{main.js,engines.js,provider-icons.js}`, `docs/`, `scripts/chutes_client.py`, `tests/test_chutes_e2ee.py`, `tests/test_external_endpoints_adapter.py`.
+
 ### feat(extensions): legacy.read, a read-only snapshot of the old settings for the extension that replaces a plugin
 
 **Before.** Carrying the settings of an old in-tree plugin over to its extension meant a table in `core/extensions/legacy.py` that named the plugin and its keys.

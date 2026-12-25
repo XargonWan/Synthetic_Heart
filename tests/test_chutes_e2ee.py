@@ -131,7 +131,7 @@ def test_env_var_defaults_and_no_key_in_source() -> None:
 
     env_example = (ROOT / ".env.example").read_text(encoding="utf-8")
     assert "CHUTES_API_KEY=" in env_example
-    assert "CHUTES_MODEL=dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE" in env_example
+    assert "CHUTES_MODEL=dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE" in env_example
     assert "CHUTES_BASE_URL=https://llm.chutes.ai/v1" in env_example
     # Empty placeholder in .env.example; no key material anywhere in the repo.
     assert "CHUTES_API_KEY=\n" in env_example.replace("\r\n", "\n")
@@ -163,8 +163,12 @@ def test_chutes_preset_is_exposed_to_the_webui_wizard_and_venice_remains() -> No
 def test_webui_js_renders_the_e2ee_toggle_and_chutes_icon() -> None:
     engines_js = (ROOT / "res/synth_webui/js/engines.js").read_text(encoding="utf-8")
     main_js = (ROOT / "res/synth_webui/js/main.js").read_text(encoding="utf-8")
+    provider_icons_js = (ROOT / "res/synth_webui/js/provider-icons.js").read_text(
+        encoding="utf-8"
+    )
     assert "spec.type === 'toggle'" in engines_js
-    assert "chutes: '🔒'" in engines_js
+    assert "SynthProviderIcons" in engines_js
+    assert "chutes: [" in provider_icons_js
     assert "cfg-bool-chutes-e2ee" in main_js
     assert "'chutes_e2ee'" in main_js
 

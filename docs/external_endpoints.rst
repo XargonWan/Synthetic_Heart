@@ -115,7 +115,7 @@ Chutes (TEE)
 ``providers/chutes.json`` adds Chutes to the preset grid as **Chutes (TEE)**.
 It uses a direct Chutes account (``https://llm.chutes.ai/v1``), OpenAI-compatible
 protocol, and pre-fills Cortex + Iris capabilities, a ``cpk_`` API key, and the
-pinned model ``dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE``. Adding it
+pinned model ``dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE``. Adding it
 registers it as a Cortex engine in the same way as any other external endpoint;
 select it in *Engine Configuration* to use it.
 

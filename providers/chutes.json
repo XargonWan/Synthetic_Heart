@@ -13,7 +13,7 @@
   "suggested_name": "Chutes",
   "suggested_label": "Chutes (TEE)",
   "extra_config": {
-    "pinned_model": "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
+    "pinned_model": "dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE",
     "chutes_e2ee": false,
     "reasoning_effort": "low"
   },
@@ -37,8 +37,8 @@
       "key": "pinned_model",
       "label": "Pinned model",
       "type": "text",
-      "default": "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
-      "placeholder": "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
+      "default": "dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE",
+      "placeholder": "dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE",
       "hint": "Exact model id. Never use default, default:latency or a comma-separated failover alias; only ids whose confidential_compute is true may serve E2E."
     }
   ],

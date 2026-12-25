@@ -49,7 +49,7 @@ from typing import Any
 
 BASE_URL = "https://llm.chutes.ai/v1"
 MANAGEMENT_URL = "https://api.chutes.ai"
-MODEL = "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE"
+MODEL = "dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE"
 CHUTE_ID = "a32a5431-77d3-5cf2-96d6-0b30b48f9a40"
 
 

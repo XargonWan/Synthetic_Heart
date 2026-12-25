@@ -43,7 +43,7 @@ _CHUTES_HOSTS = frozenset({"llm.chutes.ai", "api.chutes.ai"})
 # comma-separated failover alias: the platform may select a Standard Model
 # served by a third party.  If failover is ever required, use only other ids
 # whose ``confidential_compute`` is true.
-PINNED_MODEL = "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE"
+PINNED_MODEL = "dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE"
 CHUTE_ID = "a32a5431-77d3-5cf2-96d6-0b30b48f9a40"
 
 # ``extra_config`` keys set by providers/chutes.json and editable in the WebUI.

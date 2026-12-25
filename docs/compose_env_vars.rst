@@ -55,7 +55,7 @@ Chutes (direct TEE account, see :doc:`external_endpoints`):
   config table or shown in the settings grid). The endpoint wizard keeps its
   own encrypted copy in ``external_endpoints.api_key_enc``.
 - ``CHUTES_MODEL`` — exact pinned model id
-  (``dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE``). Never an aggregate
+  (``dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE``). Never an aggregate
   or failover alias.
 - ``CHUTES_BASE_URL`` — ``https://llm.chutes.ai/v1``. Do not substitute
   ``research-data-opt-in-proxy.chutes.ai``: it records prompts and responses.
