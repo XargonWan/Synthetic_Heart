@@ -3249,6 +3249,17 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         // Populate engine select
                         if (engineSelect) {
                             engineSelect.innerHTML = '';
+                            // If the saved engine is gone and nothing in the list is active,
+                            // the browser would silently display the first option even though
+                            // the backend still holds the stale name. Force an explicit pick.
+                            if (engines.length > 0 && !engines.some((engine) => engine.active)) {
+                                const placeholder = document.createElement('option');
+                                placeholder.value = '';
+                                placeholder.textContent = 'Select a Cortex engine';
+                                placeholder.disabled = true;
+                                placeholder.selected = true;
+                                engineSelect.appendChild(placeholder);
+                            }
                             engines.forEach((engine) => {
                                 const opt = document.createElement('option');
                                 opt.value = engine.name;
