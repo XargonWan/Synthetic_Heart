@@ -12,6 +12,7 @@ from core.voice_tags.canonical import (
     CanonicalSpeech,
     collect_cue_names,
     render_fish,
+    render_fish_scoped_whispers,
 )
 
 
@@ -31,7 +32,7 @@ class FishTagAdapter(SpeechTagAdapter):
     def translate(self, speech: CanonicalSpeech, ctx: VoiceTagContext) -> Translation:
         preserve_scoped = self.supports_scoped(ctx)
         if preserve_scoped:
-            text = speech.raw
+            text = render_fish_scoped_whispers(speech.nodes)
             dropped: tuple[str, ...] = ()
         else:
             text = render_fish(speech.nodes, preserve_scoped=False)

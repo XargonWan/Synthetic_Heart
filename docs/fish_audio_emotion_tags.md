@@ -148,9 +148,15 @@ on eligible models, and finite intensity modifiers (`very`, `extremely`,
 `quite`).
 
 - **Fish Audio** (`voice_tag_dialect()` returns `"fish"`) receives canonical
-  bracket cues unchanged. Scoped tags such as `<whisper>...</whisper>` survive
-  only on `s3-pro`, `s3-pro-free` and `drama-3`; on other Fish models their words
-  stay and the markers are removed.
+  bracket cues unchanged, except bracketed whisper cues (`[whispering]`,
+  `[whisper]`). On `s3-pro`, `s3-pro-free` and `drama-3` the adapter rewrites
+  each bracket whisper span to paired `<whisper>...</whisper>` over that span
+  (through the next cue or the end of the message), because those models keep
+  a leading bracketed whisper active through later emotion and soft-tone cues;
+  ending the scoped span at the next cue lets normal delivery return. Scoped
+  tags such as `<whisper>...</whisper>` survive unchanged on those models; on
+  other Fish models bracket cues pass through and the scope markers are
+  removed while their words stay.
 - **Kitten TTS 2** (`"kitten"`, full `kitten-tts-2-latest` only) receives one
   leading `[emotion]` per sentence from Kitten's ten emotion values, inline
   native sound cues such as `<laugh>` and `<sigh>`, and `(((emphasis)))` for

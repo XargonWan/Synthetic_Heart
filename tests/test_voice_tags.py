@@ -43,9 +43,60 @@ def test_parser_recognizes_every_canonical_bracket_cue() -> None:
             getattr(node, "kind", None) in {"emotion", "tone", "sound", "special"}
             for node in speech.nodes
         ), tag
-        assert _translate(f"Start [{tag}] end.", "fish", "s3-pro-free") == (
-            f"Start [{tag}] end."
+        expected = f"Start [{tag}] end."
+        if tag == "whispering":
+            expected = "Start <whisper>end.</whisper>"
+        assert _translate(f"Start [{tag}] end.", "fish", "s3-pro-free") == expected
+
+
+def test_fish_scoped_models_rewrite_bracket_whisper_spans() -> None:
+    text = (
+        "[whispering] With pleasure, my love. [happy] No skyline, no work. "
+        "[soft tone] So lie back."
+    )
+    expected = (
+        "<whisper>With pleasure, my love.</whisper> [happy] No skyline, no work. "
+        "[soft tone] So lie back."
+    )
+    for model in SCOPED_MODEL_TIERS:
+        assert _translate(text, "fish", model) == expected
+
+    assert (
+        _translate("[whispering] Quiet.", "fish", "s2.1-pro-free")
+        == "[whispering] Quiet."
+    )
+    assert (
+        _translate("[whisper] Quiet [happy] Now.", "fish", "s3-pro-free")
+        == "<whisper>Quiet</whisper> [happy] Now."
+    )
+    assert (
+        _translate(
+            "Say [whispering] this softly. [happy] Then normal.",
+            "fish",
+            "drama-3",
         )
+        == "Say <whisper>this softly.</whisper> [happy] Then normal."
+    )
+    assert (
+        _translate(
+            "[whispering] Quiet. [whispering] Still quiet.",
+            "fish",
+            "s3-pro-free",
+        )
+        == "<whisper>Quiet.</whisper> <whisper>Still quiet.</whisper>"
+    )
+    assert (
+        _translate("[whispering]   [happy] Now.", "fish", "s3-pro-free")
+        == "[happy] Now."
+    )
+    assert (
+        _translate(
+            "Keep <whisper>this</whisper> and [whispering] that. [happy] Done.",
+            "fish",
+            "s3-pro-free",
+        )
+        == "Keep <whisper>this</whisper> and <whisper>that.</whisper> [happy] Done."
+    )
 
 
 def test_parser_recognizes_finite_intensity_modifiers() -> None:

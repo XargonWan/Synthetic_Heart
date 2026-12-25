@@ -377,6 +377,68 @@ def render_fish(nodes: tuple[Node, ...], *, preserve_scoped: bool) -> str:
     return clean_plain_text("".join(parts))
 
 
+_WHISPER_CUE_NAMES = frozenset({"whispering", "whisper"})
+
+
+def render_fish_scoped_whispers(nodes: tuple[Node, ...]) -> str:
+    """Render Fish S3/Drama markup with bracketed whispers made scoped.
+
+    ``s3-pro``, ``s3-pro-free`` and ``drama-3`` keep a leading
+    ``[whispering]`` active through later emotion and soft-tone cues. Express
+    each bracketed whisper as ``<whisper>...</whisper>`` over the same span
+    (until the next cue or end of the message) so the next cue restores
+    normal delivery. All other markup is preserved as written.
+    """
+    parts: list[str] = []
+    whisper_buf: list[str] | None = None
+
+    def flush() -> None:
+        nonlocal whisper_buf
+        if whisper_buf is None:
+            return
+        inner = "".join(whisper_buf)
+        whisper_buf = None
+        core = inner.strip()
+        if not core:
+            parts.append(inner)
+            return
+        leading = inner[: len(inner) - len(inner.lstrip())]
+        trailing = inner[len(inner.rstrip()) :]
+        parts.extend((leading, "<whisper>", core, "</whisper>", trailing))
+
+    def walk(items: tuple[Node, ...]) -> None:
+        nonlocal whisper_buf
+        for node in items:
+            if isinstance(node, Text):
+                if whisper_buf is not None:
+                    whisper_buf.append(node.text)
+                else:
+                    parts.append(node.text)
+            elif isinstance(node, Cue):
+                if whisper_buf is not None:
+                    flush()
+                if node.name in _WHISPER_CUE_NAMES:
+                    whisper_buf = []
+                else:
+                    parts.append(node.raw)
+            elif isinstance(node, Span):
+                if whisper_buf is not None:
+                    flush()
+                parts.append(node.raw_open)
+                walk(node.children)
+                if whisper_buf is not None:
+                    flush()
+                parts.append(node.raw_close)
+            elif isinstance(node, StrayTag):
+                if whisper_buf is not None:
+                    flush()
+                parts.append(node.raw)
+
+    walk(nodes)
+    flush()
+    return clean_plain_text("".join(parts))
+
+
 def iter_nodes(nodes: tuple[Node, ...]) -> Iterator[Node]:
     for node in nodes:
         yield node
@@ -418,5 +480,6 @@ __all__ = [
     "iter_nodes",
     "parse_nodes",
     "render_fish",
+    "render_fish_scoped_whispers",
     "render_plain",
 ]
