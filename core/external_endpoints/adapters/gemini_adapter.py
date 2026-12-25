@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import time as _time
+from copy import deepcopy
 from typing import Any, AsyncIterator
 
 from core.cortex_api_logger import (
@@ -211,6 +212,86 @@ def _messages_to_gemini(
     return "\n".join(system_parts), contents
 
 
+_GEMINI_SCHEMA_TYPE_MAP: dict[str, str] = {
+    "string": "STRING",
+    "integer": "INTEGER",
+    "number": "NUMBER",
+    "boolean": "BOOLEAN",
+    "object": "OBJECT",
+    "array": "ARRAY",
+}
+
+_GEMINI_SCHEMA_PASSTHROUGH_KEYS: tuple[str, ...] = (
+    "description",
+    "enum",
+    "format",
+    "default",
+    "nullable",
+    "minimum",
+    "maximum",
+    "minItems",
+    "maxItems",
+    "minLength",
+    "maxLength",
+    "pattern",
+)
+
+
+def _gemini_parameter_schema(schema: Any) -> Any:
+    """Return *schema* shaped for Gemini function declarations.
+
+    Gemini rejects the whole request when an ``ARRAY`` parameter or nested
+    property lacks an ``items`` schema (``...properties[x].items: missing
+    field``). Agent tool schemas that were flattened to ``type`` +
+    ``description`` hit exactly that. Recursively convert the JSON schema and
+    fill in a string ``items`` schema whenever an array has none.
+    """
+    if not isinstance(schema, dict):
+        return schema
+
+    result: dict[str, Any] = {}
+    raw_type = schema.get("type")
+    if isinstance(raw_type, str):
+        result["type"] = _GEMINI_SCHEMA_TYPE_MAP.get(raw_type.lower(), raw_type)
+    for key in _GEMINI_SCHEMA_PASSTHROUGH_KEYS:
+        if key in schema:
+            result[key] = deepcopy(schema[key])
+
+    items = schema.get("items")
+    if isinstance(items, dict):
+        result["items"] = _gemini_parameter_schema(items)
+    elif isinstance(raw_type, str) and raw_type.lower() == "array":
+        result["items"] = {"type": "STRING"}
+
+    raw_properties = schema.get("properties")
+    if isinstance(raw_properties, dict):
+        result["properties"] = {
+            str(name): _gemini_parameter_schema(field)
+            for name, field in raw_properties.items()
+            if isinstance(field, dict)
+        }
+    elif isinstance(raw_type, str) and raw_type.lower() == "object":
+        result["properties"] = {}
+
+    raw_required = schema.get("required")
+    if isinstance(raw_required, list):
+        result["required"] = [
+            str(name) for name in raw_required if isinstance(name, str)
+        ]
+
+    raw_any_of = schema.get("anyOf")
+    if isinstance(raw_any_of, list):
+        converted_any_of = [
+            _gemini_parameter_schema(option)
+            for option in raw_any_of
+            if isinstance(option, dict)
+        ]
+        if converted_any_of:
+            result["anyOf"] = converted_any_of
+
+    return result
+
+
 def _normalize_gemini_tools_for_sdk(
     raw_tools: Any, types_module: Any
 ) -> list[Any] | None:
@@ -251,6 +332,7 @@ def _normalize_gemini_tools_for_sdk(
                 "type": "OBJECT",
                 "properties": {},
             }
+            parameters = _gemini_parameter_schema(parameters)
             sdk_declarations.append(
                 types_module.FunctionDeclaration(
                     name=name,
