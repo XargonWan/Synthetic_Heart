@@ -1731,11 +1731,17 @@ async def _handle_plugin_action(
         return
 
     for plugin in plugins:
-        plugin_iface = getattr(
-            plugin.__class__,
-            "get_interface_id",
-            lambda: plugin.__class__.__name__.lower(),
-        )()
+        # Resolve on the instance: an extension's RemoteInterface defines it as a
+        # regular method (needs ``self``); in-tree interfaces work either way.
+        _iface_getter = getattr(plugin, "get_interface_id", None)
+        try:
+            plugin_iface = (
+                _iface_getter()
+                if callable(_iface_getter)
+                else plugin.__class__.__name__.lower()
+            )
+        except Exception:
+            plugin_iface = plugin.__class__.__name__.lower()
 
         log_info(
             f"[action_parser] 🔌 Checking plugin: {plugin.__class__.__name__} (plugin_interface: {plugin_iface})"
