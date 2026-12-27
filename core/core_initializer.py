@@ -1113,6 +1113,14 @@ class CoreInitializer:
                 details="Loading Cortex engine",
             )
 
+            from core import cortex_startup
+
+            if await cortex_startup.defer(self.active_cortex):
+                log_info(
+                    f"[core_initializer] Waiting for extension engine {self.active_cortex}"
+                )
+                return
+
             # Import here to avoid circular imports
             from core.plugin_instance import load_plugin
 

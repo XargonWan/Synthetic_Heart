@@ -556,6 +556,11 @@ def split_leading_age_marker(text: str) -> tuple[str, str]:
     return cleaned, " ".join(reversed(found))
 
 
+_CHAT_STAMP = r"\[@(?:[0-9]{12}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{1,2} [0-9]{4}, [0-9]{2}:[0-9]{2})\]"
+_STAMP_START = re.compile(r"^\s*" + _CHAT_STAMP + r"\s*")
+_STAMP_END = re.compile(_CHAT_STAMP + r"\s*$")
+
+
 def strip_leading_age_marker(text: str) -> str:
     """Remove age markers from the start of outbound text.
 
@@ -567,6 +572,15 @@ def strip_leading_age_marker(text: str) -> str:
     text is not a transcription of the prompt format, and removing it would cut
     into something the model actually wrote.
     """
+    if isinstance(text, str) and "[@" in text:
+        # Only the exact machine annotation at a boundary, never inline quotes.
+        while True:
+            cleaned = _STAMP_START.sub("", text)
+            if match := _STAMP_END.search(cleaned):
+                cleaned = cleaned[: match.start()].rstrip()
+            if cleaned == text:
+                break
+            text = cleaned
     return split_leading_age_marker(text)[0]
 
 

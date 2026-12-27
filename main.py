@@ -396,7 +396,9 @@ if __name__ == "__main__":
             try:
                 log_info("[main] Initializing core components...")
                 from core.core_initializer import core_initializer
+                from core import cortex_startup
 
+                cortex_startup.begin()
                 await core_initializer.initialize_all()
                 log_info("[main] Core components initialized successfully")
 
@@ -478,6 +480,8 @@ if __name__ == "__main__":
                 await start_extension_runtime()
             except Exception as e:
                 log_warning(f"[main] Extension runtime could not start: {e}")
+            finally:
+                await cortex_startup.finish(core_initializer._load_cortex_engine)
 
             # 🎯 Display startup summary after all components are ready (this should be the last message)
             log_info("[main] All components initialized, displaying startup summary...")

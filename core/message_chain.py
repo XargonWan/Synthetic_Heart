@@ -170,7 +170,11 @@ def _join_message_texts(texts: list) -> str:
     messages that were originally separate bubbles, and the same joined text
     becomes the audio caption.
     """
-    return "\n\n".join(t for t in texts if isinstance(t, str) and t.strip())
+    from core.history_engine import strip_leading_age_marker
+
+    # Once joined, the first message's trailing stamp would look like an inline quote.
+    cleaned = (strip_leading_age_marker(t) for t in texts if isinstance(t, str))
+    return "\n\n".join(t for t in cleaned if t.strip())
 
 
 def _normalize_message_payload_text(actions: list) -> list:

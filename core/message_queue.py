@@ -1021,6 +1021,9 @@ async def ensure_active_plugin(reason: str) -> Any:
     find. Beats already self-healed this way on a timer; a person talking to Synth
     is at least as deserving, so the one-time load now happens for any message.
     """
+    from core import cortex_startup
+
+    await cortex_startup.wait()
     plugin = plugin_instance.get_plugin()
     if plugin:
         return plugin
