@@ -129,6 +129,14 @@ The endpoint card displays probe status:
 - ``pending``: probe is in progress
 - ``never``: probe has not been run yet
 
+A ping that times out or raises (connection error, TLS error, capacity error)
+is inconclusive: it does not overwrite the endpoint's stored ``cortex``
+capability, so a transient outage cannot deregister the engine from the Cortex
+selector until a manual re-probe confirms it is really gone. The probe still
+reports ``success`` when the model listing succeeded and records the ping error
+in its message. Disabling and re-enabling an endpoint does not re-probe it; use
+the endpoint card's **Probe** button to refresh capabilities after an outage.
+
 Model list and default model
 ---------------------------
 

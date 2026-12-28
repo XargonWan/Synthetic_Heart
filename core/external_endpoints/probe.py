@@ -65,6 +65,12 @@ class ProbeResult:
     models_metadata: list[dict] = field(default_factory=list)
     error_message: str = ""
     ping_echo: str = ""
+    # True when the ping step timed out or raised (connection error, TLS error,
+    # capacity error). Such a result says nothing about whether the endpoint
+    # supports cortex, so set_probe_result must not overwrite the stored
+    # ``cortex`` capability with False — doing so unregisters the engine from
+    # every registry until someone manually re-probes it.
+    ping_inconclusive: bool = False
 
 
 #: Builds the adapter for one endpoint: ``(endpoint, api_key) -> BaseProtocolAdapter``.
@@ -298,6 +304,7 @@ async def probe_endpoint(endpoint: ExternalEndpoint, api_key: str = "") -> Probe
         errors.append(f"capabilities: {exc}")
         log_warning(f"[probe] probe_capabilities failed for '{endpoint.name}': {exc}")
 
+    ping_inconclusive = False
     try:
         ping_ok, ping_echo = await asyncio.wait_for(ping_task, timeout=ping_timeout)
         capabilities["cortex"] = ping_ok
@@ -308,11 +315,14 @@ async def probe_endpoint(endpoint: ExternalEndpoint, api_key: str = "") -> Probe
         message = f"ping: timed out after {ping_timeout:.0f}s"
         errors.append(message)
         log_warning(f"[probe] ping_test timed out for '{endpoint.name}'")
-        capabilities["cortex"] = False
+        # A timeout is not evidence that chat is unsupported. Leave the stored
+        # cortex capability alone so a transient outage cannot deregister the
+        # engine (see ProbeResult.ping_inconclusive).
+        ping_inconclusive = True
     except Exception as exc:
         errors.append(f"ping: {exc}")
         log_warning(f"[probe] ping_test failed for '{endpoint.name}': {exc}")
-        capabilities["cortex"] = False
+        ping_inconclusive = True
 
     if not models and not any(capabilities.values()):
         # Nothing was gathered: every step failed or timed out.  Reporting
@@ -337,4 +347,5 @@ async def probe_endpoint(endpoint: ExternalEndpoint, api_key: str = "") -> Probe
         models_metadata=models_metadata,
         error_message="; ".join(errors),
         ping_echo=ping_echo,
+        ping_inconclusive=ping_inconclusive,
     )

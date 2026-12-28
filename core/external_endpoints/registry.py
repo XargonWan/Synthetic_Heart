@@ -374,6 +374,7 @@ class ExternalEndpointRegistry:
         capabilities: dict[str, bool],
         models: list[str],
         models_metadata: list[dict] | None = None,
+        ping_inconclusive: bool = False,
     ) -> None:
         """Persist probe results and sync registries.
 
@@ -384,8 +385,26 @@ class ExternalEndpointRegistry:
         so a transient provider error would silently drop e.g. a cortex engine).
         Both are therefore only overwritten when the probe actually reported
         something; ``probe_status`` always records the outcome.
+
+        ``ping_inconclusive`` marks a ping that timed out or raised. In that case
+        ``cortex`` is dropped from the incoming capabilities so the stored value
+        survives: a connection error must not deregister the engine from the
+        cortex registry until a manual re-probe confirms it is really gone.
         """
         from core.db import get_conn_ctx
+
+        if ping_inconclusive:
+            # Keep the previous cortex verdict: a ping that raised or timed out
+            # is inconclusive, not proof that chat is unsupported. Persisting
+            # False (or dropping the key) would unregister the engine.
+            existing = await self.get_endpoint(endpoint_id)
+            previous = existing.capabilities if existing else {}
+            preserved = {
+                key: value for key, value in capabilities.items() if key != "cortex"
+            }
+            if "cortex" in previous:
+                preserved["cortex"] = bool(previous["cortex"])
+            capabilities = preserved
 
         await self._ensure()
 

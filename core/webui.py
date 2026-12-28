@@ -7028,6 +7028,7 @@ class SynthWebUIInterface:
                 capabilities=result.capabilities,
                 models=result.models,
                 models_metadata=result.models_metadata,
+                ping_inconclusive=result.ping_inconclusive,
             )
             return {
                 "status": result.status,
