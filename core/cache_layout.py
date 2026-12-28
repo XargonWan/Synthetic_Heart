@@ -96,3 +96,54 @@ def beat_instructions(guard: str, instructions: str, actions: list[str]) -> str:
     if stable_enabled("grillo"):
         return f"{guard} {instructions} {allowed}"
     return f"{guard} {allowed} {instructions}"
+
+
+def shared_grillo_enabled() -> bool:
+    from core.app_paths import data_root
+
+    if not stable_enabled("grillo"):
+        return False
+    if "SYNTH_SHARED_GRILLO" in os.environ:
+        return os.environ["SYNTH_SHARED_GRILLO"] == "1"
+    try:
+        return (data_root() / "cache-layout-grillo-shared.txt").read_text(
+            encoding="ascii"
+        ).strip() == "1"
+    except (OSError, UnicodeError):
+        return False
+
+
+def split_grillo_rules(
+    route: str, original: str, path: str, persona: str
+) -> tuple[str, str] | None:
+    """Partition trusted rule IDs only. Never split persona or rendered content."""
+    from core.prompt_instructions import (
+        ROUTE_GRILLO_INTERNAL,
+        ROUTE_OBSERVER,
+        rules_for_route,
+        RULES,
+        resolve_naming_hint,
+        _render_rule,
+        _minify,
+        overlay_for_route,
+    )
+
+    if route not in (ROUTE_GRILLO_INTERNAL, ROUTE_OBSERVER) or not persona.strip():
+        return None
+    common = set(rules_for_route(ROUTE_GRILLO_INTERNAL)) & set(
+        rules_for_route(ROUTE_OBSERVER)
+    )
+    common.discard("RULE_REPLY_ROUTING")
+    hint = resolve_naming_hint()
+    pairs = [
+        (name, _render_rule(RULES[name], hint, path)) for name in rules_for_route(route)
+    ]
+    overlay = overlay_for_route(route)
+    if _minify([*(text for _, text in pairs), overlay]) != original:
+        return None
+    shared = _minify([text for name, text in pairs if name in common])
+    specific = _minify([*(text for name, text in pairs if name not in common), overlay])
+    return (
+        f"GRILLO: Only outbound may send. {persona} {shared}",
+        specific,
+    )

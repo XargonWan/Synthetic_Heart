@@ -520,6 +520,24 @@ def _drop_misrouted_beat_actions(actions: list, ctx: Optional[dict]) -> list:
     if not isinstance(actions, list):
         return actions
 
+    if ctx and ctx.get("grillo_beat") and not is_outbound_beat(ctx.get("beat_type")):
+        # Never depend on a model honoring its no-send instruction, even on
+        # a beat with no offered targets. This runs after alias normalization.
+        def internal_safe(action: object) -> bool:
+            if not isinstance(action, dict):
+                return True
+            for key in ("type", "action", "command", "method"):
+                name = str(action.get(key) or "").strip().lower()
+                if name.startswith("message_") or name in {
+                    "message",
+                    "send_message",
+                    "tts_speak",
+                }:
+                    return False
+            return True
+
+        return [action for action in actions if internal_safe(action)]
+
     allowed_paths = _collect_beat_allowed_paths(ctx)
     if not allowed_paths:
         return actions

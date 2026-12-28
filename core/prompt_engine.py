@@ -3644,7 +3644,24 @@ async def build_prompt_request(
     _use_persona = bool(
         config_registry.get_value("USE_PERSONA_IN_SYSTEM_PROMPTS", True)
     )
-    if static_persona and _use_persona:
+    from core.cache_layout import shared_grillo_enabled, split_grillo_rules
+
+    shared_beat = None
+    if (
+        static_persona
+        and _use_persona
+        and _is_grillo_beat
+        and interface_path == "grillo/-1"
+        and (is_grillo_internal or _beat_type == "observer")
+        and not isinstance(_vessel_world_state, dict)
+        and shared_grillo_enabled()
+    ):
+        shared_beat = split_grillo_rules(
+            _instruction_route, json_instructions, interface_path, str(static_persona)
+        )
+    if shared_beat:
+        json_instructions = shared_beat[1]
+    elif static_persona and _use_persona:
         json_instructions = f"=== CRITICAL SYSTEM IDENTITY ===\n{static_persona}\n\n=== JSON RESPONSE INSTRUCTIONS ===\n{json_instructions}"
         log_info(
             f"[json_prompt] 👤 Persona prepended to instructions ({len(static_persona)} chars)"
@@ -3742,6 +3759,10 @@ async def build_prompt_request(
         json_instructions = beat_instructions(
             grillo_guard, json_instructions, allowed_list
         )
+
+    if shared_beat:
+        mode = "" if is_grillo_internal else "OUTBOUND: "
+        json_instructions = f"{shared_beat[0]} {mode}{json_instructions}"
 
     # Keep `instructions` strictly minified (single-line) for token efficiency and tests.
     try:
