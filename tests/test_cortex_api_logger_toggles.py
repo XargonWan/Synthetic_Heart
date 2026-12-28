@@ -41,6 +41,20 @@ def test_cortex_api_logger_file_toggle_logs_without_langfuse(monkeypatch):
     assert "request_id=" in lines[0]
     assert "request_id=" in lines[1]
 
+    for details, expected in (
+        ({"prompt_tokens_details": {"cached_tokens": 0}}, 0),
+        ({"prompt_tokens_details": {}, "cache_read_input_tokens": 42}, 42),
+        ({"prompt_tokens_details": None}, None),
+    ):
+        usage = {"prompt_tokens": 100, **details}
+        cal.log_cortex_response("test", model="m", status=200, body={}, usage=usage)
+        _, normalized = cal._normalize_langfuse_usage(usage)
+        assert normalized.get("cache_read_input_tokens") == expected
+        if expected is None:
+            assert "cache_read=" not in lines[-1]
+        else:
+            assert f"cache_read={expected}" in lines[-1]
+
 
 def test_langfuse_full_payload_when_redaction_disabled(monkeypatch):
     monkeypatch.setenv("CORTEX_API_LOG_ENABLED", "false")

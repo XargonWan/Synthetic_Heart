@@ -1675,7 +1675,7 @@ async def universal_send(interface_send_func, *args, text: str | None = None, **
     # RULE_ANNOTATIONS_ARE_NOT_PEOPLE): one reached the DM on 2026-09-30 after
     # the model copied it out of history.
     try:
-        if isinstance(text, str) and text and "earlier" in text:
+        if isinstance(text, str) and text and ("earlier" in text or "[@" in text):
             from core.history_engine import strip_leading_age_marker
 
             no_marker = strip_leading_age_marker(text)

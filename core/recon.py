@@ -760,11 +760,7 @@ async def gather_recon_contributions(
     else:
         user_message_section = text.strip() if isinstance(text, str) else ""
 
-    user_prompt = (
-        f"User message:\n{user_message_section}\n\n"
-        f"Recent local history:\n{local_text}\n\n"
-        f"Recent global history:\n{global_text}\n"
-    )
+    user_prompt = _recon_user_prompt(user_message_section, local_text, global_text)
     log_debug(f"[recon] user_prompt:\n{user_prompt}")
 
     interface_path = getattr(message, "interface_path", None)
@@ -1153,3 +1149,13 @@ async def resolve_tone(
         str(config_registry.get_value("PROJECT_DEFAULT_TONE", "neutral") or "neutral"),
         None,
     )
+
+
+def _recon_user_prompt(message: str, local: str, worldwide: str) -> str:
+    from core.cache_layout import stable_enabled
+
+    turn = f"User message:\n{message}"
+    history = f"Recent local history:\n{local}\n\nRecent global history:\n{worldwide}"
+    if stable_enabled("recon"):
+        return f"{history}\n\n{turn}\n"
+    return f"{turn}\n\n{history}\n"

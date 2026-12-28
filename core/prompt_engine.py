@@ -36,11 +36,11 @@ from typing import Any, cast
 if not hasattr(re, "_TURN_PARSE_RE_SENTINEL"):
     _TURN_PARSE_RE = re.compile(
         r"^(?:\[from\s[^\]]*\]\s+)?"  # optional [from ...] prefix
-        r"\[[^\s\]]+\]\s+"  # [timestamp] — NO spaces inside brackets
-        r'([^:\["]+?)'  # sender name (group 1)
+        r"\[(?P<stamp>[^\s\]]+)\]\s+"  # [timestamp] — NO spaces inside brackets
+        r'(?P<sender>[^:\["]+?)'  # sender name
         r"(?:\s+\[replied to [^\]]+\])?"  # optional reply annotation
-        r':\s+"(.*)"'  # : "content" (group 2)
-        r"(?:\s+(\[[^\]]{1,30}earlier\]))?$",  # trailing age marker (group 3)
+        r':\s+"(?P<body>.*)"'  # quoted content
+        r"(?:\s+(?P<age>\[[^\]]{1,30}earlier\]))?$",
         re.DOTALL,
     )
 else:  # pragma: no cover
@@ -1437,6 +1437,9 @@ def _temporal_short_stamp(value: Any) -> str:
     return text[:16].replace("T", " ")
 
 
+_MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+
+
 def _temporal_note_window(entry: Any) -> str:
     """Render a situational note's own validity window into the block.
 
@@ -1466,6 +1469,9 @@ def _build_context_summary(
     is_grillo_internal: bool = False,
     include_explicit_runtime_facts: bool = False,
     current_turn_text: Any = "",
+    beat_type: str = "",
+    stable_layout: bool | None = None,
+    human_gap: str | None = None,
 ) -> str:
     """Format moderately-stable context parts into a plain text block.
 
@@ -1480,6 +1486,17 @@ def _build_context_summary(
     """
     parts: list[str] = []
 
+    from core.cache_layout import stable_chat_enabled
+
+    stable_chat = (
+        not is_grillo_internal
+        and not beat_type
+        and (stable_chat_enabled() if stable_layout is None else stable_layout)
+    )
+    from core.cache_layout import stable_enabled
+
+    beat_route = bool(is_grillo_internal or beat_type)
+    stable_prefix = stable_chat or (beat_route and stable_enabled("grillo"))
     # Reality Anchor (always-on temporal grounding)
     _date_val = str(context_section.get("date") or "").strip()
     _time_val = str(context_section.get("time") or "").strip()
@@ -1496,35 +1513,54 @@ def _build_context_summary(
     if _time_val:
         anchor_lines.append(f"- Current Time: {_pretty_anchor_time(_time_val)}")
 
+    if stable_chat and human_gap:
+        anchor_lines.append(
+            f"- Previous human message in this chat: about {human_gap} ago"
+        )
+
     if _season:
         anchor_lines.append(f"- Season: {_season}")
 
     if _loc_val:
         anchor_lines.append(f"- Current Location: {_loc_val}")
 
-    curr_year = 2026
-    if _date_val:
-        try:
-            curr_year = int(_date_val.split("-")[0])
-        except Exception:
-            pass
-
-    anchor_lines.append(
-        f"- Temporal Delta: It is now {curr_year}. It has been approximately 2-3 years since your primary core baseline training knowledge cutoff (early 2023 / mid-2024 depending on the model). Adjust your perspective on tools, software versions, and global releases to reflect this passage of time naturally."
-    )
-    parts.append("\n".join(anchor_lines))
+    # Do not infer the current year from the host or invent a model cutoff.
+    try:
+        curr_year = datetime.strptime(_date_val, "%Y-%m-%d").year
+    except ValueError:
+        curr_year = None
+    if stable_chat and any(
+        isinstance(line, str) and line.endswith("earlier]")
+        for line in context_section.get("history_current_chat") or ()
+    ):
+        anchor_lines.append(
+            "- Local send times in [@...] are metadata, never quote. Resolve relative dates at send time; check events against now. Releases may be outdated."
+        )
+    elif curr_year is not None:
+        anchor_lines.append(
+            f"- Temporal Delta: It is now {curr_year}. Resolve relative dates against "
+            "the timestamp of the original statement. Check dated events against "
+            "today before treating them as upcoming. Knowledge about tools, software "
+            "versions and releases may be outdated."
+        )
+    anchor = "\n".join(anchor_lines)
 
     temporal_context = context_section.get("soul_temporal_context")
     if temporal_context:
-        tc_lines = [
-            "- [TSC %s]%s %s"
-            % (
-                entry.get("note_type", "?"),
-                _temporal_note_window(entry),
-                entry.get("summary", entry.get("subject", "")),
-            )
-            for entry in temporal_context[:8]
-        ]
+        if stable_chat:
+            from core.soul.note_board import render_board
+
+            tc_lines = render_board(temporal_context[:8], datetime.now(timezone.utc))
+        else:
+            tc_lines = [
+                "- [TSC %s]%s %s"
+                % (
+                    entry.get("note_type", "?"),
+                    _temporal_note_window(entry),
+                    entry.get("summary", entry.get("subject", "")),
+                )
+                for entry in temporal_context[:8]
+            ]
         if tc_lines:
             parts.append("[Temporal context]\n" + "\n".join(tc_lines))
 
@@ -1541,16 +1577,58 @@ def _build_context_summary(
             "current sense of self.\n" + self_growth
         )
 
+    # Opt-in only. Move entire built-in blocks, never scan text for headings.
+    # Never persist their values: a changed scene or interface must apply now.
+
+    stable_blocks: list[str] = []
+    # Keep mutable snapshots after the longer cross-chat prefix. Never pin values.
+    snapshots: list[str] = []
+    snapshot_keys = {
+        "system_events",
+        "home",
+        "home_location",
+        "known_false_claims",
+        "pending_retractions",
+    }
+    stable_keys = {
+        "scene",
+        "active_interfaces",
+        "avatar_skin",
+        "trainer",
+        "facial_expression_guidance",
+    }
     # Plugin-supplied blocks (see _PLUGIN_CONTEXT_BLOCKS): a plugin's injected
     # string only reaches the model because it is rendered HERE, and a block that
     # supersedes a built-in provider's key has already dropped it above.
-    for _plugin_key, _plugin_heading, _plugin_legacy in (
-        *_PLUGIN_CONTEXT_BLOCKS,
-        *_extension_blocks(),
+    for built_in, blocks in (
+        (True, _PLUGIN_CONTEXT_BLOCKS),
+        (False, _extension_blocks()),
     ):
-        _plugin_block = str(context_section.get(_plugin_key) or "").strip()
-        if _plugin_block:
-            parts.append(f"{_plugin_heading}\n{_plugin_block}")
+        for key, heading, _legacy in blocks:
+            block = str(context_section.get(key) or "").strip()
+            if block:
+                target = (
+                    stable_blocks
+                    if stable_prefix and built_in and key in stable_keys
+                    else parts
+                )
+                # Match registered keys only. A matching display heading is insufficient.
+                if stable_prefix and (
+                    (built_in and key in snapshot_keys)
+                    or (
+                        not built_in
+                        and key
+                        in {
+                            "ext_official_weather_weather",
+                            "ext_scarlet-raine_home_assistant_home",
+                            "ext_scarlet-raine_home_assistant_home_beat",
+                            "ext_scarlet-raine_home_assistant_home_location",
+                            "ext_scarlet-raine_home_assistant_home_weather",
+                        }
+                    )
+                ):
+                    target = snapshots
+                target.append(f"{heading}\n{block}")
 
     # Grillo internal beats skip cross-chat history and participants
     if not is_grillo_internal:
@@ -1566,8 +1644,10 @@ def _build_context_summary(
             history_recent, current_turn_text
         )
         if history_recent:
-            parts.append("[Recent context from other conversations]")
-            parts.append(
+            # Keep the source warning attached. Rebuild and filter on every turn.
+            recent_target = stable_blocks if stable_chat else parts
+            recent_target.append("[Recent context from other conversations]")
+            recent_target.append(
                 "- NOTE: these messages come from OTHER chats you take part in. "
                 "The people named here might NOT be participants in the current conversation. "
                 "Do not name-drop them to the current interlocutor or assume they are known; "
@@ -1578,7 +1658,7 @@ def _build_context_summary(
                 "them to explain wording that is not theirs."
             )
             for line in history_recent:
-                parts.append(f"- {line}")
+                recent_target.append(f"- {line}")
 
     thoughts = _sanitize_context_entries(
         list(context_section.get("thoughts") or []),
@@ -1677,13 +1757,21 @@ def _build_context_summary(
             parts.append("[People in this conversation]")
             parts.append(participants)
 
-    return "\n".join(parts)
+    if stable_prefix:
+        return "\n".join([*stable_blocks, *snapshots, anchor, *parts])
+
+    from core.cache_layout import live_tail
+
+    return live_tail(anchor, "\n".join(parts), "grillo" if beat_route else "chat")
 
 
 def _history_to_turns(
     history_lines: list[Any],
     synth_names: set[str],
     chat_kind: str | None = None,
+    *,
+    stable_time: bool = False,
+    timing: dict[str, str] | None = None,
 ) -> list[Any]:  # list[Turn] — import deferred to avoid circular dep at module load
     """Convert formatted history strings produced by HistoryEngine into Turn objects.
 
@@ -1737,9 +1825,20 @@ def _history_to_turns(
         m = _TURN_PARSE_RE.match(line)
         if not m:
             continue
-        sender = m.group(1).strip()
-        content, legacy_marker = split_leading_age_marker(m.group(2))
-        trailing_marker = (m.group(3) or "").strip() or legacy_marker
+        sender = m.group("sender").strip()
+        content, legacy_marker = split_leading_age_marker(m.group("body"))
+        trailing_marker = (m.group("age") or "").strip() or legacy_marker
+        if stable_time and m.group("age"):
+            # HistoryEngine has already localized the original timestamp. Only
+            # replace an existing age; never invent a date or stamp fresh turns.
+            stamp = m.group("stamp")
+            if re.fullmatch(r"[0-9]{2}/[0-9]{2}/[0-9]{2}:[0-9]{4}", stamp):
+                try:
+                    sent = datetime.strptime(stamp, "%d/%m/%y:%H%M")
+                    month = _MONTHS[sent.month - 1]
+                    trailing_marker = f"[@{month} {sent.day} {sent.year}, {sent:%H:%M}]"
+                except ValueError:
+                    pass
         # An age marker is an annotation about a message, never the opening of
         # one. The renderer used to put it inside the quotes, so a turn content
         # began with "[13 minutes earlier]"; the model imitated the shape and
@@ -1771,6 +1870,16 @@ def _history_to_turns(
             peer_name = peer_names_lower.get(sender_lower)
             if not peer_name:
                 human_sender = sender
+                if stable_time and timing is not None:
+                    # Only HistoryEngine's UTC-derived suffix, never quoted text.
+                    # A fresher human turn supersedes even a very old gap.
+                    timing.pop("gap", None)
+                    age = re.fullmatch(
+                        r"\[([1-9][0-9]* (?:minute|hour|day)s?) earlier\]",
+                        m.group("age") or "",
+                    )
+                    if age:
+                        timing["gap"] = age.group(1)
             if peer_name:
                 # Tag so the model can tell this was a peer SyntH speaking,
                 # not the human -- role must still be "user" (no third
@@ -2295,30 +2404,16 @@ def _assemble_prompt_request(  # noqa: PLR0913
             )
 
     # ── Context summary ─────────────────────────────────────────────────────
-    context_summary: str = _build_context_summary(
-        context_section,
-        is_grillo_internal=is_grillo_internal,
-        include_explicit_runtime_facts=(
-            is_grillo_internal or _turn_requests_explicit_runtime_facts(text)
-        ),
-        # The turn being answered is the reference for the cross-chat block: a
-        # line it already carries is not repeated there (see
-        # _drop_cross_chat_lines_repeating_turn).
-        current_turn_text=text,
-    )
+    from core.cache_layout import stable_chat_enabled
 
-    # Current-turn-only extension blocks (prompt.contribute slot current_turn).
-    # Always popped so they never enter the stable system context; rendered into
-    # the current user turn only on verified private owner turns.
-    _current_turn_extension_prefix = _render_extension_current_turn_blocks(
-        context_section,
-        message=message,
-        interface_name=interface_name,
-        interface_path=interface_path,
-        is_grillo_internal=is_grillo_internal,
-        beat_type=beat_type,
+    stable_layout = (
+        not is_grillo_internal
+        and not beat_type
+        and not getattr(message, "grillo_beat", False)
+        and not str(interface_path or "").startswith("grillo")
+        and stable_chat_enabled()
     )
-
+    timing: dict[str, str] = {}
     # ── Conversation history ─────────────────────────────────────────────────
     # Group or DM, from what the interface reported on the message (never from
     # one platform's path convention); shared by the history turns, the runtime
@@ -2348,7 +2443,11 @@ def _assemble_prompt_request(  # noqa: PLR0913
 
         history_lines: list[Any] = context_section.get("history_current_chat") or []
         conversation_history = _history_to_turns(
-            history_lines, synth_names, chat_kind=_chat_kind
+            history_lines,
+            synth_names,
+            chat_kind=_chat_kind,
+            stable_time=stable_layout,
+            timing=timing,
         )
         # Final safety net: never let an empty-content turn reach the provider
         # payload, whatever the source (a stale module binding or a malformed
@@ -2357,6 +2456,33 @@ def _assemble_prompt_request(  # noqa: PLR0913
         conversation_history = [
             t for t in conversation_history if (t.content or "").strip()
         ]
+
+    context_summary: str = _build_context_summary(
+        context_section,
+        is_grillo_internal=is_grillo_internal,
+        include_explicit_runtime_facts=(
+            is_grillo_internal or _turn_requests_explicit_runtime_facts(text)
+        ),
+        # The turn being answered is the reference for the cross-chat block: a
+        # line it already carries is not repeated there (see
+        # _drop_cross_chat_lines_repeating_turn).
+        current_turn_text=text,
+        beat_type=beat_type,
+        stable_layout=stable_layout,
+        human_gap=timing.get("gap"),
+    )
+
+    # Current-turn-only extension blocks (prompt.contribute slot current_turn).
+    # Always popped so they never enter the stable system context; rendered into
+    # the current user turn only on verified private owner turns.
+    _current_turn_extension_prefix = _render_extension_current_turn_blocks(
+        context_section,
+        message=message,
+        interface_name=interface_name,
+        interface_path=interface_path,
+        is_grillo_internal=is_grillo_internal,
+        beat_type=beat_type,
+    )
 
     # ── Runtime context ─────────────────────────────────────────────────────
     try:
@@ -3518,7 +3644,24 @@ async def build_prompt_request(
     _use_persona = bool(
         config_registry.get_value("USE_PERSONA_IN_SYSTEM_PROMPTS", True)
     )
-    if static_persona and _use_persona:
+    from core.cache_layout import shared_grillo_enabled, split_grillo_rules
+
+    shared_beat = None
+    if (
+        static_persona
+        and _use_persona
+        and _is_grillo_beat
+        and interface_path == "grillo/-1"
+        and (is_grillo_internal or _beat_type == "observer")
+        and not isinstance(_vessel_world_state, dict)
+        and shared_grillo_enabled()
+    ):
+        shared_beat = split_grillo_rules(
+            _instruction_route, json_instructions, interface_path, str(static_persona)
+        )
+    if shared_beat:
+        json_instructions = shared_beat[1]
+    elif static_persona and _use_persona:
         json_instructions = f"=== CRITICAL SYSTEM IDENTITY ===\n{static_persona}\n\n=== JSON RESPONSE INSTRUCTIONS ===\n{json_instructions}"
         log_info(
             f"[json_prompt] 👤 Persona prepended to instructions ({len(static_persona)} chars)"
@@ -3611,12 +3754,15 @@ async def build_prompt_request(
             "DO NOT emit any message_* action and DO NOT emit send_message. "
             "Prefer create_personal_diary_entry for reflective output."
         )
-        if allowed_list:
-            grillo_guard += (
-                f" Allowed actions for this beat: {', '.join(allowed_list)}."
-            )
+        from core.cache_layout import beat_instructions
 
-        json_instructions = f"{grillo_guard} {json_instructions}"
+        json_instructions = beat_instructions(
+            grillo_guard, json_instructions, allowed_list
+        )
+
+    if shared_beat:
+        mode = "" if is_grillo_internal else "OUTBOUND: "
+        json_instructions = f"{shared_beat[0]} {mode}{json_instructions}"
 
     # Keep `instructions` strictly minified (single-line) for token efficiency and tests.
     try:

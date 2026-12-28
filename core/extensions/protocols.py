@@ -31,12 +31,19 @@ import asyncio
 import json
 import os
 import tempfile
+import time as _time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
 from synth_sdk.rpc import ErrorCode, RpcError
 
+from core.cortex_api_logger import (
+    validated_cache_worker,
+    _extension_content_enabled,
+    log_cortex_request,
+    log_cortex_response,
+)
 from core.extensions.gateway import Gateway, Session
 from core.extensions.manifest import ProtocolProvision
 from core.extensions.media import MediaBridge, MediaError
@@ -235,20 +242,67 @@ def adapter_class() -> type:
                 return await self._base().chat_completion(
                     messages, model=model, stream=stream, **kwargs
                 )
-            result = await self._ask(
-                "chat",
-                {"messages": messages, "model": model, "kwargs": _plain(kwargs)},
+            # Only Chutes opts into Langfuse content. Never forward adapter kwargs.
+            capture = self._spec.name == "chutes" and _extension_content_enabled()
+            label = (
+                getattr(self, "_engine_label", None)
+                or getattr(self._endpoint, "name", None)
+                or "default"
             )
-            if not isinstance(result, dict):
-                raise RuntimeError("the extension returned no chat answer")
-            return ChatResponse(
-                content=str(result.get("content") or ""),
-                model=str(result.get("model") or ""),
-                finish_reason=str(result.get("finish_reason") or "stop"),
-                usage={
-                    str(k): int(v) for k, v in dict(result.get("usage") or {}).items()
-                },
+            tag = f"{self._spec.name}:{label}"
+            requested = model or getattr(self._endpoint, "default_model", None) or ""
+            log_cortex_request(
+                tag,
+                model=requested,
+                payload={"message_count": len(messages)},
+                trace_messages=messages if capture else None,
             )
+            started = _time.monotonic()
+            try:
+                result = await self._ask(
+                    "chat",
+                    {"messages": messages, "model": model, "kwargs": _plain(kwargs)},
+                )
+                if not isinstance(result, dict):
+                    raise RuntimeError("the extension returned no chat answer")
+                answer = ChatResponse(
+                    content=str(result.get("content") or ""),
+                    model=str(result.get("model") or ""),
+                    finish_reason=str(result.get("finish_reason") or "stop"),
+                    usage={
+                        str(k): int(v)
+                        for k, v in dict(result.get("usage") or {}).items()
+                    },
+                )
+            except (Exception, asyncio.CancelledError) as exc:
+                log_cortex_response(
+                    tag,
+                    model=requested,
+                    error=type(exc).__name__,
+                    status=499 if isinstance(exc, asyncio.CancelledError) else None,
+                    elapsed_ms=(_time.monotonic() - started) * 1000,
+                )
+                raise
+            counts = dict(answer.usage or {})
+            if "cached_tokens" in counts:
+                counts.setdefault(
+                    "cache_read_input_tokens", counts.pop("cached_tokens")
+                )
+            log_cortex_response(
+                tag,
+                model=requested,
+                status=200,
+                usage=counts,
+                body={"model": answer.model, "response_chars": len(answer.content)},
+                trace_content=answer.content if capture else None,
+                cache_worker=(
+                    validated_cache_worker(result.get("cache_worker"))
+                    if self._spec.name == "chutes"
+                    else None
+                ),
+                elapsed_ms=(_time.monotonic() - started) * 1000,
+            )
+            return answer
 
         async def list_models(self) -> list[Any]:
             if not self._mine("models"):

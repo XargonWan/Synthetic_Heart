@@ -430,7 +430,7 @@ def situational_note_from_extraction(
     """Build a persistable note from extracted fields, normalising the window.
 
     Every datetime is forced to UTC-aware, and a missing validity window falls
-    back to ``default_ttl_hours`` from ``now``. The id is deliberately left
+    back to ``default_ttl_hours`` from now or a later start. The id is deliberately left
     empty: the repository derives a stable one from the circumstance so the same
     note seen twice updates a single row instead of accumulating duplicates.
     """
@@ -444,8 +444,10 @@ def situational_note_from_extraction(
             return None
         return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
-    resolved_until = _utc(valid_until) or anchor + timedelta(hours=default_ttl_hours)
     resolved_from = _utc(valid_from) or anchor
+    resolved_until = _utc(valid_until) or max(anchor, resolved_from) + timedelta(
+        hours=default_ttl_hours
+    )
 
     return SituationalNote(
         id="",

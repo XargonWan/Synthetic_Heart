@@ -65,7 +65,14 @@ def _build_runtime_prefix(ctx: RuntimeContext) -> str:
     if ctx.time_of_day:
         parts.append(f"time_of_day:{ctx.time_of_day}")
     if ctx.emotions:
-        parts.append(f"emotions:{ctx.emotions}")
+        # Suppress the emotion manager's trace tier only in the model-facing line.
+        visible = ", ".join(
+            item.strip()
+            for item in ctx.emotions.split(",")
+            if item.strip() and not item.strip().endswith(" - trace)")
+        )
+        if visible:
+            parts.append(f"emotions:{visible}")
     if ctx.input_source == "voice":
         parts.append("input:voice")
     if ctx.voice_channel_id:

@@ -114,7 +114,19 @@ def test_strip_emotion_tags_removes_facial_expression_markers():
 
 
 @pytest.mark.asyncio
-async def test_llm_to_interface_strips_a_leading_age_marker(monkeypatch):
+@pytest.mark.parametrize(
+    "prefix,suffix",
+    [
+        ("[13 minutes earlier] ", ""),
+        ("[@202612312359] ", ""),
+        ("", " [@202701010000]"),
+        ("", " [@Jan 1 2027, 00:00]"),
+        ("[@Dec 31 2026, 23:58] ", ""),
+    ],
+)
+async def test_llm_to_interface_strips_a_leading_age_marker(
+    monkeypatch, prefix, suffix
+):
     """A copied history age marker must not reach the person.
 
     Live 2026-09-30: the model opened a DM reply with "[13 minutes earlier]",
@@ -144,7 +156,7 @@ async def test_llm_to_interface_strips_a_leading_age_marker(monkeypatch):
     await transport_layer.llm_to_interface(
         fake_send,
         None,
-        text="[13 minutes earlier] Then the look stays, and so do I",
+        text=prefix + "Then the look stays, and so do I" + suffix,
         chat_id=123,
         interface="telegram",
     )

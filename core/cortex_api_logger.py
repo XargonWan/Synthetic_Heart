@@ -354,6 +354,26 @@ def _langfuse_redact_payloads() -> bool:
     return os.getenv("CORTEX_LANGFUSE_REDACT_PAYLOADS", "true").lower() == "true"
 
 
+def _trace_display_content(text: str) -> Any:
+    """Expand complete action envelopes for display only, never for execution."""
+    if text.lstrip().startswith("{"):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict) and isinstance(parsed.get("actions"), list):
+                return _redact_sensitive_fields(parsed)
+        except (ValueError, RecursionError):
+            pass  # Plain text or incomplete JSON stays verbatim.
+    return text
+
+
+def _extension_content_enabled() -> bool:
+    # Only an explicit false opts into recording readable extension content.
+    return (
+        _langfuse_enabled()
+        and os.getenv("CORTEX_LANGFUSE_REDACT_PAYLOADS", "").lower() == "false"
+    )
+
+
 def _langfuse_capture_headers() -> bool:
     return os.getenv("CORTEX_LANGFUSE_CAPTURE_HEADERS", "false").lower() == "true"
 
@@ -418,6 +438,15 @@ def _coerce_float(value: Any) -> float | None:
         return None
 
 
+def _cache_read_tokens(usage: dict[str, Any]) -> int | None:
+    details = usage.get("prompt_tokens_details")
+    if isinstance(details, dict):
+        cached = _coerce_int(details.get("cached_tokens"))
+        if cached is not None:
+            return cached
+    return _coerce_int(usage.get("cache_read_input_tokens"))
+
+
 def _normalize_langfuse_usage(
     usage: dict[str, Any] | None,
 ) -> tuple[dict[str, Any] | None, dict[str, int] | None]:
@@ -432,11 +461,7 @@ def _normalize_langfuse_usage(
     ):
         total_tokens = (prompt_tokens or 0) + (completion_tokens or 0)
 
-    cache_read_tokens = _coerce_int(
-        (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
-        if isinstance(usage.get("prompt_tokens_details"), dict)
-        else usage.get("cache_read_input_tokens")
-    )
+    cache_read_tokens = _cache_read_tokens(usage)
 
     normalized_usage = {
         key: value
@@ -833,6 +858,7 @@ def log_cortex_request(
     url: str = "",
     headers: dict[str, str] | None = None,
     payload: dict[str, Any] | None = None,
+    trace_messages: list[dict[str, Any]] | None = None,
 ) -> None:
     """Log a cortex API request in human-readable form."""
     file_log_enabled = _cortex_api_log_enabled()
@@ -841,12 +867,19 @@ def log_cortex_request(
         return
 
     logger = _get_logger() if file_log_enabled else None
+    # Keep extension plaintext out of the file logger, even with full tracing.
+    trace_payload = payload
+    if trace_messages is not None and _extension_content_enabled():
+        trace_payload = {
+            **(payload or {}),
+            "messages": _redact_sensitive_fields(trace_messages),
+        }
     request_id = _push_langfuse_request(
         engine=engine,
         model=model,
         url=url,
         headers=headers,
-        payload=payload,
+        payload=trace_payload,
     )
 
     if lf_enabled and _langfuse_flush_each_call():
@@ -873,6 +906,16 @@ def log_cortex_request(
     logger.debug("\n".join(lines))
 
 
+def validated_cache_worker(value: object) -> str | None:
+    if (
+        isinstance(value, str)
+        and len(value) == 16
+        and all(c in "0123456789abcdef" for c in value)
+    ):
+        return value
+    return None
+
+
 def log_cortex_response(
     engine: str,
     *,
@@ -882,6 +925,8 @@ def log_cortex_response(
     usage: dict[str, Any] | None = None,
     error: str | None = None,
     elapsed_ms: float | None = None,
+    trace_content: str | None = None,
+    cache_worker: str | None = None,
 ) -> None:
     """Log a cortex API response in human-readable form."""
     file_log_enabled = _cortex_api_log_enabled()
@@ -912,8 +957,19 @@ def log_cortex_response(
     started = lf_item.get("started_at_monotonic") if isinstance(lf_item, dict) else None
     started_utc = lf_item.get("started_at_utc") if isinstance(lf_item, dict) else None
 
+    worker = validated_cache_worker(cache_worker)
+    if worker and engine.startswith("chutes:"):
+        request_metadata = {**(request_metadata or {}), "cache_worker": worker}
+
+    trace_body = body
+    if (
+        trace_content is not None
+        and isinstance(body, dict)
+        and _extension_content_enabled()
+    ):
+        trace_body = {**body, "content": _trace_display_content(trace_content)}
     output_payload = _build_langfuse_output_payload(
-        body=body,
+        body=trace_body,
         error=error,
         status=status,
     )
@@ -1039,11 +1095,9 @@ def log_cortex_response(
     if usage:
         prompt_tok = usage.get("prompt_tokens", "?")
         comp_tok = usage.get("completion_tokens", "?")
-        cache_read = usage.get("prompt_tokens_details", {}).get(
-            "cached_tokens"
-        ) or usage.get("cache_read_input_tokens")
+        cache_read = _cache_read_tokens(usage)
         tok_str = f"prompt={prompt_tok} completion={comp_tok}"
-        if cache_read:
+        if cache_read is not None:
             tok_str += f" cache_read={cache_read}"
         parts.append(f"tokens=[{tok_str}]")
 
