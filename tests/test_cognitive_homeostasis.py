@@ -157,6 +157,113 @@ class TestOutboundPersistence:
         )
         assert saved == []
 
+    def _tts_runner(self, monkeypatch, execute):
+        class FakeVox:
+            @staticmethod
+            def get_supported_action_types():
+                return ["tts_speak"]
+
+            @staticmethod
+            async def execute_action(action, context, bot, original_message):
+                return execute(action, context, bot, original_message)
+
+        async def no_diary(*_a, **_k):
+            return None
+
+        import core.debrief as debrief
+
+        async def no_debrief(*_a, **_k):
+            return None
+
+        monkeypatch.setattr(ap, "_ACTION_PLUGINS", [FakeVox()])
+        monkeypatch.setattr(ap, "validate_action", lambda *a, **k: (True, []))
+        monkeypatch.setattr(ap, "_create_diary_entry_for_actions", no_diary)
+        monkeypatch.setattr(debrief, "run_debrief", no_debrief)
+
+    @pytest.mark.asyncio
+    async def test_merged_voice_reply_is_stored_as_own_line(
+        self, monkeypatch, saved
+    ) -> None:
+        """message_chain merges a reply into tts_speak and removes its
+        send_message action; the Core must still write the persona's line or
+        the next prompt re-answers the already-answered turn."""
+
+        self._tts_runner(monkeypatch, lambda *a: {"status": "success"})
+        action = {
+            "type": "tts_speak",
+            "payload": {
+                "text": "[calm] spoken form",
+                "__merged_text": "[calm] the reply text",
+                "interface_path": "telegram_bot/5208932647",
+            },
+        }
+        result = await ap.run_actions(
+            [action],
+            context={"interface": "telegram_bot", "from_debrief": True},
+            bot=None,
+            original_message=SimpleNamespace(
+                interface_path="telegram_bot/5208932647"
+            ),
+        )
+        assert result["processed"] == [action]
+        assert saved == [("telegram_bot/5208932647", "[calm] the reply text")]
+
+    @pytest.mark.asyncio
+    async def test_unmerged_tts_reply_is_not_stored(self, monkeypatch, saved) -> None:
+        """An auto-injected tts_speak alongside a surviving send_message has no
+        __merged_text; that message action owns the history write."""
+
+        self._tts_runner(monkeypatch, lambda *a: {"status": "success"})
+        action = {
+            "type": "tts_speak",
+            "payload": {
+                "text": "spoken only",
+                "interface_path": "telegram_bot/5208932647",
+            },
+        }
+        result = await ap.run_actions(
+            [action],
+            context={"interface": "telegram_bot", "from_debrief": True},
+            bot=None,
+            original_message=SimpleNamespace(
+                interface_path="telegram_bot/5208932647"
+            ),
+        )
+        assert result["processed"] == [action]
+        assert saved == []
+
+    @pytest.mark.asyncio
+    async def test_failed_tts_text_fallback_is_stored(
+        self, monkeypatch, saved
+    ) -> None:
+        """When Vox synthesis fails and its text fallback delivered the merged
+        reply, that delivered text is the persona's line and must be stored."""
+
+        self._tts_runner(
+            monkeypatch,
+            lambda *a: {"status": "error", "reason": "tts_failed_fallback_sent"},
+        )
+        action = {
+            "type": "tts_speak",
+            "payload": {
+                "text": "[calm] spoken form",
+                "__merged_text": "[calm] the reply text",
+                "interface_path": "telegram_bot/5208932647",
+            },
+        }
+        result = await ap.run_actions(
+            [action],
+            context={"interface": "telegram_bot", "from_debrief": True},
+            bot=None,
+            original_message=SimpleNamespace(
+                interface_path="telegram_bot/5208932647"
+            ),
+        )
+        assert result["failed_actions"][0]["result_reason"] == (
+            "tts_failed_fallback_sent"
+        )
+        assert saved == [("telegram_bot/5208932647", "[calm] the reply text")]
+
 
 # --------------------------------------------------------------------------- #
 # Deterministic: once stored, the existing gate closes the chat (per chat)
