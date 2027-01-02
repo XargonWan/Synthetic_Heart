@@ -27,14 +27,19 @@ for secret in /config/.synth_secret /config/.webui_token; do
   fi
 done
 
-# Seed the default skin into a fresh skins volume. The image does not carry Rei in
-# /app/skins (a named volume shadows it anyway); it keeps one copy, here.
-if [ ! -f /app/skins/Rei/model.vrm ] && [ -f /app/.skins-seed/Rei/model.vrm ]; then
-  echo "[entrypoint] Seeding default skin 'Rei'..."
-  mkdir -p /app/skins
-  cp -a /app/.skins-seed/Rei /app/skins/
-  chmod -R a+rX /app/skins/Rei
-fi
+# Seed the default skins into a skins folder that lacks them (first start, offline). The
+# image keeps one copy of each in /app/.skins-seed, downloaded at build time from the
+# official repository; a folder already there is left alone, and the official skin
+# extensions update it (see core/extensions/skins.py).
+for skin in Rei Zero; do
+  if [ ! -f "/app/skins/$skin/model.vrm" ] && [ -f "/app/.skins-seed/$skin/model.vrm" ]; then
+    echo "[entrypoint] Seeding default skin '$skin'..."
+    mkdir -p /app/skins
+    rm -rf "/app/skins/$skin"
+    cp -a "/app/.skins-seed/$skin" /app/skins/
+    chmod -R a+rX "/app/skins/$skin"
+  fi
+done
 
 echo "[entrypoint] Starting Synthetic Heart..."
 cd /app

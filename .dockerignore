@@ -16,6 +16,8 @@ ENV/
 .env.*
 GitVersion.yml
 skins/Rekku
+skins/Rei
+skins/Zero
 skins/temp
 node_modules/
 *.vroid

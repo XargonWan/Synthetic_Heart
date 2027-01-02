@@ -804,7 +804,7 @@ While the extension is installed and on, ``core/extensions/skins.py`` copies the
 skins directory with a ``.synth-extension`` marker; turning it off, uninstalling and the
 start-up synchronisation keep the directory equal to what is installed. A folder without the
 marker (a skin the user made) is never overwritten or removed. Rei and Zero are bundled with
-SyntH (the image keeps a seed of Rei for an offline first start) and cannot be deleted; they are
+SyntH (the image build downloads them from the official repository into a seed for an offline first start: ``scripts/fetch_default_skins.py``; the files are not in this repository) and cannot be deleted; they are
 also published as ``official/skin_rei`` and ``official/skin_zero`` and installed by default, so
 they are updated even when the skins directory is a bind mount the image cannot overwrite. The
 extension takes over the bundled folder (replacing whatever copy is there, edits included) and

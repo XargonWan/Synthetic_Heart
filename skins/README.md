@@ -10,7 +10,7 @@ Place persona pack archives in this folder via the Web UI or API to install them
 
 ## Bundled skins and skins from repositories
 
-`Rei` and `Zero` come with SyntH and cannot be removed. They are also published as `official/skin_rei` and `official/skin_zero` and installed by default, which is how they get updates (a bind-mounted skins folder is never refreshed by an image rebuild). Local edits to them are replaced by the update; make a copy under another name to keep changes. Every other skin is an extension of
+`Rei` and `Zero` are not stored in this repository: they are published by the official plugins repository (`official/skin_rei`, `official/skin_zero`, installed by default) and cannot be removed. The Docker build downloads them into the image (`scripts/fetch_default_skins.py`, the `skins` stage of the `Dockerfile`) as an offline seed; the extensions keep them up to date, also on a bind-mounted skins folder. Local edits to them are replaced by an update: make a copy under another name to keep changes. Every other skin is an extension of
 kind `skins` (files only: `[[provides.skins]]` in `synth-extension.toml`, no `[entry]`) that
 you install from a repository in the **Skins** tab; SyntH copies its folder here while it is
 installed and on, and removes it again on uninstall. A skin `type` is how the model is

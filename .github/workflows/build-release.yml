@@ -85,6 +85,7 @@ jobs:
           platforms: ${{ matrix.platform }}
           build-args: |
             GITVERSION_TAG=${{ needs.prepare.outputs.version }}
+            SKINS_REFRESH=${{ github.run_id }}
           outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,push=true
           provenance: false
           sbom: false

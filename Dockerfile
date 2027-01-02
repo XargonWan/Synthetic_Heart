@@ -34,6 +34,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # itself is not installed: the code is on PYTHONPATH.
 RUN uv sync --frozen --no-dev --no-install-project --no-cache
 
+# 2b. The default skins (Rei, Zero), downloaded from the official plugins repository at
+# build time: their only source is `official/skin_rei` and `official/skin_zero` there, not a
+# copy in this repository. The packages are checked (signed catalog, SHA-256) by the same
+# installer the running Core uses, and the build fails if they cannot be fetched.
+# SKINS_REFRESH changes on every CI build so the layer is never reused from the cache:
+# the release they come from is a rolling one. SYNTH_OFFICIAL_CHANNEL picks another one.
+FROM python:3.12-slim AS skins
+COPY --from=builder /app/venv /app/venv
+WORKDIR /app
+COPY core ./core
+COPY synth_sdk ./synth_sdk
+COPY scripts/fetch_default_skins.py ./scripts/fetch_default_skins.py
+ARG SKINS_REFRESH=local
+ARG SYNTH_OFFICIAL_CHANNEL=
+RUN echo "skins refresh: ${SKINS_REFRESH}" \
+    && PYTHONPATH=/app SYNTH_OFFICIAL_CHANNEL="${SYNTH_OFFICIAL_CHANNEL}" \
+       /app/venv/bin/python scripts/fetch_default_skins.py --out /skins-seed
+
 # 3. The final image.
 FROM python:3.12-slim
 
@@ -88,10 +106,11 @@ RUN EGL_PLATFORM=surfaceless /app/venv/bin/python -c "import moderngl; c = moder
     || echo "WARNING: no headless GL context in this image: video calls will be audio-only"
 
 # --- [App] ---
-# The application code. Rei is not copied here: the default skin lives once, in
-# /app/.skins-seed (the entrypoint seeds it into the skins volume).
-COPY --exclude=skins/Rei . /app
-COPY skins/Rei /app/.skins-seed/Rei
+# The application code. The default skins are not in the repository: they are the ones
+# downloaded by the `skins` stage above, kept once in /app/.skins-seed (the entrypoint
+# seeds them into an empty skins folder; the extensions then keep them up to date).
+COPY . /app
+COPY --from=skins /skins-seed /app/.skins-seed
 # The launcher runs /app/venv/bin/python directly (the repository's own synth.sh is for
 # development and uses `uv run`; uv is not in this image).
 RUN chmod +x /app/container/entrypoint.sh /app/automation_tools/container_synth.sh

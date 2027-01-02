@@ -52,6 +52,9 @@ logs/
 skins/2B/
 skins/2B/persona.json
 skins/Rekku
+# Rei and Zero are published by official/skin_rei and official/skin_zero (plugins repository)
+skins/Rei
+skins/Zero
 skins/temp
 !skins/temp/README.md
 backups/
