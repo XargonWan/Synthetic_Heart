@@ -131,8 +131,11 @@ class _Files:
         try:
             with os.fdopen(handle, "wb") as out:
                 out.write(data)
+            # The extension reads this file (audio to transcribe, an image to
+            # describe): it is an input, not a chat attachment, so the per-file chat
+            # cap does not apply (a long recording is tens of MB of WAV).
             staged = await self._media.stage_core_files(
-                self._session.extension_id, [name]
+                self._session.extension_id, [name], as_input=True
             )
         finally:
             Path(name).unlink(missing_ok=True)

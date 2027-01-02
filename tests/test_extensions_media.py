@@ -492,6 +492,30 @@ class TestStageOutbound:
             extra.cleanup()
 
     @pytest.mark.asyncio
+    async def test_core_file_read_by_an_extension_is_not_held_to_the_chat_cap(
+        self, tmp_path: Path
+    ) -> None:
+        """Audio handed to a STT extension (a long recording) is an input, not a chat
+        attachment: ``as_input`` lifts the per-file cap, the default keeps it."""
+        r = Rig(
+            tmp_path,
+            MediaLimits(
+                max_file_bytes=100, max_total_bytes=150, inbound_quota_bytes=1000
+            ),
+        )
+        audio = r.sandbox_file("rec.wav", b"x" * 400)
+        chat = await r.bridge.stage_core_files(EXT, [str(audio)])
+        try:
+            assert chat.items == []
+        finally:
+            chat.cleanup()
+        read = await r.bridge.stage_core_files(EXT, [str(audio)], as_input=True)
+        try:
+            assert len(read.items) == 1
+        finally:
+            read.cleanup()
+
+    @pytest.mark.asyncio
     async def test_an_action_input_is_not_held_to_the_chat_attachment_cap(
         self, tmp_path: Path
     ) -> None:

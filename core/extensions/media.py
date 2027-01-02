@@ -492,15 +492,25 @@ class MediaBridge:
         )
 
     async def stage_core_files(
-        self, extension_id: str, raw_paths: Sequence[str]
+        self,
+        extension_id: str,
+        raw_paths: Sequence[str],
+        *,
+        as_input: bool = False,
     ) -> StagedMedia:
         """Like :meth:`stage_outbound`, for files the **Core** produced.
 
         The caller passes only paths the Core made itself (never a path the model or an
         extension named), so the outbound sandbox rule is not applied; size limits
         and the private staging directory are.
+
+        ``as_input`` is for a file the extension is to *read* (audio to transcribe, an
+        image to describe), not an attachment for a chat: only the media storage quota
+        bounds it, not the per-file chat cap (a 20 minute recording is ~40 MB of WAV).
         """
-        return await asyncio.to_thread(self._stage, extension_id, list(raw_paths), True)
+        return await asyncio.to_thread(
+            self._stage, extension_id, list(raw_paths), True, as_input
+        )
 
     # ---------------------------------------------------------------- upkeep
 
