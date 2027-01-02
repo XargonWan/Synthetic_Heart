@@ -10,6 +10,11 @@
 # 1. The uv binary, from its official image.
 FROM ghcr.io/astral-sh/uv:latest AS uv_source
 
+# 1b. The deno binary (single static file, amd64 and arm64). yt-dlp needs a JavaScript
+# runtime to solve YouTube's player challenge: without one YouTube serves the server no
+# audio stream (HTTP 403) and the video transcriber can read only the title. Not Node.
+FROM denoland/deno:bin AS deno_source
+
 # 2. Builder: the Python environment. Nothing from here but /app/venv reaches the final
 # image, so no uv cache, no build tools and no dev dependencies end up in it.
 # python:3.12-slim has to be the same image as the final stage: the venv points at its
@@ -70,6 +75,8 @@ RUN for lib in libEGL libGL; do \
       target="$(ldconfig -p | awk -v n="$lib.so.1" '$1 == n { print $NF; exit }')" && \
       test -n "$target" && ln -sf "$target" "/usr/local/lib/$lib.so" ; \
     done && ldconfig
+
+COPY --from=deno_source /deno /usr/local/bin/deno
 
 WORKDIR /app
 ENV UV_PROJECT_ENVIRONMENT=/app/venv
