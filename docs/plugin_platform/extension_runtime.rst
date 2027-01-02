@@ -803,8 +803,12 @@ marks the package ``kind = "skins"``; the WebUI lists such packages in the **Per
 While the extension is installed and on, ``core/extensions/skins.py`` copies the folder into the
 skins directory with a ``.synth-extension`` marker; turning it off, uninstalling and the
 start-up synchronisation keep the directory equal to what is installed. A folder without the
-marker (Rei, Zero, a skin the user made) is never overwritten or removed. Rei and Zero are bundled with
-SyntH, not extensions, and cannot be deleted.
+marker (a skin the user made) is never overwritten or removed. Rei and Zero are bundled with
+SyntH (the image keeps a seed of Rei for an offline first start) and cannot be deleted; they are
+also published as ``official/skin_rei`` and ``official/skin_zero`` and installed by default, so
+they are updated even when the skins directory is a bind mount the image cannot overwrite. The
+extension takes over the bundled folder (replacing whatever copy is there, edits included) and
+uninstalling it only drops the marker: the folder stays.
 
 **Renderers.** A skin is drawn by a renderer (see :ref:`the avatar renderer slot <renderer-slot>`),
 so it must say on which ones it works: ``renderers = ["vrm"]`` is **required** (a non-empty list of

@@ -447,6 +447,24 @@ class TestPlacement:
         assert (skins / "Ada" / "model.vrm").read_bytes() == b"mine"
         assert not (skins / "Ada" / MARKER).exists()
 
+    def test_an_extension_takes_over_a_bundled_skin_and_never_removes_it(
+        self, tmp_path: Path
+    ) -> None:
+        from core.extensions.skins import BUNDLED_SKINS
+
+        assert "Rei" in BUNDLED_SKINS
+        skins = tmp_path / "skins"
+        (skins / "Rei").mkdir(parents=True)
+        (skins / "Rei" / "model.vrm").write_bytes(b"old image copy")
+        repo = publish(tmp_path, ext_id="dev/skin_rei", skin="Rei")
+        inst = installer_for(tmp_path, repo, skins)
+        inst.install("dev/skin_rei")
+        assert (skins / "Rei" / "model.vrm").read_bytes() == b"vrm-1.0.0"
+        assert read_marker(skins / "Rei") == {"id": "dev/skin_rei", "version": "1.0.0"}
+        inst.remove("dev/skin_rei")
+        assert (skins / "Rei" / "model.vrm").exists()
+        assert not (skins / "Rei" / MARKER).exists()
+
     def test_the_start_up_sync_restores_skins_into_an_empty_directory(
         self, tmp_path: Path
     ) -> None:

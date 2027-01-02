@@ -3,9 +3,15 @@
 A skin extension (``provides.skins``, no ``entry``) is files only. While it is installed
 and on, its folder is copied into the skins directory under the skin's name, with a marker
 (``.synth-extension``) saying whose it is; when it is removed or turned off, exactly that
-folder goes away. A folder without the marker (Rei, Zero, a skin the user made or
-uploaded) is never touched: if a skin extension wants a name such a folder has, it is
-skipped with a note.
+folder goes away. A folder without the marker (a skin the user made or uploaded) is
+never touched: if a skin extension wants a name such a folder has, it is skipped with a
+note.
+
+Rei and Zero are the exception: they come with the image (a seed for an offline first
+start) and are also published as extensions (``official/skin_rei``, ``official/skin_zero``)
+so that they receive updates even when the skins directory is a bind mount the image
+cannot overwrite. The extension takes over the bundled folder, and is never able to
+remove it (the animations of every other skin fall back to Rei).
 """
 
 from __future__ import annotations
@@ -81,11 +87,15 @@ def sync_skins(
     for folder in sorted(skins_dir.iterdir()):
         marker = read_marker(folder) if folder.is_dir() else None
         if marker is not None and folder.name not in wanted:
-            shutil.rmtree(folder, ignore_errors=True)
+            if folder.name in BUNDLED_SKINS:
+                # Never remove a bundled skin: it goes back to being the image's own.
+                (folder / MARKER).unlink(missing_ok=True)
+            else:
+                shutil.rmtree(folder, ignore_errors=True)
     for name, (ext_id, version, source) in sorted(wanted.items()):
         destination = skins_dir / name
         marker = read_marker(destination) if destination.exists() else None
-        if destination.exists() and marker is None:
+        if destination.exists() and marker is None and name not in BUNDLED_SKINS:
             notes.append(
                 f"{ext_id}: a skin named {name!r} already exists and is not an extension's"
             )
