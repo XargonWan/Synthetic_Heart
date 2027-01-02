@@ -118,6 +118,20 @@ _register_var(
     advanced=True,
 )
 
+_register_var(
+    "RECON_YOUTUBE_COOKIES",
+    label="YouTube cookies (cookies.txt)",
+    default="",
+    value_type=str,
+    ui_type="textarea",
+    description="Optional. Paste the content of a Netscape-format cookies.txt "
+    "exported from a logged-in YouTube session. YouTube often refuses audio and "
+    "subtitle downloads from server IPs (HTTP 403); cookies usually lift it. "
+    "Use a throwaway account, not your main one. Leave empty to disable. "
+    "Treat this value as a password.",
+    advanced=True,
+)
+
 # Local video file extensions recognised on incoming attachments.
 _VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mpg", ".mpeg"}
 
@@ -285,11 +299,16 @@ class ReconVideoTranscriberPlugin:
             # fetch_youtube performs blocking network/subprocess I/O (yt-dlp),
             # so run it off the event loop to avoid stalling the whole recon
             # (and therefore the message pipeline).
+            cookies_text = str(
+                config_registry.get_value("RECON_YOUTUBE_COOKIES", "", value_type=str)
+                or ""
+            )
             fetched = await asyncio.to_thread(
                 fetch_youtube,
                 url,
                 max_duration_s=max_seconds or None,
                 prefer_subtitles=True,
+                cookies_text=cookies_text,
             )
             if fetched is None:
                 return None
@@ -310,7 +329,37 @@ class ReconVideoTranscriberPlugin:
                 pass
 
             if not parts:
-                return None
+                uploader = getattr(fetched, "uploader", "") or ""
+                description = getattr(fetched, "description", "") or ""
+                failure = getattr(fetched, "failure", "") or ""
+                blocked = bool(getattr(fetched, "blocked", False))
+                if not (fetched.title or description or failure):
+                    return None
+                # Metadata only: no subtitles and no stream. Say so, so the model
+                # neither invents the content nor claims it is blind to a video
+                # whose title it knows.
+                meta = [f"Title: {fetched.title}"] if fetched.title else []
+                if uploader:
+                    meta.append(f"Channel: {uploader}")
+                if fetched.duration_s:
+                    meta.append(f"Duration: {int(fetched.duration_s)} s")
+                if description:
+                    meta.append(f"Description: {description[:1500]}")
+                if blocked:
+                    meta.append(
+                        "YouTube itself refused to serve this video to the server "
+                        f"({failure[:200]}): this is a YouTube restriction on "
+                        "automated access from this server, not a fault of yours "
+                        "or of SyntH. If you tell the user, say it is YouTube "
+                        "blocking it."
+                    )
+                meta.append(
+                    "No transcript or audio could be obtained, so you have NOT "
+                    "heard or seen the video: you know only the metadata above. "
+                    "Do not describe content beyond it; say plainly that you "
+                    "know what it is called but could not watch it."
+                )
+                return f"[YouTube: {header}]\n" + "\n".join(meta)
             body = "\n".join(parts)
             return f"[YouTube: {header}]\n{body}"
         finally:

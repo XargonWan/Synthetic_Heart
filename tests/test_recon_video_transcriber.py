@@ -222,6 +222,39 @@ async def test_youtube_fetch_none_returns_unreadable_snippet(
     assert "do not promise" in content
 
 
+async def test_youtube_metadata_only_when_no_transcript(
+    enable_plugin: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """YouTube refused subtitles and audio: the title still reaches the model."""
+    import plugins.recon.recon_video_transcriber as mod
+
+    class _Fetched:
+        title = "Some OST"
+        duration_s = 600
+        uploader = "A Channel"
+        description = "Extended version"
+        failure = "unable to download video data: HTTP Error 403: Forbidden"
+        blocked = True
+        subtitle_text = None
+        audio_path = None
+        temp_files: list[str] = []
+
+        def cleanup(self) -> None:
+            pass
+
+    monkeypatch.setattr(mod, "fetch_youtube", lambda *a, **k: _Fetched())
+    plugin = ReconVideoTranscriberPlugin()
+    result = await plugin.parse_recon_response(
+        {"video_media": {"youtube_urls": ["https://youtu.be/aoP81h68Xkk"]}}
+    )
+    content = result[0]["content"]
+    assert "Title: Some OST" in content
+    assert "Channel: A Channel" in content
+    assert "have NOT heard or seen" in content
+    assert "YouTube itself refused" in content
+    assert "HTTP Error 403" in content
+
+
 async def test_message_text_fallback_finds_shorts_link(
     enable_plugin: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -346,3 +379,56 @@ def test_truncate_no_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     plugin = ReconVideoTranscriberPlugin()
     text = "y" * 50
     assert plugin._truncate(text) == text
+
+
+def test_fetch_youtube_gives_title_when_ytdlp_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Probe refused by YouTube: title still comes back (oEmbed), flagged as blocked."""
+    import sys
+    import types
+
+    from core import media_extract as me
+
+    class _Ydl:
+        def __init__(self, *a: Any, **k: Any) -> None:
+            pass
+
+        def __enter__(self) -> "_Ydl":
+            return self
+
+        def __exit__(self, *a: Any) -> None:
+            return None
+
+        def extract_info(self, *a: Any, **k: Any) -> dict:
+            raise RuntimeError(
+                "\x1b[0;31mERROR:\x1b[0m Sign in to confirm you're not a bot"
+            )
+
+    fake = types.SimpleNamespace(YoutubeDL=_Ydl)
+    monkeypatch.setitem(sys.modules, "yt_dlp", fake)
+    monkeypatch.setattr(
+        me, "_oembed_metadata", lambda url, timeout=8.0: ("A Title", "A Chan")
+    )
+    res = me.fetch_youtube("https://www.youtube.com/watch?v=aoP81h68Xkk")
+    assert res is not None
+    assert res.title == "A Title"
+    assert res.blocked is True
+    assert "\x1b" not in res.failure
+
+
+def test_cookie_file_is_private_and_removed(tmp_path: Any) -> None:
+    import os
+    import stat
+
+    from core import media_extract as me
+
+    assert me._write_cookie_file("  ", str(tmp_path)) is None
+    path = me._write_cookie_file(
+        ".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tabc", str(tmp_path)
+    )
+    assert path is not None
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert open(path).read().startswith("# Netscape HTTP Cookie File")
+    me._safe_remove(path)
+    assert not os.path.exists(path)
